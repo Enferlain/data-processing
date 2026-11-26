@@ -43,6 +43,16 @@ def _stable_id(value: str, name: str) -> str:
     return str(int(value))
 
 
+def _artist_fetch_id(value: str) -> str:
+    if not value.isdecimal() or int(value) < 1:
+        raise ValueError(
+            "artist fetch requires the numeric provider artist id; resolve a"
+            " name first via `catalog lookup run --strategy artist_exact_name`"
+            " or an artist_identifier index lead"
+        )
+    return str(int(value))
+
+
 def _public_headers(headers: httpx.Headers) -> dict[str, str]:
     return {
         name: value for name, value in headers.items() if name.lower() in ALLOWED_RESPONSE_HEADERS
@@ -387,7 +397,7 @@ class DanbooruAdapter:
                 f"{self.instance_key}:search_pools:{name}",
             )
         if request.operation is AdapterOperation.FETCH_ATTRIBUTION:
-            target = _stable_id(request.target, "artist ID")
+            target = _artist_fetch_id(request.target)
             return (
                 f"/artists/{target}.json",
                 {},

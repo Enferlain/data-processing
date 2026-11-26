@@ -35,6 +35,7 @@ PARTICIPANT_FIELDS = (
     "native_id",
     "primary_name",
     "review_state",
+    "source_post_id",
 )
 
 ARTIST_ROLES = ("artist", "author")
@@ -67,10 +68,9 @@ def build(
         raise ValueError("the attribution-disagreements projection does not support filters")
     scanned = connection.execute(
         """SELECT r.relationship_id, r.relation_kind, r.epistemic_status, r.review_state,
-                  r.subject_id AS subject_post_id, r.target_id AS target_post_id
+                  r.subject_kind, r.subject_id, r.target_kind, r.target_id
              FROM relationships r
             WHERE r.relation_kind IN ('reposted_from', 'same_work')
-              AND r.subject_kind = 'post' AND r.target_kind = 'post'
          ORDER BY r.relationship_id"""
     ).fetchall()
     exclusions: dict[str, int] = {}
@@ -79,8 +79,14 @@ def build(
         if row["review_state"] == "rejected":
             exclusions["rejected_relationship"] = exclusions.get("rejected_relationship", 0) + 1
             continue
-        subject = _endpoint(connection, int(row["subject_post_id"]))
-        target = _endpoint(connection, int(row["target_post_id"]))
+        subject = _relationship_endpoint(
+            connection, str(row["subject_kind"]), int(row["subject_id"]), exclusions
+        )
+        target = _relationship_endpoint(
+            connection, str(row["target_kind"]), int(row["target_id"]), exclusions
+        )
+        if subject is None or target is None:
+            continue
         if not subject["attribution"] or not target["attribution"]:
             exclusions["attribution_missing_on_end"] = (
                 exclusions.get("attribution_missing_on_end", 0) + 1
@@ -112,6 +118,77 @@ def build(
         selection_keys,
         len(rows),
         [{"reason": reason, "count": count} for reason, count in sorted(exclusions.items())],
+    )
+
+
+def _relationship_endpoint(
+    connection: sqlite3.Connection,
+    kind: str,
+    object_id: int,
+    exclusions: dict[str, int],
+) -> dict[str, Any] | None:
+    """Resolve one relationship end to its post-level attribution evidence.
+
+    Materialized candidates produce WORK-level relationships; the work's
+    member posts carry the evidence.  Post-level ends behave as before;
+    unsupported kinds are counted, never silent (bead data-processing-r8b).
+    """
+
+    if kind == "post":
+        return _endpoint(connection, object_id)
+    if kind == "work":
+        post_ids = _work_member_post_ids(connection, object_id)
+        if not post_ids:
+            exclusions["work_without_posts"] = exclusions.get("work_without_posts", 0) + 1
+            return None
+        return _aggregated_endpoint(connection, post_ids)
+    exclusions["unsupported_endpoint_kind"] = exclusions.get("unsupported_endpoint_kind", 0) + 1
+    return None
+
+
+def _work_member_post_ids(connection: sqlite3.Connection, work_id: int) -> list[int]:
+    rows = connection.execute(
+        """SELECT w.origin_post_id FROM works w WHERE w.work_id = ?
+           UNION
+           SELECT mo.post_id FROM work_representations wr
+             JOIN media_occurrences mo ON mo.media_occurrence_id = wr.media_occurrence_id
+            WHERE wr.work_id = ?""",
+        (work_id, work_id),
+    ).fetchall()
+    return sorted({int(row[0]) for row in rows})
+
+
+def _aggregated_endpoint(connection: sqlite3.Connection, post_ids: list[int]) -> dict[str, Any]:
+    """One endpoint over a work's member posts: anchor identity, merged evidence."""
+
+    endpoints = [_endpoint(connection, post_id) for post_id in post_ids]
+    anchor = endpoints[0]
+    attribution: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str | None, int]] = set()
+    for endpoint in endpoints:
+        for entry in endpoint["attribution"]:
+            # Provenance participates in the dedup key: the same artist
+            # tagged on two member posts stays two evidence rows (never
+            # presented as the anchor post's own evidence).
+            key = (
+                str(entry["identity_kind"]),
+                str(entry["platform"]),
+                str(entry["native_id"]),
+                entry["primary_name"],
+                int(entry["source_post_id"]),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            attribution.append(entry)
+    return enforce_allowlist(
+        {
+            "post_id": anchor["post_id"],
+            "platform": anchor["platform"],
+            "native_post_id": anchor["native_post_id"],
+            "attribution": attribution,
+        },
+        ENDPOINT_FIELDS,
     )
 
 
@@ -147,6 +224,7 @@ def _participants(connection: sqlite3.Connection, post_id: int) -> list[dict[str
                     str(row["primary_name"]) if row["primary_name"] is not None else None
                 ),
                 "review_state": str(row["review_state"]),
+                "source_post_id": post_id,
             },
             PARTICIPANT_FIELDS,
         )
@@ -177,6 +255,7 @@ def _tag_implied(connection: sqlite3.Connection, post_id: int) -> list[dict[str,
                     str(row["primary_name"]) if row["primary_name"] is not None else None
                 ),
                 "review_state": "observed",
+                "source_post_id": post_id,
             },
             PARTICIPANT_FIELDS,
         )

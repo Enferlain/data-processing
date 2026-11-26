@@ -538,3 +538,10 @@ def test_unknown_id_does_not_invent_post_or_occurrence() -> None:
     with pytest.raises(AdapterFailure) as error:
         _adapter().normalize(_case("unknown_post").response)
     assert error.value.outcome is AdapterOutcome.UNAVAILABLE
+
+
+def test_artist_fetch_by_name_fails_with_resolution_path() -> None:
+    """A name is not a stable artist id: the diagnostic states the
+    requirement and the name-resolution path (bead data-processing-r8b)."""
+    with pytest.raises(ValueError, match="artist_exact_name"):
+        _adapter().fetch(AdapterRequest(AdapterOperation.FETCH_ATTRIBUTION, "d-rex"))

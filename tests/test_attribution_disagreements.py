@@ -207,6 +207,7 @@ def test_unjoined_attributions_surface_as_one_row(tmp_path: Path) -> None:
             "native_id": "artist-original",
             "primary_name": "artist-original",
             "review_state": "observed",
+            "source_post_id": ids["5001"],
         }
     ]
     # The tag-implied entity's primary name equals the original participant's
@@ -284,3 +285,174 @@ def test_projection_is_read_only_and_reproducible(tmp_path: Path) -> None:
     }
     # Manifest states the report-only policy surface.
     assert first["policies"]["field_source"].startswith("participants_and_tag_implied")
+
+
+def _seed_works(catalog: Path, ids: dict[str, int]) -> tuple[int, int, int]:
+    """A cross-platform member post, two works, one extra representation.
+
+    Work B (origin post 5002) also represents the aibooru member post via its
+    occurrence, so aggregation must merge evidence across member posts while
+    keeping per-entry provenance and platform namespaces (r8b).
+    """
+    with CatalogDatabase(catalog) as database:
+        c = database.connection
+        c.execute(
+            """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+               VALUES (?, '6001', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+            (ids["other_platform"],),
+        )
+        member_post = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute(
+            """INSERT INTO media_occurrences (post_id, source_key, media_index,
+                                              media_type, observed_at)
+               VALUES (?, 'work-member', 0, 'image/png', '2026-01-01T00:00:00Z')""",
+            (member_post,),
+        )
+        member_occurrence = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        # an aibooru-platform account of the same artist: per-entry platform
+        # namespaces must survive aggregation
+        c.execute(
+            """INSERT INTO accounts (platform_id, native_account_id, first_seen_at,
+                                     last_seen_at)
+               VALUES (?, 'artist-repost', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+            (ids["other_platform"],),
+        )
+        aibooru_account = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute(
+            "INSERT INTO account_snapshots (account_id, observed_at, handle, "
+            "snapshot_digest) VALUES (?, '2026-01-01T00:00:00Z', 'artist-repost', ?)",
+            (aibooru_account, hashlib.sha256(b"aibooru-repost").hexdigest()),
+        )
+        c.execute(
+            "INSERT INTO post_participants (post_id, account_id, role, review_state) "
+            "VALUES (?, ?, 'artist', 'observed')",
+            (member_post, aibooru_account),
+        )
+        # the same danbooru account also attributed on the member post: same
+        # identity, platform, and name on two member posts — source_post_id
+        # keeps both rows distinct
+        c.execute(
+            "INSERT INTO post_participants (post_id, account_id, role, review_state) "
+            "VALUES (?, ?, 'artist', 'observed')",
+            (member_post, ids["artist-repost"]),
+        )
+        c.execute(
+            "INSERT INTO works (origin_post_id, work_kind, created_at) "
+            "VALUES (?, 'single', '2026-01-02T00:00:00Z')",
+            (ids["5001"],),
+        )
+        work_a = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute(
+            "INSERT INTO works (origin_post_id, work_kind, created_at) "
+            "VALUES (?, 'single', '2026-01-02T00:00:00Z')",
+            (ids["5002"],),
+        )
+        work_b = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute(
+            "INSERT INTO work_representations (work_id, media_occurrence_id, added_at) "
+            "VALUES (?, ?, '2026-01-02T00:00:00Z')",
+            (work_b, member_occurrence),
+        )
+        database.connection.commit()
+        return work_a, work_b, member_post
+
+
+def test_work_level_pair_resolves_member_post_evidence(tmp_path: Path) -> None:
+    """Materialized candidates produce WORK-level relationships; the
+    projection resolves each end to member-post attribution with per-entry
+    provenance (source_post_id) and intact platform namespaces (r8b)."""
+    catalog = tmp_path / "catalog.sqlite3"
+    ids = _seed(catalog)
+    work_a, work_b, member_post = _seed_works(catalog, ids)
+    with CatalogDatabase(catalog) as database:
+        writer = CatalogWriter(database)
+        result = writer.insert_relationship(
+            RelationshipRecord(
+                subject_kind="work",
+                subject_id=work_b,
+                relation_kind="same_work",
+                target_kind="work",
+                target_id=work_a,
+                epistemic_status="observed",
+                created_at=NOW,
+            )
+        )
+        database.connection.commit()
+        relationship_id = result.id
+    out = tmp_path / "work-out"
+    run_export(catalog, kind="attribution-disagreements", out_dir=out, clock=lambda: NOW)
+    rows = parse_jsonl(out / "attribution-disagreements-projection.jsonl")
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["relationship_id"] == relationship_id
+    assert row["relation_kind"] == "same_work"
+    # anchors are the works' origin posts; the writer orients same_work
+    # canonically, so resolve the ends by anchor instead of insertion order
+    ends = {row["subject"]["post_id"]: row["subject"], row["target"]["post_id"]: row["target"]}
+    assert set(ends) == {ids["5001"], ids["5002"]}
+    original_end = ends[ids["5001"]]
+    repost_end = ends[ids["5002"]]
+    # every attribution entry names the member post its evidence came from
+    repost_entries = repost_end["attribution"]
+    assert {
+        (entry["platform"], entry["native_id"], entry["source_post_id"]) for entry in repost_entries
+    } == {
+        ("danbooru", "artist-repost", ids["5002"]),
+        ("danbooru", "artist-repost", member_post),
+        ("aibooru", "artist-repost", member_post),
+        ("danbooru", "artist-entity-1", ids["5002"]),
+    }
+    # platform namespaces survive: the cross-platform account is visible
+    assert {entry["platform"] for entry in repost_entries} == {"danbooru", "aibooru"}
+    # the same danbooru identity on two member posts stays two
+    # provenance-distinct rows (source_post_id in the dedup key)
+    same_identity_rows = [
+        e
+        for e in repost_entries
+        if e["native_id"] == "artist-repost" and e["platform"] == "danbooru"
+    ]
+    assert len(same_identity_rows) == 2
+    assert {e["source_post_id"] for e in same_identity_rows} == {ids["5002"], member_post}
+    original_entries = original_end["attribution"]
+    assert {
+        (entry["platform"], entry["native_id"], entry["source_post_id"])
+        for entry in original_entries
+    } == {("danbooru", "artist-original", ids["5001"])}
+    # the tag-implied entity's name equals the target participant's: hint fires
+    assert row["name_match"] is True
+
+
+def test_unsupported_endpoint_kinds_report_as_exclusions(tmp_path: Path) -> None:
+    catalog = tmp_path / "catalog.sqlite3"
+    ids = _seed(catalog)
+    _seed_works(catalog, ids)
+    with CatalogDatabase(catalog) as database:
+        c = database.connection
+        c.execute(
+            """INSERT INTO media_occurrences (post_id, source_key, media_index,
+                                              media_type, observed_at)
+               VALUES (?, 'occ-a', 0, 'image/png', '2026-01-01T00:00:00Z')""",
+            (ids["5001"],),
+        )
+        occurrence_a = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute(
+            """INSERT INTO media_occurrences (post_id, source_key, media_index,
+                                              media_type, observed_at)
+               VALUES (?, 'occ-b', 0, 'image/png', '2026-01-01T00:00:00Z')""",
+            (ids["5002"],),
+        )
+        occurrence_b = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute(
+            """INSERT INTO relationships (relationship_key, subject_kind, subject_id,
+                        relation_kind, target_kind, target_id, epistemic_status,
+                        review_state, created_at, updated_at)
+               VALUES (?, 'media_occurrence', ?, 'same_work', 'media_occurrence', ?,
+                       'observed', 'confirmed', '2026-01-02T00:00:00Z',
+                       '2026-01-02T00:00:00Z')""",
+            ("m" * 64, occurrence_b, occurrence_a),
+        )
+        database.connection.commit()
+    out = tmp_path / "unsupported-out"
+    result = run_export(catalog, kind="attribution-disagreements", out_dir=out, clock=lambda: NOW)
+    reasons = {e["reason"]: e["count"] for e in result["counts"]["excluded"]}
+    assert reasons.get("unsupported_endpoint_kind", 0) >= 2

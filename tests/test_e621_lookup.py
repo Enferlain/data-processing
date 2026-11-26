@@ -561,7 +561,9 @@ def test_lookup_resume_boundary_and_artist_pagination_fail_closed() -> None:
     artist_request = LookupRequest(
         LookupStrategy.ARTIST_EXACT_NAME, artist_material, continuation=artist_cursor
     )
-    with pytest.raises(ValueError, match="does not support pagination"):
+    # artist strategies take only the artist-record continuation; a keyset
+    # page token is refused before any request (r8b two-page design)
+    with pytest.raises(ValueError, match="must be an artist-record page"):
         adapter.fetch_lookup(artist_request)
 
 

@@ -10,12 +10,14 @@ their decisions (change add-discovery-search-policy).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time as _time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters import AdapterOperation
@@ -61,6 +63,36 @@ RUNNING = "running"
 
 _LOOKUP_PAGES = 2
 _LOOKUP_RESULTS = 50
+
+
+_X_INTENT_SEGMENTS = frozenset({"i", "intent", "search", "home", "share", "has"})
+_HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
+
+
+def _plausible_artist_matched_url(url: object) -> bool:
+    """An artist lead's matched URL must name a plausible profile (r8b).
+
+    x/twitter matched URLs must be handle-shaped — one path segment outside
+    the reserved intent set (``x.com/i`` is an intent page, not a profile)
+    within the bounded handle charset.  Other URLs pass unchanged: the junk
+    class observed in live leads is x intent pages.
+    """
+
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    if host in {"x.com", "www.x.com", "twitter.com", "www.twitter.com"}:
+        segments = [segment for segment in parsed.path.split("/") if segment]
+        if len(segments) != 1:
+            return False
+        handle = segments[0]
+        if handle.lower() in _X_INTENT_SEGMENTS or not _HANDLE_RE.fullmatch(handle):
+            return False
+    return True
 
 
 def _now() -> str:
@@ -510,10 +542,16 @@ class DiscoveryOrchestrator:
                 # capabilities fails this step, not the whole session.
                 problem = f"index lookup failed: {error}"
         now = _now()
+        implausible = 0
         if row["method"] == "artist_identifier":
             # Artist entries are not posts: leads only, never facts, and
-            # never fetch follow-ups.
+            # never fetch follow-ups.  A matched URL must be a plausible
+            # profile — x.com/i is an intent page, not an artist presence
+            # (r8b); implausible hits are reported, not recorded.
             for hit in hits:
+                if not _plausible_artist_matched_url(hit["matched_url"]):
+                    implausible += 1
+                    continue
                 connection.execute(
                     """INSERT INTO discovery_artist_leads
                            (discovery_session_id, provider, artist_native_id,
@@ -548,9 +586,10 @@ class DiscoveryOrchestrator:
                         now,
                     ),
                 )
+        skipped_note = f", {implausible} implausible matched url(s) skipped" if implausible else ""
         scope = (
             f"index lookup {row['method']} on {row['target']}:"
-            f" {len(hits)} hit(s), scope {len(values)} value(s)"
+            f" {len(hits)} hit(s), scope {len(values)} value(s){skipped_note}"
         )
         if problem is not None:
             detail = problem
@@ -566,14 +605,14 @@ class DiscoveryOrchestrator:
             status,
             outcome=outcome,
             detail=detail,
-            result_count=len(hits) if problem is None else 0,
+            result_count=len(hits) - implausible if problem is None else 0,
         )
         if attempt_id is not None:
             self._ledger.finish(
                 attempt_id,
                 status="complete" if status == "complete" else "failed",
                 outcome=outcome if problem is None else "error",
-                result_count=len(hits) if problem is None else 0,
+                result_count=len(hits) - implausible if problem is None else 0,
                 scope=detail if problem is None else None,
                 requests_used=0,
                 finished_at=_now(),

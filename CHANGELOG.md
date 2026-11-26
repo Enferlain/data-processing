@@ -15,6 +15,27 @@ Rules:
 
 
 
+## [2026-11-26]
+
+### Fixed
+
+- **Artist pipeline correctness: four surfaces stop misreporting (bead
+  `data-processing-r8b`, change `fix-artist-pipeline-correctness`, slice 1
+  of the artist identity epic)** — the attribution-disagreements projection
+  now scans work-level relationships (what materialization actually
+  produces) and resolves work endpoints to member-post attribution with
+  per-entry `source_post_id` provenance (live: the confirmed pair surfaces
+  with an honest `attribution_missing_on_end` instead of silence); e621
+  artist lookups run as two-page bounded continuations — tag/alias page,
+  then the provider's artist record (`/artists.json?search[name]`) — with
+  the record's URLs and other names retained on the attribution entity and
+  deliberately NOT on the result data, so name-retrieved URLs can never
+  become account-identity candidates (live d-rex run: 2 requests, entity
+  24584 with 18 URLs, 0 account candidates); artist-lead matched URLs must
+  be handle-shaped (`x.com/i` intent pages are reported and skipped, never
+  recorded); name-targeted artist fetches fail with a diagnostic naming the
+  numeric-id requirement and the `artist_exact_name` resolution path.
+
 ## [2026-11-24]
 
 ### Added

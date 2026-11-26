@@ -72,6 +72,26 @@ from media_catalog.adapters.e621.shapes import (
 ALLOWED_RESPONSE_HEADERS = {"content-type", "retry-after", "x-rate-limit"}
 _PAGE_RE = re.compile(r"^b(\d+)$")
 
+_ARTIST_RECORD_PAGE_RE = re.compile(r"^artist-record:(.+)$")
+
+_ARTIST_STRATEGIES = frozenset({LookupStrategy.ARTIST_EXACT_NAME, LookupStrategy.ARTIST_ALIAS})
+
+
+def _artist_record_page_name(page: str | None) -> str | None:
+    """The record-name carried by an artist-record continuation page, if any."""
+
+    if page is None:
+        return None
+    match = _ARTIST_RECORD_PAGE_RE.fullmatch(page)
+    if match is None:
+        return None
+    name = match.group(1)
+    try:
+        _bounded_lookup_text(name, "artist record name")
+    except ValueError as error:
+        raise ValueError("e621 artist record page has a malformed name") from error
+    return name
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -80,6 +100,16 @@ def _utc_now() -> str:
 def _stable_id(value: str, name: str) -> str:
     if not value.isdecimal() or int(value) < 1:
         raise ValueError(f"{name} must be a positive numeric stable ID")
+    return str(int(value))
+
+
+def _artist_fetch_id(value: str) -> str:
+    if not value.isdecimal() or int(value) < 1:
+        raise ValueError(
+            "artist fetch requires the numeric provider artist id; resolve a"
+            " name first via `catalog lookup run --strategy artist_exact_name`"
+            " or an artist_identifier index lead"
+        )
     return str(int(value))
 
 
@@ -273,12 +303,24 @@ class E621Adapter:
         else:  # pragma: no cover - undeclared strategies are rejected in fetch_lookup
             raise ValueError(f"e621 does not render lookup strategy {strategy.value}")
         if page is not None:
-            if strategy in {LookupStrategy.ARTIST_EXACT_NAME, LookupStrategy.ARTIST_ALIAS}:
-                raise ValueError("e621 artist metadata lookup does not support pagination")
-            match = _PAGE_RE.fullmatch(page)
-            if match is None or int(match.group(1)) < 1:
-                raise ValueError("e621 lookup continuation page must be an opaque b<ID> boundary")
-            params["page"] = page
+            if strategy in _ARTIST_STRATEGIES:
+                # The only artist continuation is the artist-record page:
+                # the provider's /artists.json record for the name page 1
+                # resolved (bead data-processing-r8b).
+                record_name = _artist_record_page_name(page)
+                if record_name is None:
+                    raise ValueError(
+                        "e621 artist lookup continuation must be an artist-record page"
+                    )
+                endpoint = "/artists.json"
+                params = {"search[name]": record_name, "limit": 1}
+            else:
+                match = _PAGE_RE.fullmatch(page)
+                if match is None or int(match.group(1)) < 1:
+                    raise ValueError(
+                        "e621 lookup continuation page must be an opaque b<ID> boundary"
+                    )
+                params["page"] = page
         # Identity is intentionally digest-only: rendered URLs, query text, and
         # secrets never enter it.
         identity = self._lookup_identity(strategy, material.digest, alias_index, page, limit)
@@ -302,7 +344,7 @@ class E621Adapter:
         if request.operation is AdapterOperation.FETCH_POST:
             return _stable_id(request.target, "post ID")
         if request.operation is AdapterOperation.FETCH_ATTRIBUTION:
-            return _stable_id(request.target, "artist ID")
+            return _artist_fetch_id(request.target)
         if request.operation is AdapterOperation.FETCH_TAG:
             return _nonempty_target(request.target, "tag name")
         if request.operation is AdapterOperation.FETCH_TAG_ALIAS:
@@ -319,7 +361,7 @@ class E621Adapter:
             target = _stable_id(request.target, "post ID")
             return f"/posts/{target}.json", {}, f"{self.instance_key}:fetch_post:{target}"
         if operation is AdapterOperation.FETCH_ATTRIBUTION:
-            target = _stable_id(request.target, "artist ID")
+            target = _artist_fetch_id(request.target)
             return (
                 f"/artists/{target}.json",
                 {},
@@ -476,6 +518,20 @@ class E621Adapter:
             "query_digest": request.material.digest,
             "request_identity": response.request_identity,
         }
+        if strategy in _ARTIST_STRATEGIES:
+            record_page = _artist_record_page_name(
+                request.continuation.page if request.continuation is not None else None
+            )
+            if record_page is not None:
+                # Page two: the provider's artist record for the name page 1
+                # resolved.  The record's URLs land on the attribution
+                # ENTITY (retained evidence the reviewed link pass consumes)
+                # and never on the result data, so name-retrieved record URLs
+                # cannot be promoted into account-identity candidates at
+                # lookup time (r8b weak-retrieval guarantee).
+                record_results = self._artist_record_results(body, record_page, request, provenance)
+                return NormalizedLookupPage(tuple(record_results), None, len(record_results))
+
         results: list[NormalizedLookupResult] = []
         for rank, entry in enumerate(body):
             if strategy in {
@@ -498,6 +554,27 @@ class E621Adapter:
 
         self._validate_lookup_boundary(body, request.continuation)
         continuation = self._lookup_continuation(request, body)
+        if (
+            continuation is None
+            and strategy in _ARTIST_STRATEGIES
+            and results
+            and _artist_record_page_name(
+                request.continuation.page if request.continuation is not None else None
+            )
+            is None
+        ):
+            record_name = results[0].data.get("name")
+            if isinstance(record_name, str) and record_name:
+                # Page one resolved the tag/alias: the artist-record page
+                # follows under the same bounded run, budgets and raw
+                # retention (r8b).
+                continuation = LookupContinuation(
+                    self.provider_key,
+                    self.schema_version,
+                    strategy,
+                    request.material.digest,
+                    f"artist-record:{record_name}",
+                )
         return NormalizedLookupPage(tuple(results), continuation, len(results))
 
     def _lookup_post_result(
@@ -700,6 +777,60 @@ class E621Adapter:
                 "lookup_provenance": dict(provenance),
             },
         )
+
+    def _artist_record_results(
+        self,
+        body: list[object],
+        record_page: str,
+        request: LookupRequest,
+        provenance: Mapping[str, Any],
+    ) -> list[NormalizedLookupResult]:
+        """The artist-record page's results: the record as entity evidence.
+
+        ``search[name]`` is exact, so anything but the requested record name
+        is skipped.  The record's URLs and other names persist on the
+        attribution entity (the item); the result data deliberately omits
+        them (r8b weak-retrieval guarantee).
+        """
+
+        results: list[NormalizedLookupResult] = []
+        for rank, entry in enumerate(body):
+            if not isinstance(entry, dict):
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE,
+                    "artist record response is not a list of objects",
+                )
+            name = entry.get("name")
+            if not isinstance(name, str) or not name or name.casefold() != record_page.casefold():
+                continue
+            item = self._attribution_item(entry)
+            attribution = NormalizedItem(
+                item.object_kind,
+                item.native_id,
+                {**item.data, "lookup_provenance": dict(provenance)},
+            )
+            data = {
+                "platform": self.instance_key,
+                "name": name,
+                "normalized_name": name.casefold(),
+                "attribution_native_id": item.native_id,
+                "query_kind": request.strategy.value,
+                "query": request.material.value,
+                "rank": rank,
+                "attribution_kind": "artist_record",
+                "target_kind": "artist",
+                "provider_artist_id": item.native_id,
+                "page": "artist-record",
+                "lookup_provenance": dict(provenance),
+                # No "urls" key on purpose: the record's account URLs are
+                # retained on the entity above and surface through the
+                # reviewed link pass, never as name-retrieved account
+                # candidates (r8b).
+            }
+            results.append(
+                NormalizedLookupResult("attribution", item.native_id, data, rank, (attribution,))
+            )
+        return results
 
     @staticmethod
     def _with_lookup_provenance(

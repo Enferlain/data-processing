@@ -1302,6 +1302,52 @@ def test_artist_identifier_records_leads_and_replans_on_reimport(
     assert steps[("index", "e621-artists", "artist_identifier")]["status"] == "complete"
 
 
+def test_implausible_matched_urls_are_reported_not_recorded(catalog: Path, tmp_path: Path) -> None:
+    """x.com/i is an intent page, not an artist profile: the hit is
+    reported as skipped and no lead is recorded (bead data-processing-r8b)."""
+    from media_catalog.search_index.importers.e621_artists_export import (
+        import_e621_artists_export,
+    )
+
+    export = tmp_path / "artists.csv.gz"
+    _write_artists_export(
+        export,
+        [
+            {
+                "id": "3",
+                "name": "intent_artist",
+                "other_names": "{}",
+                "group_name": "",
+                "linked_user_id": "",
+                "is_active": "t",
+                "is_locked": "f",
+                "creator_id": "1",
+                "created_at": "2020-03-05 10:20:10.734773",
+                "updated_at": "2026-08-05 18:49:54.39134",
+                "active_urls": "https://x.com/i",
+                "inactive_urls": "",
+            }
+        ],
+    )
+    artists_projection = tmp_path / "artists-lookup.sqlite"
+    import_e621_artists_export(export, destination=artists_projection)
+    _register(catalog, "e621-artists", artists_projection)
+
+    seed_id = _seed_post_with_source_link(catalog, "https://x.com/i")
+    with CatalogDatabase(catalog) as database:
+        session = DiscoveryOrchestrator(database).start(post_id=seed_id)
+    steps = {(s["source_kind"], s["source"], s["method"]): s for s in session["steps"]}
+    lead_step = steps[("index", "e621-artists", "artist_identifier")]
+    assert lead_step["status"] == "complete"
+    assert lead_step["result_count"] == 0
+    assert "implausible matched url(s) skipped" in lead_step["detail"]
+    with CatalogDatabase(catalog) as database:
+        leads = database.connection.execute(
+            "SELECT COUNT(*) FROM discovery_artist_leads"
+        ).fetchone()[0]
+    assert leads == 0
+
+
 def test_www_variant_probes_match_both_spellings(catalog: Path, tmp_path: Path) -> None:
     """Bead data-processing-dp8: e621 exports list both www and non-www
     spellings of the same page; either probe spelling must hit."""

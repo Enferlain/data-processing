@@ -53,6 +53,28 @@ def _alias_payload(*, status: str = "active") -> list[dict[str, object]]:
     ]
 
 
+def _artist_record_payload() -> list[dict[str, object]]:
+    return [
+        {
+            "id": 24584,
+            "name": "artist_canonical",
+            "other_names": ["artist_old", "artist_alt"],
+            "urls": [
+                {"url": "https://www.pixiv.net/users/89447404"},
+                {"url": "https://x.com/Some_Handle"},
+            ],
+            "group_name": None,
+            "is_active": True,
+            "is_deleted": False,
+            "is_banned": False,
+            "is_locked": False,
+            "linked_user_id": None,
+            "created_at": "2026-01-01T00:00:00.000Z",
+            "updated_at": "2026-01-02T00:00:00.000Z",
+        }
+    ]
+
+
 def _adapter(
     handler,
     *,
@@ -102,6 +124,8 @@ def test_e621_service_persists_post_and_alias_evidence_with_raw_provenance(
         requests.append(request)
         if request.url.path == "/posts.json":
             return httpx.Response(200, json=[_post_payload(5001)], request=request)
+        if request.url.path == "/artists.json":
+            return httpx.Response(200, json=_artist_record_payload(), request=request)
         return httpx.Response(200, json=_alias_payload(), request=request)
 
     path = tmp_path / "catalog.sqlite3"
@@ -123,12 +147,15 @@ def test_e621_service_persists_post_and_alias_evidence_with_raw_provenance(
         alias_plan = service.plan(
             f"account:{account_id}",
             (LookupStrategy.ARTIST_ALIAS,),
-            limits=LookupLimits(requests=1, pages=1, results=10, seconds=30),
+            limits=LookupLimits(requests=2, pages=2, results=10, seconds=30),
             search_term="artist_old",
         )
         alias_result = service.execute(alias_plan)[0]
+        # two bounded pages: the alias page resolves the tag alias, the
+        # artist-record continuation retains the provider's artist record
+        # (r8b)
         assert alias_result.status == "complete"
-        assert alias_result.result_count == 1
+        assert alias_result.result_count == 2
 
         post_row = database.connection.execute(
             """SELECT result_kind, raw_observation_id, post_candidate_id
@@ -154,25 +181,56 @@ def test_e621_service_persists_post_and_alias_evidence_with_raw_provenance(
             post_row["raw_observation_id"],
         )
 
-        alias_row = database.connection.execute(
+        alias_rows = database.connection.execute(
             """SELECT result_kind, raw_observation_id, account_candidate_id
-               FROM candidate_lookup_results WHERE candidate_lookup_run_id = ?""",
+               FROM candidate_lookup_results WHERE candidate_lookup_run_id = ?
+               ORDER BY candidate_lookup_result_id""",
             (alias_result.candidate_lookup_run_id,),
+        ).fetchall()
+        assert [row["result_kind"] for row in alias_rows] == ["weak_lead", "weak_lead"]
+        assert all(row["account_candidate_id"] is None for row in alias_rows)
+        # the record page's result is a weak lead too: name-retrieved record
+        # URLs never promote into account-identity candidates (r8b
+        # weak-retrieval guarantee)
+        assert (
+            database.connection.execute("SELECT COUNT(*) FROM account_match_candidates").fetchone()[
+                0
+            ]
+            == 0
+        )
+        # the record lands as a retained attribution entity carrying the
+        # provider's curated URLs and other names
+        record_row = alias_rows[1]
+        entity = database.connection.execute(
+            """SELECT ae.attribution_entity_id, ae.provider_attribution_id
+                 FROM attribution_entities ae JOIN platforms USING(platform_id)
+                WHERE platforms.platform_key = 'e621'
+                  AND ae.provider_attribution_id = '24584'"""
         ).fetchone()
-        assert alias_row["result_kind"] == "weak_lead"
-        assert alias_row["account_candidate_id"] is None
+        assert entity is not None
+        urls_retained = database.connection.execute(
+            "SELECT COUNT(*) FROM attribution_urls WHERE attribution_entity_id = ?",
+            (entity["attribution_entity_id"],),
+        ).fetchone()[0]
+        assert urls_retained == 2
+        names_retained = database.connection.execute(
+            "SELECT COUNT(*) FROM attribution_names WHERE attribution_entity_id = ?",
+            (entity["attribution_entity_id"],),
+        ).fetchone()[0]
+        assert names_retained == 3  # primary + two other names
+        assert record_row["raw_observation_id"] is not None
         assert (
             database.connection.execute(
                 """SELECT COUNT(*) FROM tag_alias_observations
                WHERE raw_observation_id = ? AND status = 'active'""",
-                (alias_row["raw_observation_id"],),
+                (alias_rows[0]["raw_observation_id"],),
             ).fetchone()[0]
             == 1
         )
         assert (
             database.connection.execute(
                 """SELECT COUNT(*) FROM attribution_snapshots WHERE raw_observation_id = ?""",
-                (alias_row["raw_observation_id"],),
+                (alias_rows[0]["raw_observation_id"],),
             ).fetchone()[0]
             == 1
         )
@@ -189,7 +247,10 @@ def test_e621_service_persists_post_and_alias_evidence_with_raw_provenance(
             == 0
         )
 
-    assert len(requests) == 2
+    assert len(requests) == 3
+    record_request = requests[-1]
+    assert record_request.url.path == "/artists.json"
+    assert record_request.url.params["search[name]"] == "artist_canonical"
     assert all(request.url.host == "e621.net" for request in requests)
     assert all(request.headers["user-agent"] == E621.user_agent for request in requests)
 
