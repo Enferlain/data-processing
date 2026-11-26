@@ -696,10 +696,68 @@ class MetadataWrites:
                    ) VALUES (?, ?, 'domain', ?, ?) ON CONFLICT DO NOTHING""",
                 (entity_id, domain, record.observed_at, raw_observation_id),
             )
+        self._write_attribution_tag_link(record, entity_id, record_platform_id, raw_observation_id)
         outcome = (
             "inserted" if prior is None else ("updated" if snapshot_cursor.rowcount else "existing")
         )
         return WriteResult(entity_id, outcome)
+
+    def _write_attribution_tag_link(
+        self,
+        record: AttributionRecord,
+        entity_id: int,
+        record_platform_id: int,
+        raw_observation_id: int | None,
+    ) -> None:
+        """Link the entity to the platform's artist tag (bead vnq).
+
+        Provider-declared when the record carries the provider's tag id and
+        that tag resolves; otherwise name-inferred at an exactly-one
+        artist-category name match (primary or alias, casefolded).  An
+        ambiguous or empty match writes nothing, and a provider-declared
+        re-observation upgrades an existing name-inferred basis — never the
+        reverse.
+        """
+
+        tag_id: int | None = None
+        basis = "name_inferred"
+        if record.provider_tag_id is not None:
+            row = self.connection.execute(
+                """SELECT tag_id, category FROM tags
+                    WHERE platform_id = ? AND provider_tag_id = ?""",
+                (record_platform_id, record.provider_tag_id),
+            ).fetchone()
+            if row is not None and str(row["category"]) == "artist":
+                tag_id = int(row["tag_id"])
+                basis = "provider_declared"
+        if tag_id is None:
+            names = {name.casefold() for name in (record.primary_name, *record.other_names) if name}
+            if names:
+                placeholders = ",".join("?" * len(names))
+                rows = self.connection.execute(
+                    f"""SELECT tag_id, name FROM tags
+                         WHERE platform_id = ? AND category = 'artist'
+                           AND lower(name) IN ({placeholders})""",
+                    (record_platform_id, *names),
+                ).fetchall()
+                if len(rows) == 1:
+                    tag_id = int(rows[0]["tag_id"])
+        if tag_id is None:
+            return
+        self.connection.execute(
+            """INSERT INTO attribution_tag_links (
+                   attribution_entity_id, tag_id, observed_at, raw_observation_id, link_basis
+               ) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(attribution_entity_id, tag_id, raw_observation_id) DO NOTHING""",
+            (entity_id, tag_id, record.observed_at, raw_observation_id, basis),
+        )
+        if basis == "provider_declared":
+            self.connection.execute(
+                """UPDATE attribution_tag_links SET link_basis = 'provider_declared'
+                    WHERE attribution_entity_id = ? AND tag_id = ?
+                      AND link_basis = 'name_inferred'""",
+                (entity_id, tag_id),
+            )
 
     def _store_attribution_name(
         self,

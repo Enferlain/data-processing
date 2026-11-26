@@ -36,6 +36,7 @@ PARTICIPANT_FIELDS = (
     "primary_name",
     "review_state",
     "source_post_id",
+    "link_basis",
 )
 
 ARTIST_ROLES = ("artist", "author")
@@ -256,11 +257,12 @@ def _tag_implied(connection: sqlite3.Connection, post_id: int) -> list[dict[str,
                 ),
                 "review_state": "observed",
                 "source_post_id": post_id,
+                "link_basis": str(row["link_basis"]),
             },
             PARTICIPANT_FIELDS,
         )
         for row in connection.execute(
-            """SELECT pl.platform_key, ae.provider_attribution_id,
+            """SELECT pl.platform_key, ae.provider_attribution_id, atl.link_basis,
                       (SELECT n.name FROM attribution_names n
                         WHERE n.attribution_entity_id = ae.attribution_entity_id
                           AND n.name_kind = 'primary'

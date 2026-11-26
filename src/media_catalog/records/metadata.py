@@ -297,6 +297,7 @@ class AttributionRecord:
     created_at: str | None = None
     updated_at: str | None = None
     group_name: str | None = None
+    provider_tag_id: str | None = None
 
     def __post_init__(self) -> None:
         validate_platform(self.platform)

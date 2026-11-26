@@ -169,3 +169,116 @@ def test_remote_writer_keeps_distinct_observations_and_metadata_history(tmp_path
         assert public_run is not None
         assert "payload" not in str(public_run).lower()
         assert "continuation_json" not in str(public_run).lower()
+
+
+def test_attribution_tag_links_written_with_basis(tmp_path: Path) -> None:
+    """(bead data-processing-vnq) upsert_attribution links the entity to the
+    platform's artist tag: provider-declared when the record carries a
+    resolvable provider tag id, name-inferred at exactly-one artist-category
+    name match, nothing on ambiguity, and provider-declared upgrades
+    name-inferred — never the reverse."""
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog) as database, database.transaction():
+        writer = CatalogWriter(database)
+        connection = database.connection
+        platform = int(
+            connection.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'danbooru'"
+            ).fetchone()[0]
+        )
+        # artist-category tags: one named exactly like the record, two that
+        # collide on another artist (the ambiguity case)
+        tag_ids: dict[str, int] = {}
+        for name, provider_id in (
+            ("vnq_artist", None),
+            ("collide", None),
+            ("collide-artist", None),
+        ):
+            cursor = connection.execute(
+                """INSERT INTO tags (platform_id, category, name, normalization_version,
+                                      provider_tag_id)
+                   VALUES (?, 'artist', ?, 'provider-tag-v1', ?)""",
+                (platform, name, provider_id),
+            )
+            tag_ids[name] = int(cursor.lastrowid)
+
+        # name-inferred: unique artist-name match on the primary name
+        entity_a = writer.upsert_attribution(
+            AttributionRecord("danbooru", "9001", "adapter-v1", NOW, primary_name="vnq_artist"),
+            raw_observation_id=None,
+        ).id
+        row = connection.execute(
+            """SELECT tag_id, link_basis FROM attribution_tag_links
+                WHERE attribution_entity_id = ?""",
+            (entity_a,),
+        ).fetchone()
+        assert (int(row["tag_id"]), str(row["link_basis"])) == (
+            tag_ids["vnq_artist"],
+            "name_inferred",
+        )
+
+        # alias names participate in the name match
+        entity_b = writer.upsert_attribution(
+            AttributionRecord(
+                "danbooru",
+                "9002",
+                "adapter-v1",
+                NOW,
+                primary_name="other",
+                other_names=("vnq_artist",),
+            ),
+            raw_observation_id=None,
+        ).id
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM attribution_tag_links WHERE attribution_entity_id = ?",
+                (entity_b,),
+            ).fetchone()[0]
+            == 1
+        )
+
+        # ambiguity writes nothing: the record's name set (primary plus an
+        # alias) spans two distinct artist tags - neither is chosen
+        entity_c = writer.upsert_attribution(
+            AttributionRecord(
+                "danbooru",
+                "9003",
+                "adapter-v1",
+                NOW,
+                primary_name="collide",
+                other_names=("collide-artist",),
+            ),
+            raw_observation_id=None,
+        ).id
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM attribution_tag_links WHERE attribution_entity_id = ?",
+                (entity_c,),
+            ).fetchone()[0]
+            == 0
+        )
+
+        # provider-declared by provider tag id, and it upgrades a prior
+        # name-inferred link for the same entity+tag
+        connection.execute(
+            "UPDATE tags SET provider_tag_id = '555001' WHERE tag_id = ?",
+            (tag_ids["vnq_artist"],),
+        )
+        writer.upsert_attribution(
+            AttributionRecord(
+                "danbooru",
+                "9001",
+                "adapter-v1",
+                NOW,
+                primary_name="vnq_artist",
+                provider_tag_id="555001",
+            ),
+            raw_observation_id=None,
+        )
+        row = connection.execute(
+            """SELECT link_basis FROM attribution_tag_links
+                WHERE attribution_entity_id = ?""",
+            (entity_a,),
+        ).fetchone()
+        assert str(row["link_basis"]) == "provider_declared"
+        database.connection.rollback()

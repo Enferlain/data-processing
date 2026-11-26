@@ -36,6 +36,23 @@ Rules:
   recorded); name-targeted artist fetches fail with a diagnostic naming the
   numeric-id requirement and the `artist_exact_name` resolution path.
 
+### Added
+
+- **Attribution tag links get a writer and an evidence basis (bead
+  `data-processing-vnq`, change `write-attribution-tag-links`, slice 1)** —
+  `attribution_tag_links` had a schema and a reader (the disagreements
+  projection's tag-implied channel) but no writer since 0005; `upsert_attribution`
+  now links entities to their platform's artist tag — provider-declared when
+  the record carries a resolvable provider tag id, name-inferred at an
+  exactly-one artist-category name match (primary or aliases; ambiguous
+  name-sets write nothing; provider-declared upgrades name-inferred, never
+  the reverse) — with the basis recorded per link (migration `0042`, replay-safe
+  rebuild) and surfaced on the projection's tag-implied entries. Live: the
+  d-rex entity's two representations (record-keyed `24584` and
+  tag-keyed `tag:326944`) both link to e621 artist tag `d-rex` and now
+  surface on every d-rex-tagged post — the tag-implied channel works for
+  the first time.
+
 ## [2026-11-24]
 
 ### Added

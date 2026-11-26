@@ -21,10 +21,13 @@ from media_catalog.records import (
 )
 from media_catalog.writer import CatalogWriter
 
-RECORD_SIGNATURE_DIGEST = "b0c13bd2a8c92e5f54ab78aae164cac66db1e6811e595b28801ce13cc39998b0"
+# Re-pinned 2026-11-26 (bead data-processing-vnq, change
+# write-attribution-tag-links): AttributionRecord gained the optional
+# provider_tag_id field for provider-declared tag links.
+RECORD_SIGNATURE_DIGEST = "f842b3be2e3bb17f6a234bb0fef7c397b5a51350c7d5a9e9847fe4abc1014315"
 RECORD_PUBLIC_NAMES_DIGEST = "db8ca57ab43cfe1b9648c86d8f366ce812d1af1f2a91b2f131756d9c314d6dfc"
 WRITER_SIGNATURE_DIGEST = "ab79afd492cf3e8c3be216660e5087a7660671b66d6715952ada1d4a647b0c92"
-RECORD_FIELD_SURFACE_DIGEST = "11af85a8a0f5fb90d7136e72c1bf28350d7e43fa2c59b4ff3fc474ce7de0031e"
+RECORD_FIELD_SURFACE_DIGEST = "08431d38fffca725f4113a26260cbc9ef5d51e9862d51861c6543f968b68db91"
 
 
 def _digest(lines: list[str]) -> str:
