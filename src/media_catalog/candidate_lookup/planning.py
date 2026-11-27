@@ -292,8 +292,10 @@ def _account_materials(
     search_term: str | None,
 ) -> tuple[sqlite3.Row, dict[LookupStrategy, list[LookupQueryMaterial]], str]:
     account = connection.execute(
-        """SELECT a.account_id, a.native_account_id, a.last_seen_at, platform.platform_key,
-                  snapshot.handle, snapshot.display_name, snapshot.raw_observation_id
+        """SELECT a.account_id, a.native_account_id, a.canonical_url, a.last_seen_at,
+                  platform.platform_key,
+                  snapshot.handle, snapshot.display_name, snapshot.profile_url,
+                  snapshot.raw_observation_id
              FROM accounts a JOIN platforms platform USING(platform_id)
              LEFT JOIN account_snapshots snapshot ON snapshot.account_snapshot_id = (
                  SELECT s.account_snapshot_id FROM account_snapshots s
@@ -321,6 +323,18 @@ def _account_materials(
         for strategy in strategies:
             if strategy in weak:
                 materials[strategy].append(LookupQueryMaterial(strategy, term))
+    if LookupStrategy.SOURCE_POST_URL in strategies:
+        # Artist entries list PROFILE pages: an account seed probes the
+        # identifier index with its own profile material — canonical URL,
+        # the latest snapshot's profile URL, and one profile URL per
+        # distinct historical handle (directories keep listing renamed
+        # accounts under their old handle) — so account-seeded discovery
+        # joins the index path without an operator search term.
+        profile_urls = _account_profile_urls(connection, account)
+        if profile_urls:
+            materials[LookupStrategy.SOURCE_POST_URL].append(
+                LookupQueryMaterial(LookupStrategy.SOURCE_POST_URL, profile_urls)
+            )
     revision = _digest(
         account["account_id"],
         account["platform_key"],
@@ -329,8 +343,42 @@ def _account_materials(
         account["handle"],
         account["display_name"],
         account["raw_observation_id"],
+        tuple(item.digest for item in materials[LookupStrategy.SOURCE_POST_URL]),
     )
     return account, materials, revision
+
+
+def _account_profile_urls(connection: sqlite3.Connection, account: sqlite3.Row) -> tuple[str, ...]:
+    """The seed account's profile-page URLs, most recent material first.
+
+    Handles are mutable labels: history matters because artist directories
+    keep listing renamed accounts under their old handle (d-rex's
+    ``d_rex_art``/``d_rex_too``).  Most recent first, deduplicated
+    case-insensitively, source-cased as observed.
+    """
+    urls: list[str] = []
+
+    def add(url: str | None) -> None:
+        if url and url not in urls:
+            urls.append(url)
+
+    add(account["canonical_url"])
+    add(account["profile_url"])
+    if str(account["platform_key"]) in ("x", "twitter"):
+        seen: set[str] = set()
+        for row in connection.execute(
+            """SELECT handle FROM account_snapshots
+                WHERE account_id = ? AND handle IS NOT NULL
+                ORDER BY observed_at DESC, account_snapshot_id DESC""",
+            (account["account_id"],),
+        ):
+            handle = str(row["handle"])
+            folded = handle.lower()
+            if folded in seen:
+                continue
+            seen.add(folded)
+            add(f"https://x.com/{handle}")
+    return tuple(urls)
 
 
 def plan_candidate_lookup(

@@ -274,16 +274,28 @@ def plan_searches(
     elif seed_file is not None:
         _, materials, _ = _file_materials(connection, seed_file)
     elif seed_account is not None:
-        strategies = tuple(
+        artist_strategies = tuple(
             strategy for strategy in LookupStrategy if strategy.value.startswith("artist_")
         )
         try:
-            _, materials, _ = _account_materials(connection, seed_account, strategies, search_term)
+            _, materials, _ = _account_materials(
+                connection,
+                seed_account,
+                (LookupStrategy.SOURCE_POST_URL, *artist_strategies),
+                search_term,
+            )
         except ValueError:
-            # Artist strategies need an operator-supplied search term;
+            # Artist name strategies need an operator-supplied search term;
             # without one they resolve to "no material" and the planner
-            # reports them excluded rather than failing the session.
-            materials = {}
+            # reports them excluded rather than failing the session —
+            # while identifier probes still plan from the account's
+            # recovered profile URLs.
+            _, materials, _ = _account_materials(
+                connection,
+                seed_account,
+                (LookupStrategy.SOURCE_POST_URL,),
+                None,
+            )
 
     def decide(
         *,

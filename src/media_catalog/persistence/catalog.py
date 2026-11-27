@@ -17,6 +17,22 @@ from media_catalog.records import (
 )
 
 
+def account_snapshot_digest(record: AccountRecord) -> str:
+    """Content digest over an account snapshot's profile fields.
+
+    Exactly the fields the snapshot rows carry: identity anchors and
+    observation time are excluded, so two observations of the same profile
+    state at different times share the digest.  The raw-observation backfill
+    reuses this to repair its own empty import extractions in place.
+    """
+    snapshot = asdict(record)
+    for key in ("platform", "native_id", "observed_at", "canonical_url", "availability"):
+        snapshot.pop(key)
+    return hashlib.sha256(
+        json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 class CatalogWrites:
     def __init__(self, database: CatalogDatabase) -> None:
         self.connection = caller_connection(database)
@@ -58,12 +74,7 @@ class CatalogWrites:
                 (record_platform_id, record.native_id),
             ).fetchone()[0]
         )
-        snapshot = asdict(record)
-        for key in ("platform", "native_id", "observed_at", "canonical_url", "availability"):
-            snapshot.pop(key)
-        snapshot_digest = hashlib.sha256(
-            json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
+        snapshot_digest = account_snapshot_digest(record)
         existing = self.connection.execute(
             """SELECT account_snapshot_id FROM account_snapshots
                WHERE account_id = ? AND snapshot_digest = ? AND raw_observation_id IS ?""",

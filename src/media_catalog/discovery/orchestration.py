@@ -670,11 +670,23 @@ class DiscoveryOrchestrator:
                 _, materials, _ = _account_materials(
                     connection,
                     int(session["seed_account_id"]),
-                    strategies_artist,
+                    (LookupStrategy.SOURCE_POST_URL, *strategies_artist),
                     session["search_term"],
                 )
             except ValueError:
-                return []
+                # No operator search term: artist name methods have no
+                # material, but identifier probes still resolve from the
+                # account's recovered profile URLs (planner/executor
+                # agreement on the same fallback).
+                try:
+                    _, materials, _ = _account_materials(
+                        connection,
+                        int(session["seed_account_id"]),
+                        (LookupStrategy.SOURCE_POST_URL,),
+                        None,
+                    )
+                except ValueError:
+                    return []
         values: list[str] = []
         for strategy in strategies_lookup:
             for material in materials.get(strategy) or ():

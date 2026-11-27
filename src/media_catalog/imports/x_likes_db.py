@@ -7,6 +7,7 @@ from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.imports.common import CountMap, ImportReport, now, run_import
+from media_catalog.imports.x_author import fx_author_fields
 from media_catalog.records import (
     AccountRecord,
     AssetFingerprintRecord,
@@ -106,24 +107,29 @@ def _import_rows(
         author_id = str(row["author_id"])
         observed_at = _time(_value(row, "fetched_at"))
         raw_id = _store_legacy_raw(writer, row, "account", author_id, observed_at, import_run_id)
+        fields = fx_author_fields(_author_fallback(row))
+        followers = _integer_value(row, "followers")
+        following = _integer_value(row, "following")
+        verified = _value(row, "verified")
         result = writer.upsert_account(
             AccountRecord(
                 "x",
                 author_id,
                 observed_at,
-                canonical_url=_text_value(row, "profile_url"),
-                handle=_text_value(row, "handle"),
-                display_name=_text_value(row, "display_name"),
-                bio=_text_value(row, "bio"),
-                location=_text_value(row, "location"),
-                website_url=_text_value(row, "website_url"),
-                profile_url=_text_value(row, "profile_url"),
-                avatar_url=_text_value(row, "avatar_url"),
-                banner_url=_text_value(row, "banner_url"),
-                followers=_integer_value(row, "followers"),
-                following=_integer_value(row, "following"),
-                verified=_bool(_value(row, "verified")),
-                verification_type=_text_value(row, "verification_type"),
+                canonical_url=_text_value(row, "profile_url") or fields["profile_url"],
+                handle=_text_value(row, "handle") or fields["handle"],
+                display_name=_text_value(row, "display_name") or fields["display_name"],
+                bio=_text_value(row, "bio") or fields["bio"],
+                location=_text_value(row, "location") or fields["location"],
+                website_url=_text_value(row, "website_url") or fields["website_url"],
+                profile_url=_text_value(row, "profile_url") or fields["profile_url"],
+                avatar_url=_text_value(row, "avatar_url") or fields["avatar_url"],
+                banner_url=_text_value(row, "banner_url") or fields["banner_url"],
+                followers=followers if followers is not None else fields["followers"],
+                following=following if following is not None else fields["following"],
+                verified=_bool(verified) if verified is not None else fields["verified"],
+                verification_type=_text_value(row, "verification_type")
+                or fields["verification_type"],
             ),
             raw_observation_id=raw_id,
         )
@@ -338,6 +344,20 @@ def _integer_value(row: sqlite3.Row, name: str) -> int | None:
 
 def _bool(value: object) -> bool | None:
     return None if value is None else bool(value)
+
+
+def _author_fallback(row: sqlite3.Row) -> dict[str, object]:
+    """Author object from the retained raw JSON, when the legacy row's
+    structured columns never carried the values (the live database's
+    accounts table): the raw is the evidence, the columns are an index."""
+    raw_json = _value(row, "raw_json")
+    if not raw_json:
+        return {}
+    try:
+        payload = json.loads(str(raw_json))
+    except (TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def _time(value: object) -> str:

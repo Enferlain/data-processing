@@ -39,6 +39,7 @@ COMMANDS = (
     "as-of",
     "timeline",
     "index",
+    "backfill",
 )
 
 
@@ -248,6 +249,18 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(index_import)
 
+    backfill = commands.add_parser(
+        "backfill",
+        description="Recover retained raw observations the importers dropped",
+    )
+    backfill.add_argument("catalog", type=Path)
+    backfill.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what the walk would do without writing anything",
+    )
+    add_json(backfill)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     catalog_label = public_path(arguments.catalog)
@@ -269,6 +282,14 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                     raw_observation_ids=arguments.raw_id,
                     clock=utc_now,
                 ),
+            }
+    if arguments.command == "backfill":
+        from media_catalog.imports.backfill import backfill_x_account_profiles
+
+        with CatalogDatabase(arguments.catalog) as database:
+            return {
+                "catalog": catalog_label,
+                **backfill_x_account_profiles(database, dry_run=arguments.dry_run),
             }
     if arguments.command == "label":
         from media_catalog.labeling.server import serve

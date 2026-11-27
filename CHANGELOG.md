@@ -15,6 +15,35 @@ Rules:
 
 
 
+## [2026-11-27]
+
+### Added
+
+- **X account identity recovered from retained raws: handle backfill,
+  temporal resolution report, account-seeded artist probes (bead
+  `data-processing-onu`, change `backfill-x-handle-history`, slice 2 of
+  the artist identity epic)** — the x-likes importer now falls back to the
+  raw author object when the legacy database's structured columns are empty
+  (the drop the audit measured at 3,147 handleless snapshots); `catalog
+  backfill` walks retained X raws in observation order into temporal
+  snapshot observations — state-sampled, repairing the importer's own
+  empty extractions in place, never touching another writer's populated
+  rows, idempotent — then fills missing account canonical URLs (NULL-only)
+  from the latest handle-bearing snapshot; a `handle-resolution` export
+  projection joins handle-kind references against recovered handle history
+  with unilateral/corroborated semantics (an artist directory listing the
+  URL is a unilateral claim; the account observed under the handle is
+  corroboration), rename flags, and claim provenance — report-only, nothing
+  confirms; account seeds now probe the artist-identifier index with their
+  profile URLs, one per distinct historical handle (renames stay matchable
+  under old directory listings), with no operator search term — the missing
+  account→artist-record transition. Live on the operator catalog: the
+  backfill correctly no-ops (the xarchive export's author objects carry
+  null handles; the ground-truth FxTwitter payloads live in the legacy
+  likes database, bead `data-processing-q71` to import) and d-rex's two
+  X handle references surface as unilateral claims subject to the d-rex
+  entity in the new report.
+
 ## [2026-11-26]
 
 ### Fixed

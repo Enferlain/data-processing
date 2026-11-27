@@ -1302,6 +1302,96 @@ def test_artist_identifier_records_leads_and_replans_on_reimport(
     assert steps[("index", "e621-artists", "artist_identifier")]["status"] == "complete"
 
 
+def test_account_seed_probes_identifier_index_from_recovered_handles(
+    catalog: Path, tmp_path: Path
+) -> None:
+    """Bead data-processing-onu, change backfill-x-handle-history: an
+    account seed probes the artist-identifier index with its recovered
+    profile material — current handle first, then historical (renamed)
+    handles — with no operator search term; artist NAME strategies stay
+    term-gated."""
+    from media_catalog.search_index.importers.e621_artists_export import (
+        import_e621_artists_export,
+    )
+
+    export = tmp_path / "artists.csv.gz"
+    _write_artists_export(
+        export,
+        [
+            {
+                "id": "7",
+                "name": "d_rex",
+                "other_names": "{}",
+                "group_name": "",
+                "linked_user_id": "",
+                "is_active": "t",
+                "is_locked": "f",
+                "creator_id": "1",
+                "created_at": "2020-03-05 10:20:10.734773",
+                "updated_at": "2026-08-05 18:49:54.39134",
+                # The artist directory still lists the account's OLD handle.
+                "active_urls": "https://x.com/d_rex_art",
+                "inactive_urls": "",
+            }
+        ],
+    )
+    artists_projection = tmp_path / "artists-lookup.sqlite"
+    import_e621_artists_export(export, destination=artists_projection)
+    _register(catalog, "e621-artists", artists_projection)
+
+    # The X account the operator's likes actually contain: observed under
+    # the old handle, renamed since. No canonical URL, no search term.
+    with CatalogDatabase(catalog) as database, database.transaction():
+        connection = database.connection
+        platform_id = int(
+            connection.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'x'"
+            ).fetchone()[0]
+        )
+        cursor = connection.execute(
+            """INSERT INTO accounts (platform_id, native_account_id, first_seen_at,
+                                      last_seen_at)
+               VALUES (?, '9001', '2026-01-10T00:00:00Z', '2026-03-15T00:00:00Z')""",
+            (platform_id,),
+        )
+        account_id = int(cursor.lastrowid)
+        connection.execute(
+            """INSERT INTO account_snapshots (account_id, observed_at, handle,
+                                              snapshot_digest)
+               VALUES (?, '2026-01-10T00:00:00Z', 'd_rex_art', ?)""",
+            (account_id, "c" * 64),
+        )
+        connection.execute(
+            """INSERT INTO account_snapshots (account_id, observed_at, handle,
+                                              snapshot_digest)
+               VALUES (?, '2026-03-15T00:00:00Z', 'd_rex_too', ?)""",
+            (account_id, "d" * 64),
+        )
+
+    with CatalogDatabase(catalog) as database:
+        result = DiscoveryOrchestrator(database).start(account_id=account_id)
+
+    steps = {(s["source_kind"], s["source"], s["method"]): s for s in result["steps"]}
+    identifier = steps[("index", "e621-artists", "artist_identifier")]
+    assert identifier["status"] == "complete"
+    assert identifier["result_count"] == 1
+    # Artist NAME strategies stay term-gated: none plans without a term.
+    assert not [
+        key
+        for key, step in steps.items()
+        if key[0] == "provider" and key[2].startswith("artist_") and step["status"] == "planned"
+    ]
+    with CatalogDatabase(catalog) as database:
+        lead = database.connection.execute(
+            """SELECT provider, artist_name, matched_url FROM discovery_artist_leads"""
+        ).fetchone()
+    assert lead is not None
+    assert lead["provider"] == "e621"
+    assert lead["artist_name"] == "d_rex"
+    # The historical handle bridged the account to the artist record.
+    assert lead["matched_url"] == "https://x.com/d_rex_art"
+
+
 def test_implausible_matched_urls_are_reported_not_recorded(catalog: Path, tmp_path: Path) -> None:
     """x.com/i is an intent page, not an artist profile: the hit is
     reported as skipped and no lead is recorded (bead data-processing-r8b)."""

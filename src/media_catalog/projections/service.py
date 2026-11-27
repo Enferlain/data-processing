@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.projections import assets, attribution, field_sources, output, posts, works
+from media_catalog.projections import (
+    assets,
+    attribution,
+    field_sources,
+    handle_resolution,
+    output,
+    posts,
+    works,
+)
 from media_catalog.projections.spec import (
     AS_OF_ALL_RETAINED,
     PROJECTION_SCHEMA_VERSION,
@@ -31,6 +39,7 @@ _KINDS: dict[str, Any] = {
     assets.KIND: assets,
     attribution.KIND: attribution,
     field_sources.KIND: field_sources,
+    handle_resolution.KIND: handle_resolution,
     posts.KIND: posts,
     works.KIND: works,
 }

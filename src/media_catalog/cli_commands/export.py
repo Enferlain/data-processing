@@ -14,6 +14,7 @@ from media_catalog.relationships import materialize_works
 _KIND_CHOICES = (
     "assets",
     "attribution-disagreements",
+    "handle-resolution",
     "post-field-sources",
     "posts",
     "works",
