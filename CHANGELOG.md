@@ -88,6 +88,29 @@ Rules:
   native identifiers on different platforms no longer false-join.
 
 
+### Added
+
+- **Artist leads promote into retained entities with full provenance (bead
+  `data-processing-yaa`, change `promote-artist-leads`, slice 3 of the
+  artist identity epic)** — `discovery_artist_leads` was write-only since
+  0033 ("operator inspection, later artist search" that never existed);
+  `catalog leads promote` is that step: one bounded `FETCH_ATTRIBUTION` run
+  per un-promoted lead (the proven `metadata e621-artist` path), persisting
+  the artist as an ordinary attribution entity — URLs, names, and
+  name-inferred tag links — with the chain explicit end to end: a
+  `discovery_lead_promotions` association binds the lead (session, matched
+  URL, index snapshot revision) to the remote run (requests, adapter
+  identity, budgets, new `artist_lead_promotion` origin kind) and the
+  resulting entity. Idempotent per lead and per (provider, artist id)
+  pair — the duplicate pair skips with the prior promotion named — failed
+  promotions retry, a command-level request budget stops at lead
+  boundaries, and other providers' leads are reported rather than ignored.
+  Live on the operator catalog: all 4 recorded leads promoted (greengirdle,
+  rmnarte, kyaputenu; the duplicate greengirdle pair skipped by pair), 3
+  requests total, each entity carrying its real URLs and names — the
+  audit's W1 lead-promotion wire is closed live.
+
+
 
 ## [2026-11-26]
 

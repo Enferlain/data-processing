@@ -104,8 +104,9 @@ BUDGET_BOUNDARIES = frozenset({"request", "page", "record", "time"})
 TAG_CATEGORIES = frozenset({"general", "artist", "copyright", "character", "meta", "unknown"})
 ATTRIBUTION_NAME_KINDS = frozenset({"primary", "alias", "other", "group"})
 # Origin kinds name what created a remote run; reprocess marks offline
-# replays of retained raw under a newer normalizer.
-LIBRARY_ORIGIN_KINDS = frozenset({"library_expansion", "reprocess"})
+# replays of retained raw under a newer normalizer, and artist lead
+# promotion marks the operator-gated lead-to-entity fetch (yaa).
+LIBRARY_ORIGIN_KINDS = frozenset({"library_expansion", "reprocess", "artist_lead_promotion"})
 _SECRET_IDENTITY_MARKERS = (
     "access_token=",
     "refresh_token=",

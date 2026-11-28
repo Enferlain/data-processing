@@ -33,7 +33,7 @@ def _fetch_adapter_for(platform: str) -> tuple[Any, float]:
     return adapter_construction(platform)
 
 
-COMMANDS = ("fetch", "discover")
+COMMANDS = ("fetch", "discover", "leads")
 
 
 def register(commands: argparse._SubParsersAction) -> None:
@@ -141,11 +141,58 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(discover_cmd)
 
+    leads = commands.add_parser(
+        "leads",
+        description="Operator-gated follow-ups on recorded discovery leads",
+    )
+    leads_commands = leads.add_subparsers(dest="leads_command", required=True)
+    promote = leads_commands.add_parser(
+        "promote",
+        description=(
+            "Promote artist leads into retained attribution entities with one"
+            " bounded artist fetch per lead (e621 needs credentials in the"
+            " environment)"
+        ),
+    )
+    promote.add_argument("catalog", type=Path)
+    promote.add_argument(
+        "--provider",
+        choices=("e621", "danbooru", "aibooru"),
+        default="e621",
+        help="promote this provider's leads",
+    )
+    promote.add_argument(
+        "--instance", choices=("e621", "e926"), default="e621", help="e621-engine instance"
+    )
+    promote.add_argument("--max-requests", type=int, default=10, help="command request budget")
+    promote.add_argument("--max-leads", type=int, help="promote at most N leads this run")
+    add_json(promote)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     if arguments.command == "fetch":
         return _execute_fetch(arguments)
+    if arguments.command == "leads":
+        return _execute_leads_promote(arguments)
     return _execute_discover(arguments)
+
+
+def _execute_leads_promote(arguments: argparse.Namespace) -> dict[str, object]:
+    from media_catalog.remote_sync.lead_promotion import promote_artist_leads
+
+    catalog_label = public_path(arguments.catalog)
+    adapter_factory, minimum_interval = adapter_construction(arguments.instance)
+    with httpx.Client() as client, CatalogDatabase(arguments.catalog) as database:
+        result = promote_artist_leads(
+            database,
+            adapter_factory(client),
+            provider=arguments.provider,
+            limits=SyncLimits(1, 1, 250, 60),
+            max_requests=arguments.max_requests,
+            max_leads=arguments.max_leads,
+            minimum_interval_seconds=minimum_interval,
+        )
+    return {"catalog": catalog_label, **result}
 
 
 def _execute_fetch(arguments: argparse.Namespace) -> dict[str, object]:
