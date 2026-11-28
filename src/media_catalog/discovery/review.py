@@ -27,6 +27,11 @@ class MatchReviewService:
         table = f"{kind}_match_candidates"
         id_column = f"{kind}_candidate_id"
         decision_table = f"{kind}_candidate_decisions"
+        if kind == "attribution" and state == "confirmed":
+            # Contradicting evidence must surface before the decision is
+            # recorded: conflicts are recorded append-only and the confirm
+            # fails closed (design D4).
+            self._fail_closed_attribution_conflicts(candidate_id)
         with self.database.transaction():
             row = self.connection.execute(
                 f"SELECT * FROM {table} WHERE {id_column} = ?", (candidate_id,)
@@ -72,6 +77,22 @@ class MatchReviewService:
             ):
                 self.rebuild_identity_component(
                     int(row["subject_account_id"]), row["target_account_id"]
+                )
+            elif (
+                kind == "attribution"
+                and state == "confirmed"
+                and row["relation_kind"] == "same_identity"
+            ):
+                identity_id = self.confirm_attribution_identity(row, candidate_id, decision_id)
+            elif (
+                kind == "attribution"
+                and row["relation_kind"] == "same_identity"
+                and row["current_state"] == "confirmed"
+            ):
+                # Reversal: membership recomputed from the remaining
+                # confirmed candidates; decisions retained (design D3).
+                self.rebuild_identity_component(
+                    subject_attribution_id=int(row["subject_attribution_id"])
                 )
         return {
             "match_ref": match_ref,
@@ -156,23 +177,279 @@ class MatchReviewService:
             )
         return identity_id
 
-    def rebuild_identity_component(
-        self, subject_account_id: int, target_account_id: int | None
-    ) -> None:
-        involved = {subject_account_id}
-        if target_account_id is not None:
-            involved.add(int(target_account_id))
-        old_groups: dict[int, int] = {}
-        for item in self.connection.execute(
-            """SELECT identity_id, account_id FROM identity_accounts
-               WHERE identity_id IN (
-                   SELECT identity_id FROM identity_accounts WHERE account_id IN (?, ?)
-               )""",
-            (subject_account_id, target_account_id or -1),
+    def confirm_attribution_identity(
+        self, candidate: Any, candidate_id: int, decision_id: int
+    ) -> int:
+        """Confirm a same-identity attribution candidate: resolve the target
+        like an account candidate, then join the subject attribution entity
+        and the target account into one identity (bead data-processing-nw9)."""
+        subject_entity = int(candidate["subject_attribution_id"])
+        target_id = candidate["target_account_id"]
+        reference_id = candidate["target_reference_id"]
+        if target_id is None:
+            reference = self._account_reference(reference_id)
+            if reference is None:
+                raise ValueError("attribution candidate has no compatible target")
+            if reference["identifier_kind"] != "stable_id":
+                raise ValueError(
+                    "attribution candidate target is a handle reference; confirmation "
+                    "requires a stable account id (the handle-resolution report "
+                    "supplies temporal candidates)"
+                )
+            timestamp = now()
+            self.connection.execute(
+                """INSERT INTO accounts
+                   (platform_id, native_account_id, canonical_url, availability,
+                    first_seen_at, last_seen_at)
+                   VALUES (?, ?, ?, 'unknown', ?, ?) ON CONFLICT DO NOTHING""",
+                (
+                    reference["platform_id"],
+                    reference["native_identifier"],
+                    reference["canonical_target_url"],
+                    timestamp,
+                    timestamp,
+                ),
+            )
+            target_id = int(
+                self.connection.execute(
+                    """SELECT account_id FROM accounts
+                       WHERE platform_id = ? AND native_account_id = ?""",
+                    (reference["platform_id"], reference["native_identifier"]),
+                ).fetchone()[0]
+            )
+            self.connection.execute(
+                """UPDATE platform_references SET resolved_account_id = ?
+                   WHERE platform_reference_id = ?""",
+                (target_id, reference_id),
+            )
+            # The reference is RETAINED on the candidate (unlike the account
+            # path): the handle-resolution report reads it as claim
+            # provenance for confirmed candidates.
+            self.connection.execute(
+                """UPDATE attribution_match_candidates SET target_account_id = ?
+                   WHERE attribution_candidate_id = ?""",
+                (target_id, candidate_id),
+            )
+        target_id = int(target_id)
+        entity_row = self.connection.execute(
+            """SELECT identity_id FROM identity_attribution_entities
+               WHERE attribution_entity_id = ?""",
+            (subject_entity,),
+        ).fetchone()
+        account_row = self.connection.execute(
+            "SELECT identity_id FROM identity_accounts WHERE account_id = ?",
+            (target_id,),
+        ).fetchone()
+        if (
+            entity_row is not None
+            and account_row is not None
+            and int(entity_row[0]) != int(account_row[0])
         ):
-            involved.add(int(item["account_id"]))
-            old_groups[int(item["account_id"])] = int(item["identity_id"])
-        edges = [
+            raise ValueError(
+                "identity conflict: attribution entity and target account already "
+                "belong to different identities"
+            )
+        identity_id = None
+        if entity_row is not None:
+            identity_id = int(entity_row[0])
+        elif account_row is not None:
+            identity_id = int(account_row[0])
+        if identity_id is None:
+            identity_id = int(
+                self.connection.execute(
+                    "INSERT INTO identities (created_at) VALUES (?)", (now(),)
+                ).lastrowid
+            )
+        self.connection.execute(
+            """INSERT INTO identity_attribution_entities
+               (identity_id, attribution_entity_id, attribution_candidate_id,
+                decision_id, added_at)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT(attribution_entity_id) DO NOTHING""",
+            (identity_id, subject_entity, candidate_id, decision_id, now()),
+        )
+        self.connection.execute(
+            """INSERT INTO identity_accounts
+               (identity_id, account_id, account_candidate_id, decision_id, added_at)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id) DO NOTHING""",
+            # Account-side provenance stays NULL: the attribution membership
+            # row carries the candidate and decision (design D2).
+            (identity_id, target_id, None, None, now()),
+        )
+        return identity_id
+
+    def _account_reference(self, reference_id: Any) -> Any:
+        if reference_id is None:
+            return None
+        return self.connection.execute(
+            """SELECT pr.*, p.platform_key FROM platform_references pr
+               JOIN platforms p USING (platform_id) WHERE platform_reference_id = ?""",
+            (reference_id,),
+        ).fetchone()
+
+    def _reference_account_id(self, reference: Any) -> int | None:
+        """The account a stable-id account reference resolves to, if any."""
+        if reference is None or reference["object_kind"] != "account":
+            return None
+        if reference["identifier_kind"] != "stable_id":
+            return None
+        if reference["resolved_account_id"] is not None:
+            return int(reference["resolved_account_id"])
+        row = self.connection.execute(
+            """SELECT account_id FROM accounts
+               WHERE platform_id = ? AND native_account_id = ?""",
+            (reference["platform_id"], reference["native_identifier"]),
+        ).fetchone()
+        return int(row[0]) if row else None
+
+    def _attribution_confirm_conflicts(self, candidate_id: int) -> list[tuple[str, str]]:
+        """Contradicting evidence against confirming one attribution
+        candidate: a rejected same-identity claim on the same entity-target
+        pair, or the entity and target already in different identities."""
+        candidate = self.connection.execute(
+            """SELECT subject_attribution_id, target_account_id, target_reference_id,
+                      relation_kind
+                 FROM attribution_match_candidates WHERE attribution_candidate_id = ?""",
+            (candidate_id,),
+        ).fetchone()
+        if candidate is None or candidate["relation_kind"] != "same_identity":
+            return []
+        entity_id = int(candidate["subject_attribution_id"])
+        account_id = candidate["target_account_id"]
+        if account_id is None:
+            account_id = self._reference_account_id(
+                self._account_reference(candidate["target_reference_id"])
+            )
+        else:
+            account_id = int(account_id)
+        conflicts: list[tuple[str, str]] = []
+        for row in self.connection.execute(
+            """SELECT c.attribution_candidate_id, c.target_account_id,
+                      c.target_reference_id
+                 FROM attribution_match_candidates c
+                 JOIN attribution_candidate_decisions d
+                   ON d.attribution_candidate_id = c.attribution_candidate_id
+                WHERE c.subject_attribution_id = ?
+                  AND c.attribution_candidate_id != ?
+                  AND c.relation_kind = 'same_identity'
+                  AND d.decision = 'rejected'
+                ORDER BY c.attribution_candidate_id""",
+            (entity_id, candidate_id),
+        ):
+            rejected_account = row["target_account_id"]
+            if rejected_account is None:
+                rejected_account = self._reference_account_id(
+                    self._account_reference(row["target_reference_id"])
+                )
+            same_pair = (
+                account_id is not None
+                and rejected_account is not None
+                and int(rejected_account) == int(account_id)
+            ) or (
+                candidate["target_reference_id"] is not None
+                and row["target_reference_id"] == candidate["target_reference_id"]
+            )
+            if same_pair:
+                conflicts.append(
+                    (
+                        "rejected_same_identity",
+                        "attribution candidate "
+                        f"{int(row['attribution_candidate_id'])} rejected this "
+                        "same-identity pairing; reverse that rejection first",
+                    )
+                )
+        if account_id is not None:
+            entity_row = self.connection.execute(
+                """SELECT identity_id FROM identity_attribution_entities
+                   WHERE attribution_entity_id = ?""",
+                (entity_id,),
+            ).fetchone()
+            account_row = self.connection.execute(
+                "SELECT identity_id FROM identity_accounts WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+            if (
+                entity_row is not None
+                and account_row is not None
+                and int(entity_row[0]) != int(account_row[0])
+            ):
+                conflicts.append(
+                    (
+                        "conflicting_stable_id",
+                        "attribution entity is in identity "
+                        f"{int(entity_row[0])} but the target account is in "
+                        f"identity {int(account_row[0])}",
+                    )
+                )
+        return conflicts
+
+    def _fail_closed_attribution_conflicts(self, candidate_id: int) -> None:
+        """Record conflicts in their own committed transaction, then fail the
+        confirm so no hollow confirmation is written (design D4)."""
+        conflicts = self._attribution_confirm_conflicts(candidate_id)
+        if not conflicts:
+            return
+        with self.database.transaction():
+            for kind, detail in conflicts:
+                self.connection.execute(
+                    """INSERT INTO attribution_identity_conflicts
+                       (attribution_candidate_id, conflict_kind, detail, created_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (candidate_id, kind, detail, now()),
+                )
+        raise ValueError("identity conflict: " + "; ".join(detail for _, detail in conflicts))
+
+    def rebuild_identity_component(
+        self,
+        subject_account_id: int | None = None,
+        target_account_id: int | None = None,
+        subject_attribution_id: int | None = None,
+    ) -> None:
+        """Recompute identity membership for the component touching the seed
+        nodes, from confirmed candidates on both sides: account candidates
+        (account-account edges) and attribution candidates (entity-account
+        edges).  Account-only behavior is unchanged; entity members join the
+        same recompute so account-side merges can never orphan them."""
+        involved_accounts: set[int] = set()
+        involved_entities: set[int] = set()
+        if subject_account_id is not None:
+            involved_accounts.add(int(subject_account_id))
+        if target_account_id is not None:
+            involved_accounts.add(int(target_account_id))
+        if subject_attribution_id is not None:
+            involved_entities.add(int(subject_attribution_id))
+        seed_identities: set[int] = set()
+        for account_id in involved_accounts:
+            row = self.connection.execute(
+                "SELECT identity_id FROM identity_accounts WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+            if row is not None:
+                seed_identities.add(int(row[0]))
+        for entity_id in involved_entities:
+            row = self.connection.execute(
+                """SELECT identity_id FROM identity_attribution_entities
+                   WHERE attribution_entity_id = ?""",
+                (entity_id,),
+            ).fetchone()
+            if row is not None:
+                seed_identities.add(int(row[0]))
+        old_account_groups: dict[int, int] = {}
+        old_entity_groups: dict[int, int] = {}
+        for identity_id in seed_identities:
+            for item in self.connection.execute(
+                "SELECT account_id FROM identity_accounts WHERE identity_id = ?",
+                (identity_id,),
+            ):
+                involved_accounts.add(int(item["account_id"]))
+                old_account_groups[int(item["account_id"])] = identity_id
+            for item in self.connection.execute(
+                """SELECT attribution_entity_id FROM identity_attribution_entities
+                   WHERE identity_id = ?""",
+                (identity_id,),
+            ):
+                involved_entities.add(int(item["attribution_entity_id"]))
+                old_entity_groups[int(item["attribution_entity_id"])] = identity_id
+        account_edges = [
             dict(row)
             for row in self.connection.execute(
                 """SELECT c.account_candidate_id, c.subject_account_id, c.target_account_id,
@@ -185,55 +462,108 @@ class MatchReviewService:
                      AND c.target_account_id IS NOT NULL"""
             )
         ]
+        attribution_edges = [
+            dict(row)
+            for row in self.connection.execute(
+                """SELECT c.attribution_candidate_id, c.subject_attribution_id,
+                          c.target_account_id,
+                          (SELECT d.attribution_decision_id
+                             FROM attribution_candidate_decisions d
+                            WHERE d.attribution_candidate_id = c.attribution_candidate_id
+                              AND d.decision = 'confirmed'
+                            ORDER BY d.attribution_decision_id DESC LIMIT 1) AS decision_id
+                   FROM attribution_match_candidates c
+                   WHERE c.current_state = 'confirmed' AND c.relation_kind = 'same_identity'
+                     AND c.target_account_id IS NOT NULL"""
+            )
+        ]
         changed = True
         while changed:
             changed = False
-            for edge in edges:
+            for edge in account_edges:
                 endpoints = {
                     int(edge["subject_account_id"]),
                     int(edge["target_account_id"]),
                 }
-                if endpoints & involved and not endpoints <= involved:
-                    involved.update(endpoints)
+                if endpoints & involved_accounts and not endpoints <= involved_accounts:
+                    involved_accounts.update(endpoints)
                     changed = True
-        if not involved:
+            for edge in attribution_edges:
+                entity = int(edge["subject_attribution_id"])
+                account = int(edge["target_account_id"])
+                touches = entity in involved_entities or account in involved_accounts
+                contained = entity in involved_entities and account in involved_accounts
+                if touches and not contained:
+                    involved_entities.add(entity)
+                    involved_accounts.add(account)
+                    changed = True
+        if not involved_accounts and not involved_entities:
             return
-        placeholders = ",".join("?" for _ in involved)
-        self.connection.execute(
-            f"DELETE FROM identity_accounts WHERE account_id IN ({placeholders})",
-            tuple(involved),
-        )
-        edges = [
+        if involved_accounts:
+            placeholders = ",".join("?" for _ in involved_accounts)
+            self.connection.execute(
+                f"DELETE FROM identity_accounts WHERE account_id IN ({placeholders})",
+                tuple(involved_accounts),
+            )
+        if involved_entities:
+            placeholders = ",".join("?" for _ in involved_entities)
+            self.connection.execute(
+                f"""DELETE FROM identity_attribution_entities
+                    WHERE attribution_entity_id IN ({placeholders})""",
+                tuple(involved_entities),
+            )
+        account_edges = [
             edge
-            for edge in edges
-            if int(edge["subject_account_id"]) in involved
-            or int(edge["target_account_id"]) in involved
+            for edge in account_edges
+            if int(edge["subject_account_id"]) in involved_accounts
+            or int(edge["target_account_id"]) in involved_accounts
         ]
-        parent: dict[int, int] = {}
+        attribution_edges = [
+            edge
+            for edge in attribution_edges
+            if int(edge["subject_attribution_id"]) in involved_entities
+            or int(edge["target_account_id"]) in involved_accounts
+        ]
+        parent: dict[tuple[str, int], tuple[str, int]] = {}
 
-        def find(account_id: int) -> int:
-            parent.setdefault(account_id, account_id)
-            while parent[account_id] != account_id:
-                parent[account_id] = parent[parent[account_id]]
-                account_id = parent[account_id]
-            return account_id
+        def find(node: tuple[str, int]) -> tuple[str, int]:
+            parent.setdefault(node, node)
+            while parent[node] != node:
+                parent[node] = parent[parent[node]]
+                node = parent[node]
+            return node
 
-        for edge in edges:
-            first = int(edge["subject_account_id"])
-            second = int(edge["target_account_id"])
+        for edge in account_edges:
+            first = ("a", int(edge["subject_account_id"]))
+            second = ("a", int(edge["target_account_id"]))
             first_root, second_root = find(first), find(second)
             if first_root != second_root:
                 parent[second_root] = first_root
-        components: dict[int, list[int]] = {}
-        for account_id in parent:
-            components.setdefault(find(account_id), []).append(account_id)
+        for edge in attribution_edges:
+            first = ("e", int(edge["subject_attribution_id"]))
+            second = ("a", int(edge["target_account_id"]))
+            first_root, second_root = find(first), find(second)
+            if first_root != second_root:
+                parent[second_root] = first_root
+        components: dict[tuple[str, int], list[tuple[str, int]]] = {}
+        for node in parent:
+            components.setdefault(find(node), []).append(node)
         used_identities: set[int] = set()
-        for accounts in components.values():
+        for nodes in components.values():
+            candidate_identities = [
+                old_account_groups[member_id]
+                for side, member_id in nodes
+                if side == "a" and member_id in old_account_groups
+            ] + [
+                old_entity_groups[member_id]
+                for side, member_id in nodes
+                if side == "e" and member_id in old_entity_groups
+            ]
             identity_id = next(
                 (
-                    old_groups[account_id]
-                    for account_id in accounts
-                    if account_id in old_groups and old_groups[account_id] not in used_identities
+                    old_identity
+                    for old_identity in candidate_identities
+                    if old_identity not in used_identities
                 ),
                 None,
             )
@@ -244,28 +574,60 @@ class MatchReviewService:
                     ).lastrowid
                 )
             used_identities.add(identity_id)
-            for account_id in accounts:
-                evidence = next(
-                    edge
-                    for edge in edges
-                    if account_id
-                    in {int(edge["subject_account_id"]), int(edge["target_account_id"])}
-                )
-                self.connection.execute(
-                    """INSERT INTO identity_accounts
-                       (identity_id, account_id, account_candidate_id, decision_id, added_at)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (
-                        identity_id,
-                        account_id,
-                        evidence["account_candidate_id"],
-                        evidence["decision_id"],
-                        now(),
-                    ),
-                )
+            for side, member_id in nodes:
+                if side == "a":
+                    evidence = next(
+                        (
+                            edge
+                            for edge in account_edges
+                            if member_id
+                            in {
+                                int(edge["subject_account_id"]),
+                                int(edge["target_account_id"]),
+                            }
+                        ),
+                        None,
+                    )
+                    if evidence is not None:
+                        candidate_id = evidence["account_candidate_id"]
+                        decision = evidence["decision_id"]
+                    else:
+                        # Membered only through an attribution claim: the
+                        # attribution membership row carries the provenance.
+                        candidate_id = None
+                        decision = None
+                    self.connection.execute(
+                        """INSERT INTO identity_accounts
+                           (identity_id, account_id, account_candidate_id, decision_id,
+                            added_at)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (identity_id, member_id, candidate_id, decision, now()),
+                    )
+                else:
+                    evidence = next(
+                        edge
+                        for edge in attribution_edges
+                        if member_id == int(edge["subject_attribution_id"])
+                    )
+                    self.connection.execute(
+                        """INSERT INTO identity_attribution_entities
+                           (identity_id, attribution_entity_id, attribution_candidate_id,
+                            decision_id, added_at)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (
+                            identity_id,
+                            member_id,
+                            evidence["attribution_candidate_id"],
+                            evidence["decision_id"],
+                            now(),
+                        ),
+                    )
         self.connection.execute(
             """DELETE FROM identities WHERE NOT EXISTS (
                    SELECT 1 FROM identity_accounts ia
-                   WHERE ia.identity_id = identities.identity_id
+                    WHERE ia.identity_id = identities.identity_id
+               ) AND NOT EXISTS (
+                   SELECT 1 FROM identity_attribution_entities iae
+                    WHERE iae.identity_id = identities.identity_id
                )"""
         )

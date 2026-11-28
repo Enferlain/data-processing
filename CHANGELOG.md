@@ -44,6 +44,35 @@ Rules:
   X handle references surface as unilateral claims subject to the d-rex
   entity in the new report.
 
+### Added
+
+- **Attribution confirmation joins identities: reference resolution,
+  entity membership, recorded conflicts (bead `data-processing-nw9`,
+  change `confirm-attribution-candidates`, slice 2 of the artist identity
+  epic)** — confirming a same-identity attribution candidate stops being a
+  hollow state flip: a stable-id target reference resolves exactly like an
+  account candidate (metadata-empty account created from platform + native
+  id, reference resolved, candidate retargeted while retaining the
+  reference as claim provenance for the handle-resolution report), and the
+  subject attribution entity and the target account become members of one
+  identity — attribution entities hold membership directly with
+  candidate + decision provenance (new `identity_attribution_entities`
+  table), so two entities confirmed to the same account join one identity
+  without any account acting as a bridge. Handle references defer
+  fail-closed with a diagnostic naming the temporal handle-resolution
+  path; contradicting confirmations (a rejected same-identity claim on the
+  same pair, or entity and account already in different identities) record
+  an append-only conflict row (`attribution_identity_conflicts`) and fail
+  closed; reversal recomputes membership from the remaining confirmed
+  candidates — the account-candidate identity rebuild is generalized to
+  mixed account/entity components so entity memberships survive
+  account-side merges and reversals. `match-show` reports an attribution
+  candidate's identity members; a confirmed entity remains an executable
+  explicit library-expansion target. Live on the operator catalog (now
+  schema 43): confirm-attempting d-rex's pending handle-reference
+  candidate defers with the diagnostic and records nothing.
+
+
 ## [2026-11-26]
 
 ### Fixed

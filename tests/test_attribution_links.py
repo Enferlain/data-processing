@@ -7,9 +7,9 @@ against the platform registry, and become platform references — the
 tag-to-handle identity bridge stops dying one table short.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
+
+import pytest
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery import DiscoveryService
@@ -135,16 +135,23 @@ def test_recognized_attribution_url_becomes_reviewable_candidate(tmp_path: Path)
             (row["attribution_candidate_id"],),
         ).fetchall()
         assert evidence and evidence[0]["evidence_kind"] == "official_link"
-        # Review flows through the generic candidate surface.
-        reviewed = DiscoveryService(database).review(
-            f"attribution:{row['attribution_candidate_id']}",
-            "confirmed",
-            note="operator: artist's own listing",
-        )
-        assert reviewed["decision"] == "confirmed"
+        # Review flows through the generic candidate surface — and a handle
+        # reference CANNOT confirm (bead data-processing-nw9): the attempt
+        # defers with the diagnostic naming the temporal resolution path,
+        # records nothing, and the candidate stays pending.
+        with pytest.raises(ValueError, match="handle reference"):
+            DiscoveryService(database).review(
+                f"attribution:{row['attribution_candidate_id']}",
+                "confirmed",
+                note="operator: artist's own listing",
+            )
         state = connection.execute(
             "SELECT current_state FROM attribution_match_candidates"
             " WHERE attribution_candidate_id = ?",
             (row["attribution_candidate_id"],),
         ).fetchone()
-        assert state["current_state"] == "confirmed"
+        assert state["current_state"] == "pending"
+        decisions = connection.execute(
+            "SELECT COUNT(*) FROM attribution_candidate_decisions"
+        ).fetchone()[0]
+        assert decisions == 0

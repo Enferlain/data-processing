@@ -109,10 +109,64 @@ class DiscoveryQueries:
                 (candidate_id,),
             )
         ]
+        identity: dict[str, Any] | None = None
+        if kind == "attribution":
+            identity = self._attribution_identity(int(row["subject_attribution_id"]))
         return {
             "match_ref": match_ref,
             "kind": kind,
             "candidate": dict(row),
             "evidence": evidence,
             "history": history,
+            "identity": identity,
+        }
+
+    def _attribution_identity(self, attribution_entity_id: int) -> dict[str, Any] | None:
+        """The identity holding an attribution entity, with its members —
+        confirmed attribution candidates join entities and accounts into one
+        identity (bead data-processing-nw9)."""
+        row = self.connection.execute(
+            """SELECT identity_id FROM identity_attribution_entities
+               WHERE attribution_entity_id = ?""",
+            (attribution_entity_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        identity_id = int(row[0])
+        accounts = [
+            {
+                "account_id": int(item["account_id"]),
+                "platform": str(item["platform_key"]),
+                "native_account_id": str(item["native_account_id"]),
+            }
+            for item in self.connection.execute(
+                """SELECT ia.account_id, p.platform_key, a.native_account_id
+                     FROM identity_accounts ia
+                     JOIN accounts a USING(account_id)
+                     JOIN platforms p USING(platform_id)
+                    WHERE ia.identity_id = ? ORDER BY ia.account_id""",
+                (identity_id,),
+            )
+        ]
+        entities = [
+            {
+                "attribution_entity_id": int(item["attribution_entity_id"]),
+                "platform": str(item["platform_key"]),
+                "provider_attribution_id": str(item["provider_attribution_id"]),
+            }
+            for item in self.connection.execute(
+                """SELECT iae.attribution_entity_id, p.platform_key,
+                          e.provider_attribution_id
+                     FROM identity_attribution_entities iae
+                     JOIN attribution_entities e
+                       ON e.attribution_entity_id = iae.attribution_entity_id
+                     JOIN platforms p ON p.platform_id = e.platform_id
+                    WHERE iae.identity_id = ? ORDER BY iae.attribution_entity_id""",
+                (identity_id,),
+            )
+        ]
+        return {
+            "identity_id": identity_id,
+            "accounts": accounts,
+            "attribution_entities": entities,
         }
