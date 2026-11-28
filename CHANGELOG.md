@@ -72,6 +72,22 @@ Rules:
   schema 43): confirm-attempting d-rex's pending handle-reference
   candidate defers with the diagnostic and records nothing.
 
+### Changed
+
+- **Identity consumers see attribution members (bead `data-processing-3ig`,
+  change `extend-attribution-identity-consumers`, slice 2 of the artist
+  identity epic)** — "everything confirmed to be artist X" now spans accounts
+  and attribution entities in both consumers: library expansion planning
+  from an account seed enumerates the seed's confirmed identity's
+  attribution-entity members as CONFIRMED-authority targets (capability
+  gated, with candidate/decision provenance; capability-less members surface
+  as bounded exclusions), and the attribution-disagreements projection's
+  confirmed join spans member types — a tag-implied entity joined to a
+  participant account or another entity excludes a pair exactly as account
+  membership does, while account joins become platform-qualified so equal
+  native identifiers on different platforms no longer false-join.
+
+
 
 ## [2026-11-26]
 

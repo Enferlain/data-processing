@@ -569,6 +569,47 @@ def _candidate_choices(
                     reference,
                 )
             )
+        for row in connection.execute(
+            """SELECT DISTINCT iae.attribution_entity_id,
+                      iae.attribution_candidate_id, iae.decision_id
+                 FROM identity_accounts seed_membership
+                 JOIN identity_attribution_entities iae USING(identity_id)
+                 JOIN attribution_match_candidates candidate
+                   ON candidate.attribution_candidate_id = iae.attribution_candidate_id
+                 JOIN attribution_candidate_decisions decision
+                   ON decision.attribution_decision_id = iae.decision_id
+                WHERE seed_membership.account_id = ?
+                  AND candidate.current_state = 'confirmed'
+                  AND candidate.relation_kind = 'same_identity'
+                  AND decision.decision = 'confirmed'
+                ORDER BY iae.attribution_entity_id""",
+            (seed_id,),
+        ):
+            # "Everything confirmed to be artist X" spans accounts AND
+            # attribution entities: confirmed entity members are expansion
+            # targets under the same CONFIRMED authority (bead 3ig).
+            reference = (
+                f"attribution_candidate:{row['attribution_candidate_id']}"
+                f"/decision:{row['decision_id']}"
+            )
+            try:
+                target = _attribution_target(connection, int(row["attribution_entity_id"]))
+            except ValueError as error:
+                exclusions.append(
+                    {
+                        "source": f"attribution:{row['attribution_entity_id']}",
+                        "reason": str(error),
+                    }
+                )
+                continue
+            choices.append(
+                _choice(
+                    target,
+                    ExpansionAuthority(ExpansionAuthorityMode.CONFIRMED, reference),
+                    "confirmed_identity",
+                    reference,
+                )
+            )
     else:
         for row in connection.execute(
             """SELECT account_candidate_id, current_state

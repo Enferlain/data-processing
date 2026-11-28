@@ -134,6 +134,113 @@ def test_explicit_e621_artist_tag_target_is_executable_and_preserves_tag_identit
     assert plan.selected.authority.note == "operator selected the reviewed provider artist tag"
 
 
+def test_confirmed_entity_member_is_a_confirmed_expansion_target(tmp_path: Path) -> None:
+    """Bead data-processing-3ig: a seed account's confirmed identity holds
+    an e621 tag entity — the entity enumerates as a CONFIRMED-authority
+    target with candidate/decision provenance, and planning from the seed
+    composes account and attribution targets."""
+    from media_catalog.discovery import DiscoveryService
+
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        writer = CatalogWriter(database)
+        with database.transaction():
+            attribution_id = _e621_attribution(writer)
+            _e621_tag(writer)
+            # The artist directory lists a pixiv profile: a stable-id
+            # account reference candidate.
+            database.connection.execute(
+                """INSERT INTO attribution_urls (attribution_entity_id, url, observed_at)
+                   VALUES (?, 'https://www.pixiv.net/users/12345', ?)""",
+                (attribution_id, NOW),
+            )
+        DiscoveryService(database).discover()
+        candidate = database.connection.execute(
+            """SELECT attribution_candidate_id FROM attribution_match_candidates
+                WHERE subject_attribution_id = ?""",
+            (attribution_id,),
+        ).fetchone()
+        assert candidate is not None
+        reviewed = DiscoveryService(database).review(
+            f"attribution:{candidate['attribution_candidate_id']}", "confirmed"
+        )
+        pixiv_account_id = int(
+            database.connection.execute(
+                """SELECT a.account_id FROM accounts a JOIN platforms p USING(platform_id)
+                    WHERE p.platform_key = 'pixiv' AND a.native_account_id = '12345'"""
+            ).fetchone()[0]
+        )
+
+        plan = plan_library_expansion(database, f"account:{pixiv_account_id}")
+
+    entity_choice = next(
+        choice for choice in plan.choices if choice.target.kind.value == "attribution"
+    )
+    assert entity_choice.authority.mode.value == "confirmed"
+    assert entity_choice.authority.reference == (
+        f"attribution_candidate:{candidate['attribution_candidate_id']}"
+        f"/decision:{reviewed['decision_id']}"
+    )
+    assert entity_choice.source_kind == "confirmed_identity"
+    assert entity_choice.target.native_id == f"tag:{TAG_ID}"
+    # Seed account choice plus the entity sibling: ambiguous, explicit
+    # selection required — and the entity stays executable.
+    assert len(plan.choices) == 2
+    assert plan.selected is None
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        selected = plan_library_expansion(
+            database,
+            f"account:{pixiv_account_id}",
+            target=f"attribution:{attribution_id}",
+            selection_note="operator selected the confirmed entity member",
+        )
+    assert selected.executable is True
+
+
+def test_confirmed_member_without_capability_surfaces_as_exclusion(tmp_path: Path) -> None:
+    """A confirmed entity whose platform declares no expansion capability is
+    a bounded exclusion, never a target."""
+    from media_catalog.discovery import DiscoveryService
+
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        connection = database.connection
+        # An x-platform attribution entity: x declares no attribution
+        # expansion capability.
+        connection.execute(
+            """INSERT INTO attribution_entities
+                   (platform_id, provider_attribution_id, adapter_version,
+                    first_seen_at, last_seen_at)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'x'),
+                       'x-entity-1', 'test-v1', ?, ?)""",
+            (NOW, NOW),
+        )
+        entity_id = int(connection.execute("SELECT last_insert_rowid()").fetchone()[0])
+        connection.execute(
+            """INSERT INTO attribution_urls (attribution_entity_id, url, observed_at)
+               VALUES (?, 'https://www.pixiv.net/users/12345', ?)""",
+            (entity_id, NOW),
+        )
+        connection.commit()
+        DiscoveryService(database).discover()
+        candidate = connection.execute(
+            """SELECT attribution_candidate_id FROM attribution_match_candidates
+                WHERE subject_attribution_id = ?""",
+            (entity_id,),
+        ).fetchone()
+        DiscoveryService(database).review(
+            f"attribution:{candidate['attribution_candidate_id']}", "confirmed"
+        )
+        pixiv_account_id = int(
+            connection.execute(
+                """SELECT a.account_id FROM accounts a JOIN platforms p USING(platform_id)
+                    WHERE p.platform_key = 'pixiv' AND a.native_account_id = '12345'"""
+            ).fetchone()[0]
+        )
+        plan = plan_library_expansion(database, f"account:{pixiv_account_id}")
+
+    assert not any(choice.target.kind.value == "attribution" for choice in plan.choices)
+    assert any(exclusion["source"] == f"attribution:{entity_id}" for exclusion in plan.exclusions)
+
+
 @pytest.mark.parametrize(
     "attribution_id_factory,tag_factory,match",
     [

@@ -283,41 +283,126 @@ def _tag_implied(connection: sqlite3.Connection, post_id: int) -> list[dict[str,
 def _confirmed_join(
     connection: sqlite3.Connection, subject: dict[str, Any], target: dict[str, Any]
 ) -> bool:
-    """True when a confirmed identity membership joins any account pair."""
+    """True when a confirmed identity membership joins any attribution pair
+    across the ends: accounts with accounts, attribution entities with
+    attribution entities, or either mixed — identity membership spans both
+    member types, so a tag-implied entity joins a participant account the
+    same way two accounts join (bead data-processing-3ig)."""
 
-    subject_native_ids = [
-        entry["native_id"]
-        for entry in subject["attribution"]
-        if entry["identity_kind"] == "participant"
-    ]
-    target_native_ids = [
-        entry["native_id"]
-        for entry in target["attribution"]
-        if entry["identity_kind"] == "participant"
-    ]
-    if not subject_native_ids or not target_native_ids:
+    subject_accounts, subject_entities = _identity_members(subject)
+    target_accounts, target_entities = _identity_members(target)
+    if not (subject_accounts or subject_entities):
         return False
-    query, values = _confirmed_join_query(subject_native_ids, target_native_ids)
-    return connection.execute(query, values).fetchone() is not None
+    if not (target_accounts or target_entities):
+        return False
+    for query, values in _confirmed_join_queries(
+        subject_accounts, subject_entities, target_accounts, target_entities
+    ):
+        if connection.execute(query, values).fetchone() is not None:
+            return True
+    return False
 
 
-def _confirmed_join_query(
-    subject_native_ids: list[str], target_native_ids: list[str]
-) -> tuple[str, list[str]]:
-    subject_marks = ",".join("?" * len(subject_native_ids))
-    target_marks = ",".join("?" * len(target_native_ids))
-    query = f"""
-        SELECT 1
-          FROM identity_accounts ia
-          JOIN identity_accounts ib ON ib.identity_id = ia.identity_id
-          JOIN accounts sa ON sa.account_id = ia.account_id
-          JOIN accounts tb ON tb.account_id = ib.account_id
-         WHERE sa.native_account_id IN ({subject_marks})
-           AND tb.native_account_id IN ({target_marks})
-           AND sa.account_id <> tb.account_id
-         LIMIT 1
-    """
-    return query, [*subject_native_ids, *target_native_ids]
+def _identity_members(
+    endpoint: dict[str, Any],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """The endpoint's attribution as identity-member keys, platform-qualified:
+    participant entries are account members, tag-implied entries are
+    attribution-entity members."""
+    accounts: list[tuple[str, str]] = []
+    entities: list[tuple[str, str]] = []
+    for entry in endpoint["attribution"]:
+        key = (str(entry["platform"]), str(entry["native_id"]))
+        if entry["identity_kind"] == "participant":
+            accounts.append(key)
+        else:
+            entities.append(key)
+    return accounts, entities
+
+
+def _confirmed_join_queries(
+    subject_accounts: list[tuple[str, str]],
+    subject_entities: list[tuple[str, str]],
+    target_accounts: list[tuple[str, str]],
+    target_entities: list[tuple[str, str]],
+) -> list[tuple[str, list[str]]]:
+    """Same-identity membership queries for every member-type combination."""
+    queries: list[tuple[str, list[str]]] = []
+    if subject_accounts and target_accounts:
+        queries.append(
+            (
+                f"""
+                SELECT 1
+                  FROM identity_accounts ia
+                  JOIN identity_accounts ib ON ib.identity_id = ia.identity_id
+                  JOIN accounts sa ON sa.account_id = ia.account_id
+                  JOIN platforms sp ON sp.platform_id = sa.platform_id
+                  JOIN accounts tb ON tb.account_id = ib.account_id
+                  JOIN platforms tp ON tp.platform_id = tb.platform_id
+                 WHERE (sp.platform_key, sa.native_account_id) IN {_marks(subject_accounts)}
+                   AND (tp.platform_key, tb.native_account_id) IN {_marks(target_accounts)}
+                   AND sa.account_id <> tb.account_id
+                 LIMIT 1
+                """,
+                [*_values(subject_accounts), *_values(target_accounts)],
+            )
+        )
+    if subject_entities and target_entities:
+        queries.append(
+            (
+                f"""
+                SELECT 1
+                  FROM identity_attribution_entities ea
+                  JOIN identity_attribution_entities eb ON eb.identity_id = ea.identity_id
+                  JOIN attribution_entities se
+                    ON se.attribution_entity_id = ea.attribution_entity_id
+                  JOIN platforms sp ON sp.platform_id = se.platform_id
+                  JOIN attribution_entities te
+                    ON te.attribution_entity_id = eb.attribution_entity_id
+                  JOIN platforms tp ON tp.platform_id = te.platform_id
+                 WHERE (sp.platform_key, se.provider_attribution_id) IN {_marks(subject_entities)}
+                   AND (tp.platform_key, te.provider_attribution_id) IN {_marks(target_entities)}
+                   AND se.attribution_entity_id <> te.attribution_entity_id
+                 LIMIT 1
+                """,
+                [*_values(subject_entities), *_values(target_entities)],
+            )
+        )
+    for subject_side, target_side, account_first in (
+        (subject_accounts, target_entities, True),
+        (subject_entities, target_accounts, False),
+    ):
+        if subject_side and target_side:
+            account_members = subject_side if account_first else target_side
+            entity_members = target_side if account_first else subject_side
+            queries.append(
+                (
+                    f"""
+                    SELECT 1
+                      FROM identity_accounts ia
+                      JOIN identity_attribution_entities ie
+                        ON ie.identity_id = ia.identity_id
+                      JOIN accounts a ON a.account_id = ia.account_id
+                      JOIN platforms pa ON pa.platform_id = a.platform_id
+                      JOIN attribution_entities e
+                        ON e.attribution_entity_id = ie.attribution_entity_id
+                      JOIN platforms pe ON pe.platform_id = e.platform_id
+                     WHERE (pa.platform_key, a.native_account_id) IN {_marks(account_members)}
+                       AND (pe.platform_key, e.provider_attribution_id) IN {_marks(entity_members)}
+                     LIMIT 1
+                    """,
+                    [*_values(account_members), *_values(entity_members)],
+                )
+            )
+    return queries
+
+
+def _marks(members: list[tuple[str, str]]) -> str:
+    return "(" + ",".join("(?, ?)" for _ in members) + ")"
+
+
+def _values(members: list[tuple[str, str]]) -> list[str]:
+    return [value for member in members for value in member]
 
 
 def _name_match(subject: dict[str, Any], target: dict[str, Any]) -> bool:

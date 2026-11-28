@@ -456,3 +456,137 @@ def test_unsupported_endpoint_kinds_report_as_exclusions(tmp_path: Path) -> None
     result = run_export(catalog, kind="attribution-disagreements", out_dir=out, clock=lambda: NOW)
     reasons = {e["reason"]: e["count"] for e in result["counts"]["excluded"]}
     assert reasons.get("unsupported_endpoint_kind", 0) >= 2
+
+
+def test_entity_membership_excludes_the_pair(tmp_path: Path) -> None:
+    """Bead data-processing-3ig: a tag-implied attribution entity on one end
+    sharing a confirmed identity with the other end's participant account
+    (or entity) excludes the pair — membership joins span member types."""
+    # Mixed: the repost end's tag-implied entity + the original end's
+    # participant account in one identity.
+    catalog = tmp_path / "mixed.sqlite3"
+    _seed(catalog)
+    _link(catalog)
+    ids = _read_ids(catalog)
+    with CatalogDatabase(catalog) as database:
+        c = database.connection
+        entity = int(
+            c.execute("SELECT attribution_entity_id FROM attribution_entities").fetchone()[0]
+        )
+        c.execute("INSERT INTO identities (created_at) VALUES ('2026-01-01T00:00:00Z')")
+        identity = int(c.execute("SELECT identity_id FROM identities").fetchone()[0])
+        c.execute(
+            "INSERT INTO identity_attribution_entities (identity_id,"
+            " attribution_entity_id, added_at) VALUES (?, ?, '2026-01-01T00:00:00Z')",
+            (identity, entity),
+        )
+        c.execute(
+            "INSERT INTO identity_accounts (identity_id, account_id, added_at)"
+            " VALUES (?, ?, '2026-01-01T00:00:00Z')",
+            (identity, ids["artist-original"]),
+        )
+        database.connection.commit()
+    plan = plan_export(catalog, kind="attribution-disagreements")
+    assert plan["counts"] == {
+        "included": 0,
+        "excluded": [{"reason": "confirmed_identity_join", "count": 1}],
+    }
+
+    # Entity x entity: a second tag-implied entity on the original end,
+    # both entities in one identity.
+    catalog2 = tmp_path / "entities.sqlite3"
+    _seed(catalog2)
+    _link(catalog2)
+    with CatalogDatabase(catalog2) as database:
+        c = database.connection
+        first_entity = int(
+            c.execute("SELECT attribution_entity_id FROM attribution_entities").fetchone()[0]
+        )
+        platform = int(
+            c.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'danbooru'"
+            ).fetchone()[0]
+        )
+        c.execute(
+            """INSERT INTO tags (platform_id, category, name, normalization_version)
+               VALUES (?, 'artist', 'artist-repost', 'tag-norm-v1')""",
+            (platform,),
+        )
+        tag = int(c.execute("SELECT tag_id FROM tags WHERE name = 'artist-repost'").fetchone()[0])
+        ids2 = _read_ids(catalog2)
+        c.execute(
+            "INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at)"
+            " VALUES (?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            (ids2["5001"], tag),
+        )
+        c.execute(
+            """INSERT INTO attribution_entities (platform_id, provider_attribution_id,
+                                                  adapter_version, first_seen_at, last_seen_at)
+               VALUES (?, 'artist-entity-2', 'test-v1', '2026-01-01T00:00:00Z',
+                       '2026-01-01T00:00:00Z')""",
+            (platform,),
+        )
+        second_entity = int(
+            c.execute(
+                "SELECT attribution_entity_id FROM attribution_entities"
+                " WHERE provider_attribution_id = 'artist-entity-2'"
+            ).fetchone()[0]
+        )
+        c.execute(
+            "INSERT INTO attribution_tag_links (attribution_entity_id, tag_id, observed_at)"
+            " VALUES (?, ?, '2026-01-01T00:00:00Z')",
+            (second_entity, tag),
+        )
+        c.execute("INSERT INTO identities (created_at) VALUES ('2026-01-01T00:00:00Z')")
+        identity = int(c.execute("SELECT identity_id FROM identities").fetchone()[0])
+        for entity in (first_entity, second_entity):
+            c.execute(
+                "INSERT INTO identity_attribution_entities (identity_id,"
+                " attribution_entity_id, added_at) VALUES (?, ?, '2026-01-01T00:00:00Z')",
+                (identity, entity),
+            )
+        database.connection.commit()
+    plan2 = plan_export(catalog2, kind="attribution-disagreements")
+    assert plan2["counts"] == {
+        "included": 0,
+        "excluded": [{"reason": "confirmed_identity_join", "count": 1}],
+    }
+
+
+def test_native_ids_do_not_join_across_platforms(tmp_path: Path) -> None:
+    """Equal native identifiers on different platforms are different
+    accounts: the confirmed join is platform-qualified."""
+    catalog = tmp_path / "platforms.sqlite3"
+    _seed(catalog)
+    _link(catalog)
+    ids = _read_ids(catalog)
+    with CatalogDatabase(catalog) as database:
+        c = database.connection
+        # The original end's artist account also exists on pixiv with the
+        # SAME native id as the repost end's danbooru artist.
+        pixiv = int(
+            c.execute("SELECT platform_id FROM platforms WHERE platform_key = 'pixiv'").fetchone()[
+                0
+            ]
+        )
+        c.execute(
+            """INSERT INTO accounts (platform_id, native_account_id, first_seen_at,
+                                      last_seen_at)
+               VALUES (?, 'artist-repost', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+            (pixiv,),
+        )
+        pixiv_account = int(c.execute("SELECT last_insert_rowid()").fetchone()[0])
+        c.execute("INSERT INTO identities (created_at) VALUES ('2026-01-01T00:00:00Z')")
+        identity = int(c.execute("SELECT identity_id FROM identities").fetchone()[0])
+        # Only the pixiv same-native-id account is membered: a platform-blind
+        # join would exclude the pair, the platform-qualified one must not.
+        c.execute(
+            "INSERT INTO identity_accounts (identity_id, account_id, added_at)"
+            " VALUES (?, ?, '2026-01-01T00:00:00Z')",
+            (identity, pixiv_account),
+        )
+        database.connection.commit()
+    assert ids
+    plan = plan_export(catalog, kind="attribution-disagreements")
+    assert plan["counts"]["included"] == 1
+    assert plan["counts"]["excluded"] == []
