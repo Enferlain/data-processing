@@ -68,6 +68,28 @@ Rules:
   and entity-entity edges together. Unblocks the lexical (vqv) and alias
   (jmo) evidence paths that produce exactly these pairs.
 
+### Changed
+
+- **Library expansion composes across membership (bead
+  `data-processing-9gm`, change `compose-expansion-membership`, operator
+  review finding 4)** — four composition gaps closed: attribution entities
+  seed expansion (`attribution:ID` plans the seed as an explicit target and
+  its confirmed identity's account and entity members enumerate under
+  CONFIRMED authority); plain-numeric e621 artist records — the promoted-lead
+  shape — resolve through their retained canonical tag link (exactly one
+  distinct artist-category tag; zero or ambiguous links fail closed) and
+  the resolved enumeration identity is the `tag:<ID>` form, so estimates and
+  rendering see the same stable shape; the confirmed-sibling enumeration
+  covers every account member of the seed's identity, citing the confirming
+  account candidate or — for accounts membered exclusively through
+  attribution decisions — the confirming attribution candidate and decision,
+  never a fabricated reference; and post seeds consume resolved artist
+  membership, enumerating participant accounts' confirmed identities'
+  attribution-entity members as CONFIRMED targets. Live on the operator
+  catalog: d-rex's numeric entity 24584 (one name-inferred tag link) now
+  seeds an executable expansion resolved to `tag:326944`, while
+  greengirdle's link-less 115103 fails closed naming the missing link.
+
 ## [2026-11-27]
 
 ### Added

@@ -28,8 +28,12 @@ The system SHALL allow expansion from a target supported by a confirmed review d
 explicitly selected stable catalog target. It MUST retain the seed, selection mode, selected target,
 applicable decision or evidence reference, and an optional bounded user note without treating an
 explicit selection as identity or authorship confirmation. A confirmed identity SHALL resolve its
-anchor's expansion targets across member types: account members and attribution-entity members
-alike, each under confirmed-decision provenance and the target's own capability gating.
+anchor's expansion targets across member types and seed directions: account seeds, attribution-entity
+seeds, and post seeds enumerate confirmed identity members — account members and attribution-entity
+members alike — under confirmed-decision provenance and the target's own capability gating. A member
+whose membership came through an attribution decision SHALL cite that decision's candidate and
+decision identifiers; no provenance SHALL be fabricated. Post seeds SHALL consider the resolved
+artist membership of their participant accounts, not only directly observed attributions.
 
 #### Scenario: Confirmed target uses review provenance
 - **WHEN** the selected target is supported by a confirmed, current review decision
@@ -40,6 +44,22 @@ alike, each under confirmed-decision provenance and the target's own capability 
   decision is current
 - **THEN** planning enumerates the entity as a confirmed-identity target with the confirming
   candidate and decision as provenance, gated by the entity's own expansion capability
+
+#### Scenario: Attribution entity seeds expansion
+- **WHEN** an attribution entity holding confirmed identity membership seeds an expansion plan
+- **THEN** the seed resolves as an explicit target and the identity's account and entity members
+  enumerate as confirmed targets
+
+#### Scenario: Member through attribution only still enumerates
+- **WHEN** an account joined the identity exclusively through an attribution confirmation and no
+  account candidate backs its membership
+- **THEN** planning enumerates it citing the attribution candidate and decision that created the
+  membership
+
+#### Scenario: Post seed consumes resolved membership
+- **WHEN** a post seed's participant account holds a confirmed identity whose members include
+  capability-supported attribution entities
+- **THEN** those entities enumerate as confirmed targets of the post seed
 
 #### Scenario: Confirmed member without expansion capability
 - **WHEN** a confirmed identity holds a member whose platform declares no expansion capability
@@ -154,23 +174,28 @@ payloads, private paths, and private query material.
 - **THEN** durable private/raw storage may retain them under existing policy while normal expansion output exposes only allowlisted identifiers, digests, counts, states, and diagnostics
 
 ### Requirement: Stable e621 attribution can seed library expansion
-Artist-library expansion SHALL allow a confirmed or explicitly selected stable e621 attribution
-entity to enumerate posts through the versioned e621 artist-tag capability. It MUST preserve the
-attribution target, exact provider tag identity, authority provenance, adapter/schema versions,
-finite limits, and ID-keyset resume state without relabeling the attribution as an account.
+An e621 attribution target SHALL be executable only when its artist tag identity is resolvable:
+directly for ``tag:<ID>`` identities, or — for plain-numeric artist-record identities — through
+exactly one distinct retained artist-category tag linked to the entity. An entity with no retained
+tag link or with links to several distinct artist tags SHALL fail closed naming the reason, and
+alias identities SHALL remain ineligible. Resolved targets SHALL carry the linked tag's canonical
+name, current artist-category state, and availability.
 
-#### Scenario: Explicit e621 attribution target
-- **WHEN** a user selects a stable retained e621 artist attribution with a bounded note
-- **THEN** offline planning produces an e621 attribution expansion choice and asserts no account identity or global authorship relationship
+#### Scenario: Numeric artist record resolves through its tag link
 
-#### Scenario: Enumerated e621 posts enter the library workflow
-- **WHEN** a current e621 expansion plan executes successfully
-- **THEN** committed posts and occurrences are associated with that expansion and can be browsed and explicitly acquired without receiving liked or bookmarked activity
+- **WHEN** an e621 attribution entity carries a plain-numeric identity and exactly one distinct
+  artist-category tag is linked to it
+- **THEN** the target is executable with that tag's identity and the linked tag's canonical name
 
-#### Scenario: Expansion resumes by post ID
-- **WHEN** an e621 expansion pauses after committing a page
-- **THEN** an explicit compatible resume uses the retained ID-keyset continuation without recursively expanding any discovered artist, alias, uploader, source, or account
+#### Scenario: Numeric record without a tag link fails closed
 
+- **WHEN** a plain-numeric e621 attribution entity has no retained artist tag link
+- **THEN** the target is rejected naming the missing link
+
+#### Scenario: Ambiguous links fail closed
+
+- **WHEN** a plain-numeric e621 attribution entity links to several distinct artist-category tags
+- **THEN** the target is rejected naming the ambiguity
 ### Requirement: e621 expansion estimates are evidence-bounded
 The system SHALL report an exact retained e621 artist-tag `post_count` only when a current retained
 tag observation unambiguously identifies the selected canonical artist tag. Arbitrary multi-tag or

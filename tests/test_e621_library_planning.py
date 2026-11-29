@@ -246,8 +246,9 @@ def test_confirmed_member_without_capability_surfaces_as_exclusion(tmp_path: Pat
     [
         # Alias ids must never masquerade as an exact tag target.
         (lambda w: _e621_attribution(w, provider_attribution_id="alias:99"), None, "stable tag"),
-        # Direct artist-record ids are plain numerics and are not tag targets.
-        (lambda w: _e621_attribution(w, provider_attribution_id="404"), None, "stable tag"),
+        # Direct artist-record ids (plain numerics) resolve through the retained
+        # tag link (operator review finding 4b): without one, fail closed.
+        (lambda w: _e621_attribution(w, provider_attribution_id="404"), None, "artist tag link"),
         # tag:<ID> with no retained artist tag row fails closed.
         (lambda w: _e621_attribution(w), None, "retained artist tag"),
         # A retained tag whose provider id does not match fails closed.
