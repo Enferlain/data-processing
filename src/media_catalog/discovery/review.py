@@ -398,6 +398,161 @@ class MatchReviewService:
                 )
         raise ValueError("identity conflict: " + "; ".join(detail for _, detail in conflicts))
 
+    def bind_handle_reference(
+        self, reference_id: int, account_id: int, *, note: str | None = None
+    ) -> dict[str, object]:
+        """Bind a handle-kind account reference to a stable account through a
+        reviewed decision backed by temporal evidence (bead ql8).
+
+        Fail-closed unless the account's snapshot history on the reference's
+        platform shows the claimed handle.  Binding resolves the reference
+        and retargets pending attribution candidates so the normal
+        confirmation path can proceed; the decision records the evidence.
+        """
+        reference = self.connection.execute(
+            """SELECT pr.*, p.platform_key FROM platform_references pr
+               JOIN platforms p USING (platform_id)
+                WHERE pr.platform_reference_id = ?""",
+            (reference_id,),
+        ).fetchone()
+        if reference is None:
+            raise ValueError(f"platform reference not found: {reference_id}")
+        if reference["object_kind"] != "account" or reference["identifier_kind"] != "handle":
+            raise ValueError("only handle-kind account references bind")
+        if reference["resolved_account_id"] is not None:
+            raise ValueError("reference is already bound; release it before binding again")
+        account = self.connection.execute(
+            """SELECT a.account_id, a.platform_id FROM accounts a
+                WHERE a.account_id = ?""",
+            (account_id,),
+        ).fetchone()
+        if account is None:
+            raise ValueError(f"account not found: {account_id}")
+        if int(account["platform_id"]) != int(reference["platform_id"]):
+            raise ValueError("binding account platform does not match the reference platform")
+        claimed = str(reference["native_identifier"])
+        evidence = self.connection.execute(
+            """SELECT (SELECT s.observed_at FROM account_snapshots s
+                        WHERE s.account_id = ? AND s.handle IS NOT NULL
+                          AND lower(s.handle) = lower(?)
+                        ORDER BY s.observed_at ASC, s.account_snapshot_id ASC LIMIT 1
+                      ) AS first_observed_at,
+                      (SELECT s.observed_at FROM account_snapshots s
+                        WHERE s.account_id = ? AND s.handle IS NOT NULL
+                          AND lower(s.handle) = lower(?)
+                        ORDER BY s.observed_at DESC, s.account_snapshot_id DESC LIMIT 1
+                      ) AS last_observed_at""",
+            (account_id, claimed, account_id, claimed),
+        ).fetchone()
+        if evidence is None or evidence["first_observed_at"] is None:
+            raise ValueError(
+                "no temporal evidence: the account's history does not show the"
+                " claimed handle on this platform"
+            )
+        claim_time = self.connection.execute(
+            """SELECT MIN(lo.observed_at) AS claim_observed_at
+                 FROM link_observations lo
+                 JOIN external_link_references elr
+                   ON elr.external_link_id = lo.external_link_id
+                WHERE elr.platform_reference_id = ?""",
+            (reference_id,),
+        ).fetchone()["claim_observed_at"]
+        timestamp = now()
+        with self.database.transaction():
+            cursor = self.connection.execute(
+                """INSERT INTO handle_binding_decisions
+                       (platform_reference_id, account_id, decision,
+                        evidence_first_observed_at, evidence_last_observed_at,
+                        claim_observed_at, note, decided_at)
+                   VALUES (?, ?, 'bound', ?, ?, ?, ?, ?)""",
+                (
+                    reference_id,
+                    account_id,
+                    evidence["first_observed_at"],
+                    evidence["last_observed_at"],
+                    claim_time,
+                    note,
+                    timestamp,
+                ),
+            )
+            decision_id = int(cursor.lastrowid)
+            self.connection.execute(
+                """UPDATE platform_references SET resolved_account_id = ?
+                    WHERE platform_reference_id = ?""",
+                (account_id, reference_id),
+            )
+            retargeted = int(
+                self.connection.execute(
+                    """UPDATE attribution_match_candidates SET target_account_id = ?
+                        WHERE target_reference_id = ? AND current_state = 'pending'""",
+                    (account_id, reference_id),
+                ).rowcount
+            )
+        return {
+            "platform_reference_id": reference_id,
+            "account_id": account_id,
+            "decision_id": decision_id,
+            "decision": "bound",
+            "candidates_retargeted": retargeted,
+            "claimed_handle": claimed,
+            "evidence_first_observed_at": evidence["first_observed_at"],
+            "evidence_last_observed_at": evidence["last_observed_at"],
+            "claim_observed_at": claim_time,
+        }
+
+    def release_handle_reference(
+        self, reference_id: int, *, note: str | None = None
+    ) -> dict[str, object]:
+        """Reverse a handle binding's live state; the decision ledger stays
+        append-only.  Confirmed candidates keep their own decisions and
+        membership — their reversal goes through candidate review."""
+        reference = self.connection.execute(
+            """SELECT * FROM platform_references WHERE platform_reference_id = ?""",
+            (reference_id,),
+        ).fetchone()
+        if reference is None:
+            raise ValueError(f"platform reference not found: {reference_id}")
+        if reference["resolved_account_id"] is None:
+            raise ValueError("reference is not bound")
+        latest = self.connection.execute(
+            """SELECT decision, account_id FROM handle_binding_decisions
+                WHERE platform_reference_id = ?
+                ORDER BY handle_binding_decision_id DESC LIMIT 1""",
+            (reference_id,),
+        ).fetchone()
+        if latest is None or latest["decision"] != "bound":
+            raise ValueError("reference has no live binding decision")
+        account_id = int(latest["account_id"])
+        timestamp = now()
+        with self.database.transaction():
+            cursor = self.connection.execute(
+                """INSERT INTO handle_binding_decisions
+                       (platform_reference_id, account_id, decision, note, decided_at)
+                   VALUES (?, ?, 'released', ?, ?)""",
+                (reference_id, account_id, note, timestamp),
+            )
+            decision_id = int(cursor.lastrowid)
+            self.connection.execute(
+                """UPDATE platform_references SET resolved_account_id = NULL
+                    WHERE platform_reference_id = ?""",
+                (reference_id,),
+            )
+            untargeted = int(
+                self.connection.execute(
+                    """UPDATE attribution_match_candidates SET target_account_id = NULL
+                        WHERE target_reference_id = ? AND current_state = 'pending'
+                          AND target_account_id = ?""",
+                    (reference_id, account_id),
+                ).rowcount
+            )
+        return {
+            "platform_reference_id": reference_id,
+            "account_id": account_id,
+            "decision_id": decision_id,
+            "decision": "released",
+            "candidates_untargeted": untargeted,
+        }
+
     def rebuild_identity_component(
         self,
         subject_account_id: int | None = None,

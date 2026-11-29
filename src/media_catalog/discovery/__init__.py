@@ -180,6 +180,16 @@ class DiscoveryService:
             expected_revision=expected_revision,
         )
 
+    def bind_handle_reference(
+        self, reference_id: int, account_id: int, *, note: str | None = None
+    ) -> dict[str, object]:
+        return self._review_service.bind_handle_reference(reference_id, account_id, note=note)
+
+    def release_handle_reference(
+        self, reference_id: int, *, note: str | None = None
+    ) -> dict[str, object]:
+        return self._review_service.release_handle_reference(reference_id, note=note)
+
     def add_characteristic(
         self,
         match_ref: str,

@@ -14,6 +14,43 @@ Rules:
 - Be concise and mention all changes without necessarily detailing each one
 
 
+## [2026-11-29]
+
+### Fixed
+
+- **Handle-resolution report: platform-scoped candidates and temporal
+  corroboration (bead `data-processing-ql8`, change
+  `temporal-handle-binding`, operator review finding 1)** — the candidate
+  query matched snapshot handles without filtering accounts by the
+  reference's platform, so a same-named account on any platform surfaced as
+  a candidate for an x.com reference; handles are platform-namespaced and
+  candidates are now platform-scoped. Corroboration distinguishes
+  `temporal` (the account already held the handle when the claim was
+  observed) from `historical` (the account acquired the handle only after
+  the claim — handle-reuse risk — or the claim time is unknown), rows
+  carry the claim's observation time and the handle's last observation,
+  and multi-candidate references (X recycles handles) carry an ambiguity
+  flag.
+
+### Added
+
+- **Reviewed handle binding: the operation connecting a handle claim to a
+  stable account (bead `data-processing-ql8`, change
+  `temporal-handle-binding`, operator review finding 2)** — `catalog
+  handle-bind <catalog> <reference_id> --account ID` binds a handle-kind
+  reference to a stable account through an append-only decision backed by
+  temporal evidence (fail-closed unless the account's snapshot history on
+  the reference's platform shows the claimed handle), resolving the
+  reference and retargeting pending attribution candidates so the normal
+  confirmation path proceeds — import → backfill → report → bind →
+  confirm → identity, no manual SQL. `--release` reverses the live state
+  (reference un-resolves, pending candidates un-retarget) while confirmed
+  candidates keep their decisions and membership. Live on the operator
+  catalog: binding d-rex's reference fails closed with the evidence
+  diagnostic (no handle history yet — the q71 legacy-likes import unlocks
+  the real workflow) and the report's two unilateral rows now carry claim
+  observation times.
+
 
 ## [2026-11-27]
 

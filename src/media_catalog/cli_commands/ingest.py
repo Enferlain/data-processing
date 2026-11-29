@@ -13,7 +13,15 @@ from media_catalog.imports.x_likes_db import import_x_likes_database
 from media_catalog.imports.xarchive import import_xarchive
 from media_catalog.output import public_path
 
-COMMANDS = ("ingest", "discover-links", "links", "matches", "match-show", "match-review")
+COMMANDS = (
+    "ingest",
+    "discover-links",
+    "links",
+    "matches",
+    "match-show",
+    "match-review",
+    "handle-bind",
+)
 
 
 def register(commands: argparse._SubParsersAction) -> None:
@@ -69,6 +77,22 @@ def register(commands: argparse._SubParsersAction) -> None:
     review.add_argument("--expected-revision", type=int)
     add_json(review)
 
+    bind = commands.add_parser(
+        "handle-bind",
+        description=(
+            "Bind a handle-kind platform reference to a stable account through a"
+            " reviewed decision backed by temporal handle evidence (or release it)"
+        ),
+    )
+    bind.add_argument("catalog", type=Path)
+    bind.add_argument("reference_id", type=int)
+    bind.add_argument(
+        "--account", type=int, help="catalog account id to bind (required unless --release)"
+    )
+    bind.add_argument("--release", action="store_true", help="release the reference's live binding")
+    bind.add_argument("--note")
+    add_json(bind)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     if arguments.command == "ingest":
@@ -119,6 +143,19 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 "catalog": public_path(database.path),
                 **service.candidate(arguments.match_ref),
             }
+        if arguments.command == "handle-bind":
+            if arguments.release and arguments.account is not None:
+                raise ValueError("--release and --account are mutually exclusive")
+            if not arguments.release and arguments.account is None:
+                raise ValueError("handle binding requires --account (or --release)")
+            result = (
+                service.release_handle_reference(arguments.reference_id, note=arguments.note)
+                if arguments.release
+                else service.bind_handle_reference(
+                    arguments.reference_id, arguments.account, note=arguments.note
+                )
+            )
+            return {"catalog": public_path(database.path), **result}
         decisions = {"confirm": "confirmed", "reject": "rejected", "pending": "pending"}
         return {
             "catalog": public_path(database.path),

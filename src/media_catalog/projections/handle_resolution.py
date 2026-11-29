@@ -2,15 +2,21 @@
 
 One row per handle-kind account platform reference joined against the
 recovered account snapshot handle history — a candidate account row for
-every account whose own history shows the claimed handle, plus a unilateral
-row for a reference no account's history shows.  Corroboration means the
-account itself was observed under the claimed handle; an artist directory
-listing the URL is a unilateral attribution claim (the audit's a24 W4
-direction).  Renamed accounts surface as temporal discontinuities for
-review: the claimed handle is not the account's latest.
+every account on the reference's platform whose own history shows the
+claimed handle, plus a unilateral row for a reference no account's history
+shows.  A handle is a platform-namespaced label: accounts of other
+platforms never candidate.  Corroboration distinguishes temporal ownership
+(the account already held the handle when the claim was observed) from
+historical agreement (the account acquired the handle only after the claim
+— handle-reuse risk — or the claim time is unknown), and rows carry an
+ambiguity flag when more than one account shows the handle (X recycles
+handles).  An artist directory listing the URL remains a unilateral
+attribution claim (the audit's a24 W4 direction); renamed accounts surface
+as temporal discontinuities for review.
 
 The projection is report-only: it never resolves a reference, confirms a
-candidate, or writes any review state.
+candidate, or writes any review state — the reviewed binding operation
+consumes this evidence elsewhere.
 """
 
 from __future__ import annotations
@@ -28,22 +34,25 @@ ALLOWLIST = (
     "claimed_handle",
     "claimed_url",
     "corroboration",
+    "claim_observed_at",
     "candidate_account_id",
     "candidate_native_id",
     "first_observed_at",
+    "claimed_handle_last_observed_at",
     "latest_handle",
     "latest_handle_observed_at",
     "distinct_handle_count",
     "renamed",
+    "ambiguous",
     "claims",
 )
 
 POLICIES = {
-    "selection": "handle_account_references_joined_to_snapshot_handle_history",
+    "selection": "handle_account_references_joined_to_platform_scoped_snapshot_handle_history",
     "ordering": "platform, claimed handle, candidate account",
     "dedup": "one_row_per_reference_candidate_pair_plus_unmatched",
     "preferred_representation": "one_row_per_candidate",
-    "field_source": "platform_references_account_snapshots_with_claim_provenance",
+    "field_source": ("platform_references_account_snapshots_and_claim_observation_times"),
     "url_handling": "canonical_target_urls_emitted",
 }
 
@@ -58,8 +67,8 @@ IDENTIFIERS = {
 }
 
 _REFERENCE_SQL = """
-    SELECT pr.platform_reference_id, pr.native_identifier, pr.canonical_target_url,
-           pr.resolved_account_id, p.platform_key
+    SELECT pr.platform_reference_id, pr.platform_id, pr.native_identifier,
+           pr.canonical_target_url, pr.resolved_account_id, p.platform_key
       FROM platform_references pr
       JOIN platforms p ON p.platform_id = pr.platform_id
      WHERE pr.object_kind = 'account' AND pr.identifier_kind = 'handle'
@@ -73,6 +82,11 @@ _CANDIDATE_SQL = """
                AND lower(s.handle) = lower(:claimed)
              ORDER BY s.observed_at ASC, s.account_snapshot_id ASC LIMIT 1
            ) AS first_observed_at,
+           (SELECT s.observed_at FROM account_snapshots s
+             WHERE s.account_id = a.account_id AND s.handle IS NOT NULL
+               AND lower(s.handle) = lower(:claimed)
+             ORDER BY s.observed_at DESC, s.account_snapshot_id DESC LIMIT 1
+           ) AS claimed_handle_last_observed_at,
            (SELECT s.handle FROM account_snapshots s
              WHERE s.account_id = a.account_id AND s.handle IS NOT NULL
              ORDER BY s.observed_at DESC, s.account_snapshot_id DESC LIMIT 1
@@ -86,9 +100,18 @@ _CANDIDATE_SQL = """
            ) AS distinct_handle_count
       FROM accounts a
       JOIN account_snapshots s ON s.account_id = a.account_id
-     WHERE s.handle IS NOT NULL AND lower(s.handle) = lower(:claimed)
+     WHERE a.platform_id = :platform_id
+       AND s.handle IS NOT NULL AND lower(s.handle) = lower(:claimed)
      GROUP BY a.account_id
      ORDER BY a.account_id
+"""
+
+_CLAIM_TIME_SQL = """
+    SELECT MIN(lo.observed_at) AS claim_observed_at
+      FROM link_observations lo
+      JOIN external_link_references elr
+        ON elr.external_link_id = lo.external_link_id
+     WHERE elr.platform_reference_id = :reference_id
 """
 
 _CLAIMS_SQL = """
@@ -123,48 +146,74 @@ def build(
         if platform is not None and str(row["platform_key"]) != platform:
             exclusions["platform_filtered"] = exclusions.get("platform_filtered", 0) + 1
             continue
+        reference_id = int(row["platform_reference_id"])
         claimed = str(row["native_identifier"])
-        claims = _claims(connection, int(row["platform_reference_id"]))
-        matched = connection.execute(_CANDIDATE_SQL, {"claimed": claimed}).fetchall()
+        claims = _claims(connection, reference_id)
+        claim_observed_at = connection.execute(
+            _CLAIM_TIME_SQL, {"reference_id": reference_id}
+        ).fetchone()["claim_observed_at"]
+        matched = connection.execute(
+            _CANDIDATE_SQL,
+            {"claimed": claimed, "platform_id": int(row["platform_id"])},
+        ).fetchall()
         if not matched:
             candidates.append(
                 enforce_allowlist(
                     {
-                        "platform_reference_id": int(row["platform_reference_id"]),
+                        "platform_reference_id": reference_id,
                         "platform": str(row["platform_key"]),
                         "claimed_handle": claimed,
                         "claimed_url": str(row["canonical_target_url"]),
                         "corroboration": "unilateral",
+                        "claim_observed_at": claim_observed_at,
                         "candidate_account_id": None,
                         "candidate_native_id": None,
                         "first_observed_at": None,
+                        "claimed_handle_last_observed_at": None,
                         "latest_handle": None,
                         "latest_handle_observed_at": None,
                         "distinct_handle_count": None,
                         "renamed": None,
+                        "ambiguous": False,
                         "claims": claims,
                     },
                     ALLOWLIST,
                 )
             )
             continue
+        ambiguous = len(matched) > 1
         for account in matched:
             latest_handle = account["latest_handle"]
+            first_observed_at = account["first_observed_at"]
+            # Temporal: the account already held the handle when the claim
+            # was observed.  Historical: the account acquired the handle
+            # only after the claim (reuse risk) or the claim time is
+            # unknown — agreement without temporal compatibility.
+            temporal = (
+                claim_observed_at is not None
+                and first_observed_at is not None
+                and str(first_observed_at) <= str(claim_observed_at)
+            )
             candidates.append(
                 enforce_allowlist(
                     {
-                        "platform_reference_id": int(row["platform_reference_id"]),
+                        "platform_reference_id": reference_id,
                         "platform": str(row["platform_key"]),
                         "claimed_handle": claimed,
                         "claimed_url": str(row["canonical_target_url"]),
-                        "corroboration": "corroborated",
+                        "corroboration": "temporal" if temporal else "historical",
+                        "claim_observed_at": claim_observed_at,
                         "candidate_account_id": int(account["account_id"]),
                         "candidate_native_id": str(account["native_account_id"]),
-                        "first_observed_at": account["first_observed_at"],
+                        "first_observed_at": first_observed_at,
+                        "claimed_handle_last_observed_at": account[
+                            "claimed_handle_last_observed_at"
+                        ],
                         "latest_handle": latest_handle,
                         "latest_handle_observed_at": account["latest_handle_observed_at"],
                         "distinct_handle_count": int(account["distinct_handle_count"]),
                         "renamed": str(latest_handle).lower() != claimed.lower(),
+                        "ambiguous": ambiguous,
                         "claims": claims,
                     },
                     ALLOWLIST,
@@ -190,7 +239,7 @@ def _claims(connection: sqlite3.Connection, reference_id: int) -> dict[str, Any]
         {
             "attribution_candidate_id": int(row["attribution_candidate_id"]),
             "subject_attribution_id": int(row["subject_attribution_id"]),
-            "subject_name": str(row["primary_name"]),
+            "subject_name": str(row["primary_name"]) if row["primary_name"] else None,
             "state": str(row["current_state"]),
         }
         for row in connection.execute(_CLAIMS_SQL, {"reference_id": reference_id})
