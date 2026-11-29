@@ -182,7 +182,46 @@ class MatchReviewService:
     ) -> int:
         """Confirm a same-identity attribution candidate: resolve the target
         like an account candidate, then join the subject attribution entity
-        and the target account into one identity (bead data-processing-nw9)."""
+        and the target account into one identity (bead data-processing-nw9).
+        Entity targets (bead eiw) join two entities directly — no
+        intermediary account."""
+        target_entity_id = candidate["target_attribution_id"]
+        if target_entity_id is None and candidate["target_reference_id"] is not None:
+            reference = self._account_reference(candidate["target_reference_id"])
+            if reference is not None and reference["object_kind"] == "artist":
+                # An unresolved artist reference retargets at confirm time
+                # when the artist record has since been retained (the
+                # account path creates its target; entities must already
+                # exist — promotion or fetch retains them).
+                entity_row = self.connection.execute(
+                    """SELECT attribution_entity_id FROM attribution_entities
+                        WHERE platform_id = ? AND instance_host = ?
+                          AND provider_attribution_id = ?""",
+                    (
+                        reference["platform_id"],
+                        reference["instance_host"],
+                        reference["native_identifier"],
+                    ),
+                ).fetchone()
+                if entity_row is None:
+                    raise ValueError(
+                        "attribution candidate's artist reference has no retained"
+                        " entity; fetch the artist record (catalog leads promote"
+                        " or a metadata fetch) before confirming"
+                    )
+                target_entity_id = int(entity_row[0])
+                self.connection.execute(
+                    """UPDATE attribution_match_candidates SET target_attribution_id = ?
+                       WHERE attribution_candidate_id = ?""",
+                    (target_entity_id, candidate_id),
+                )
+        if target_entity_id is not None:
+            return self._confirm_entity_pair(
+                int(candidate["subject_attribution_id"]),
+                target_entity_id,
+                candidate_id,
+                decision_id,
+            )
         subject_entity = int(candidate["subject_attribution_id"])
         target_id = candidate["target_account_id"]
         reference_id = candidate["target_reference_id"]
@@ -277,6 +316,56 @@ class MatchReviewService:
         )
         return identity_id
 
+    def _confirm_entity_pair(
+        self,
+        subject_entity: int,
+        target_entity: int,
+        candidate_id: int,
+        decision_id: int,
+    ) -> int:
+        """Join two attribution entities into one identity directly (bead
+        eiw): both sides are retained entities, no account involved."""
+        if subject_entity == target_entity:
+            raise ValueError("attribution candidate pairs an entity with itself")
+        subject_row = self.connection.execute(
+            """SELECT identity_id FROM identity_attribution_entities
+               WHERE attribution_entity_id = ?""",
+            (subject_entity,),
+        ).fetchone()
+        target_row = self.connection.execute(
+            """SELECT identity_id FROM identity_attribution_entities
+               WHERE attribution_entity_id = ?""",
+            (target_entity,),
+        ).fetchone()
+        if (
+            subject_row is not None
+            and target_row is not None
+            and int(subject_row[0]) != int(target_row[0])
+        ):
+            raise ValueError(
+                "identity conflict: attribution entities already belong to different identities"
+            )
+        identity_id = None
+        if subject_row is not None:
+            identity_id = int(subject_row[0])
+        elif target_row is not None:
+            identity_id = int(target_row[0])
+        if identity_id is None:
+            identity_id = int(
+                self.connection.execute(
+                    "INSERT INTO identities (created_at) VALUES (?)", (now(),)
+                ).lastrowid
+            )
+        for entity_id in (subject_entity, target_entity):
+            self.connection.execute(
+                """INSERT INTO identity_attribution_entities
+                   (identity_id, attribution_entity_id, attribution_candidate_id,
+                    decision_id, added_at)
+                   VALUES (?, ?, ?, ?, ?) ON CONFLICT(attribution_entity_id) DO NOTHING""",
+                (identity_id, entity_id, candidate_id, decision_id, now()),
+            )
+        return identity_id
+
     def _account_reference(self, reference_id: Any) -> Any:
         if reference_id is None:
             return None
@@ -304,16 +393,22 @@ class MatchReviewService:
     def _attribution_confirm_conflicts(self, candidate_id: int) -> list[tuple[str, str]]:
         """Contradicting evidence against confirming one attribution
         candidate: a rejected same-identity claim on the same entity-target
-        pair, or the entity and target already in different identities."""
+        pair, or the entity and target already in different identities.
+        Entity targets (bead eiw) check the entity pair in either
+        direction."""
         candidate = self.connection.execute(
             """SELECT subject_attribution_id, target_account_id, target_reference_id,
-                      relation_kind
+                      target_attribution_id, relation_kind
                  FROM attribution_match_candidates WHERE attribution_candidate_id = ?""",
             (candidate_id,),
         ).fetchone()
         if candidate is None or candidate["relation_kind"] != "same_identity":
             return []
         entity_id = int(candidate["subject_attribution_id"])
+        if candidate["target_attribution_id"] is not None:
+            return self._entity_pair_conflicts(
+                candidate_id, entity_id, int(candidate["target_attribution_id"])
+            )
         account_id = candidate["target_account_id"]
         if account_id is None:
             account_id = self._reference_account_id(
@@ -380,6 +475,58 @@ class MatchReviewService:
                         f"identity {int(account_row[0])}",
                     )
                 )
+        return conflicts
+
+    def _entity_pair_conflicts(
+        self, candidate_id: int, entity_id: int, target_entity_id: int
+    ) -> list[tuple[str, str]]:
+        """Entity-pair conflict families: a rejected prior on the same
+        (unordered) pair, or both entities already in different identities."""
+        conflicts: list[tuple[str, str]] = []
+        for row in self.connection.execute(
+            """SELECT c.attribution_candidate_id
+                 FROM attribution_match_candidates c
+                 JOIN attribution_candidate_decisions d
+                   ON d.attribution_candidate_id = c.attribution_candidate_id
+                WHERE c.relation_kind = 'same_identity'
+                  AND d.decision = 'rejected'
+                  AND c.attribution_candidate_id != ?
+                  AND ((c.subject_attribution_id = ? AND c.target_attribution_id = ?)
+                    OR (c.subject_attribution_id = ? AND c.target_attribution_id = ?))
+                ORDER BY c.attribution_candidate_id""",
+            (candidate_id, entity_id, target_entity_id, target_entity_id, entity_id),
+        ):
+            conflicts.append(
+                (
+                    "rejected_same_identity",
+                    "attribution candidate "
+                    f"{int(row['attribution_candidate_id'])} rejected this "
+                    "same-identity entity pairing; reverse that rejection first",
+                )
+            )
+        subject_row = self.connection.execute(
+            """SELECT identity_id FROM identity_attribution_entities
+               WHERE attribution_entity_id = ?""",
+            (entity_id,),
+        ).fetchone()
+        target_row = self.connection.execute(
+            """SELECT identity_id FROM identity_attribution_entities
+               WHERE attribution_entity_id = ?""",
+            (target_entity_id,),
+        ).fetchone()
+        if (
+            subject_row is not None
+            and target_row is not None
+            and int(subject_row[0]) != int(target_row[0])
+        ):
+            conflicts.append(
+                (
+                    "conflicting_stable_id",
+                    "attribution entity is in identity "
+                    f"{int(subject_row[0])} but the target entity is in "
+                    f"identity {int(target_row[0])}",
+                )
+            )
         return conflicts
 
     def _fail_closed_attribution_conflicts(self, candidate_id: int) -> None:
@@ -632,6 +779,21 @@ class MatchReviewService:
                      AND c.target_account_id IS NOT NULL"""
             )
         ]
+        entity_pair_edges = [
+            dict(row)
+            for row in self.connection.execute(
+                """SELECT c.attribution_candidate_id, c.subject_attribution_id,
+                          c.target_attribution_id,
+                          (SELECT d.attribution_decision_id
+                             FROM attribution_candidate_decisions d
+                            WHERE d.attribution_candidate_id = c.attribution_candidate_id
+                              AND d.decision = 'confirmed'
+                            ORDER BY d.attribution_decision_id DESC LIMIT 1) AS decision_id
+                   FROM attribution_match_candidates c
+                   WHERE c.current_state = 'confirmed' AND c.relation_kind = 'same_identity'
+                     AND c.target_attribution_id IS NOT NULL"""
+            )
+        ]
         changed = True
         while changed:
             changed = False
@@ -651,6 +813,14 @@ class MatchReviewService:
                 if touches and not contained:
                     involved_entities.add(entity)
                     involved_accounts.add(account)
+                    changed = True
+            for edge in entity_pair_edges:
+                endpoints = {
+                    int(edge["subject_attribution_id"]),
+                    int(edge["target_attribution_id"]),
+                }
+                if endpoints & involved_entities and not endpoints <= involved_entities:
+                    involved_entities.update(endpoints)
                     changed = True
         if not involved_accounts and not involved_entities:
             return
@@ -679,6 +849,12 @@ class MatchReviewService:
             if int(edge["subject_attribution_id"]) in involved_entities
             or int(edge["target_account_id"]) in involved_accounts
         ]
+        entity_pair_edges = [
+            edge
+            for edge in entity_pair_edges
+            if int(edge["subject_attribution_id"]) in involved_entities
+            or int(edge["target_attribution_id"]) in involved_entities
+        ]
         parent: dict[tuple[str, int], tuple[str, int]] = {}
 
         def find(node: tuple[str, int]) -> tuple[str, int]:
@@ -697,6 +873,12 @@ class MatchReviewService:
         for edge in attribution_edges:
             first = ("e", int(edge["subject_attribution_id"]))
             second = ("a", int(edge["target_account_id"]))
+            first_root, second_root = find(first), find(second)
+            if first_root != second_root:
+                parent[second_root] = first_root
+        for edge in entity_pair_edges:
+            first = ("e", int(edge["subject_attribution_id"]))
+            second = ("e", int(edge["target_attribution_id"]))
             first_root, second_root = find(first), find(second)
             if first_root != second_root:
                 parent[second_root] = first_root
@@ -760,10 +942,31 @@ class MatchReviewService:
                     )
                 else:
                     evidence = next(
-                        edge
-                        for edge in attribution_edges
-                        if member_id == int(edge["subject_attribution_id"])
+                        (
+                            edge
+                            for edge in attribution_edges
+                            if member_id == int(edge["subject_attribution_id"])
+                        ),
+                        None,
                     )
+                    if evidence is None:
+                        evidence = next(
+                            (
+                                edge
+                                for edge in entity_pair_edges
+                                if member_id
+                                in {
+                                    int(edge["subject_attribution_id"]),
+                                    int(edge["target_attribution_id"]),
+                                }
+                            ),
+                            None,
+                        )
+                    if evidence is None:
+                        # No remaining confirmed edge holds this entity:
+                        # the rebuild drops its membership by not re-inserting
+                        # it (membership is derived from confirmed candidates).
+                        continue
                     self.connection.execute(
                         """INSERT INTO identity_attribution_entities
                            (identity_id, attribution_entity_id, attribution_candidate_id,

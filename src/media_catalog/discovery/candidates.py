@@ -44,6 +44,37 @@ class CandidateGenerator:
                 scoring_version=scoring_version,
                 target_kind="account",
             )
+        elif occurrence.subject_kind == "attribution" and reference["object_kind"] == "artist":
+            # An artist directory listing ANOTHER provider's artist record:
+            # a direct entity-to-entity same-identity claim (bead eiw).
+            # Artist references are stable ids; resolve the target entity
+            # the same way the library post branch does.
+            if reference["identifier_kind"] != "stable_id":
+                return
+            target_entity = self.connection.execute(
+                """SELECT ae.attribution_entity_id
+                     FROM attribution_entities ae
+                     JOIN platform_references pr USING(platform_id)
+                    WHERE pr.platform_reference_id = ?
+                      AND ae.instance_host = pr.instance_host
+                      AND ae.provider_attribution_id = pr.native_identifier""",
+                (reference_id,),
+            ).fetchone()
+            target_id = int(target_entity[0]) if target_entity is not None else None
+            if target_id == occurrence.subject_id:
+                return
+            self.upsert(
+                "attribution",
+                occurrence.subject_id,
+                reference_id,
+                target_id,
+                "same_identity",
+                observation_id,
+                now,
+                extractor_version=extractor_version,
+                scoring_version=scoring_version,
+                target_kind="attribution",
+            )
         elif occurrence.subject_kind == "account" and reference["object_kind"] == "account":
             if reference["identifier_kind"] != "stable_id":
                 return

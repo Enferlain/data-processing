@@ -51,6 +51,22 @@ Rules:
   the real workflow) and the report's two unilateral rows now carry claim
   observation times.
 
+- **Attribution candidates target attribution entities directly (bead
+  `data-processing-eiw`, change `attribution-entity-candidates`, operator
+  review finding 3)** — two attribution entities claiming the same identity
+  (e621 d-rex + danbooru d-rex) had no direct review path: the candidate
+  schema was account-targeted only. The link pass now candidates an
+  attribution-subject observation that recognizes another provider's artist
+  record (artist-kind stable-id reference — an artist directory listing
+  another provider's artist), resolving to the retained entity at generation
+  or retaining the reference until the record is fetched; confirmation joins
+  both entities into one identity directly with candidate + decision
+  provenance — no intermediary account exists or is created — and the
+  conflict families (rejected prior on the entity pair in either direction,
+  cross-identity membership) record append-only and fail closed; reversal
+  recomputes the identity component over account-account, entity-account,
+  and entity-entity edges together. Unblocks the lexical (vqv) and alias
+  (jmo) evidence paths that produce exactly these pairs.
 
 ## [2026-11-27]
 
