@@ -32,6 +32,22 @@ Rules:
   and multi-candidate references (X recycles handles) carry an ambiguity
   flag.
 
+- **Tag-link bases stay per-observation; consumers project the strongest
+  (bead `data-processing-f7c`, change `retain-tag-link-basis`, operator
+  review finding 5)** — the provider-declared upgrade retroactively
+  relabeled existing name-inferred rows while keeping their original raw
+  observation provenance — an evidence mislabel (a row bound to a name-only
+  observation claimed the provider declared it). Cross-observation relabeling
+  is gone: each fetch retains its own link row keyed by its raw observation,
+  a provider-declared re-extraction of the same raw upgrades that row only
+  (provenance stays true for the same bytes), and the disagreements
+  projection's tag-implied channel reports one entry per entity-tag pair
+  carrying the strongest currently supported basis — `provider_declared`
+  over `name_inferred` — while the stored rows stay untouched. Live tag
+  links (entities 1, 2, 5) are unaffected: all name-inferred with distinct
+  raw provenance, no provider-declared re-observations have run.
+
+
 ### Added
 
 - **Reviewed handle binding: the operation connecting a handle claim to a

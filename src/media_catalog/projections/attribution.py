@@ -262,7 +262,10 @@ def _tag_implied(connection: sqlite3.Connection, post_id: int) -> list[dict[str,
             PARTICIPANT_FIELDS,
         )
         for row in connection.execute(
-            """SELECT pl.platform_key, ae.provider_attribution_id, atl.link_basis,
+            """SELECT pl.platform_key, ae.provider_attribution_id,
+                      -- strongest currently supported basis per pair
+                      -- ('provider_declared' sorts above 'name_inferred')
+                      MAX(atl.link_basis) AS link_basis,
                       (SELECT n.name FROM attribution_names n
                         WHERE n.attribution_entity_id = ae.attribution_entity_id
                           AND n.name_kind = 'primary'
@@ -274,6 +277,7 @@ def _tag_implied(connection: sqlite3.Connection, post_id: int) -> list[dict[str,
                    ON ae.attribution_entity_id = atl.attribution_entity_id
                  JOIN platforms pl ON pl.platform_id = ae.platform_id
                 WHERE pt.post_id = ?
+                GROUP BY ae.attribution_entity_id, t.tag_id
              ORDER BY ae.provider_attribution_id""",
             (post_id,),
         )

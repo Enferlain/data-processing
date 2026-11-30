@@ -172,11 +172,12 @@ def test_remote_writer_keeps_distinct_observations_and_metadata_history(tmp_path
 
 
 def test_attribution_tag_links_written_with_basis(tmp_path: Path) -> None:
-    """(bead data-processing-vnq) upsert_attribution links the entity to the
-    platform's artist tag: provider-declared when the record carries a
-    resolvable provider tag id, name-inferred at exactly-one artist-category
-    name match, nothing on ambiguity, and provider-declared upgrades
-    name-inferred — never the reverse."""
+    """(bead data-processing-vnq, retention per operator review finding 5)
+    upsert_attribution links the entity to the platform's artist tag:
+    provider-declared when the record carries a resolvable provider tag id,
+    name-inferred at exactly-one artist-category name match, nothing on
+    ambiguity — and each retained observation keeps its own basis (no
+    cross-observation relabel; the same raw may upgrade its row only)."""
     catalog = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(catalog) as database, database.transaction():
         writer = CatalogWriter(database)
@@ -258,8 +259,10 @@ def test_attribution_tag_links_written_with_basis(tmp_path: Path) -> None:
             == 0
         )
 
-        # provider-declared by provider tag id, and it upgrades a prior
-        # name-inferred link for the same entity+tag
+        # provider-declared by provider tag id.  Each observation keeps its
+        # own basis (operator review finding 5): the name-inferred row from
+        # the first upsert is retained untouched; the provider-declared
+        # observation adds its own row — never a cross-observation relabel.
         connection.execute(
             "UPDATE tags SET provider_tag_id = '555001' WHERE tag_id = ?",
             (tag_ids["vnq_artist"],),
@@ -275,10 +278,13 @@ def test_attribution_tag_links_written_with_basis(tmp_path: Path) -> None:
             ),
             raw_observation_id=None,
         )
-        row = connection.execute(
+        rows = connection.execute(
             """SELECT link_basis FROM attribution_tag_links
-                WHERE attribution_entity_id = ?""",
+                WHERE attribution_entity_id = ?
+             ORDER BY link_basis""",
             (entity_a,),
-        ).fetchone()
-        assert str(row["link_basis"]) == "provider_declared"
-        database.connection.rollback()
+        ).fetchall()
+        assert sorted(str(row["link_basis"]) for row in rows) == [
+            "name_inferred",
+            "provider_declared",
+        ]

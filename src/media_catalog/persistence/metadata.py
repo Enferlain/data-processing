@@ -714,9 +714,12 @@ class MetadataWrites:
         Provider-declared when the record carries the provider's tag id and
         that tag resolves; otherwise name-inferred at an exactly-one
         artist-category name match (primary or alias, casefolded).  An
-        ambiguous or empty match writes nothing, and a provider-declared
-        re-observation upgrades an existing name-inferred basis — never the
-        reverse.
+        ambiguous or empty match writes nothing.  Each retained observation
+        keeps its own basis (operator review finding 5): cross-observation
+        rows are never relabeled, and a provider-declared re-extraction of
+        the SAME raw observation upgrades that row only — its provenance
+        stays true for the same bytes.  Consumers project the strongest
+        currently supported basis per entity-tag pair.
         """
 
         tag_id: int | None = None
@@ -748,16 +751,14 @@ class MetadataWrites:
             """INSERT INTO attribution_tag_links (
                    attribution_entity_id, tag_id, observed_at, raw_observation_id, link_basis
                ) VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(attribution_entity_id, tag_id, raw_observation_id) DO NOTHING""",
+               ON CONFLICT(attribution_entity_id, tag_id, raw_observation_id) DO UPDATE SET
+                   link_basis = CASE
+                       WHEN attribution_tag_links.link_basis = 'name_inferred'
+                            AND excluded.link_basis = 'provider_declared'
+                       THEN 'provider_declared'
+                       ELSE attribution_tag_links.link_basis END""",
             (entity_id, tag_id, record.observed_at, raw_observation_id, basis),
         )
-        if basis == "provider_declared":
-            self.connection.execute(
-                """UPDATE attribution_tag_links SET link_basis = 'provider_declared'
-                    WHERE attribution_entity_id = ? AND tag_id = ?
-                      AND link_basis = 'name_inferred'""",
-                (entity_id, tag_id),
-            )
 
     def _store_attribution_name(
         self,
