@@ -211,7 +211,8 @@ def register(commands: argparse._SubParsersAction) -> None:
         "--provider",
         required=True,
         choices=("e621", "danbooru"),
-        help="artifact source provider (danbooru: posts-snapshot.parquet via --artifact)",
+        help="artifact source provider (danbooru posts: posts-snapshot.parquet;"
+        " danbooru artists: the public artists dump — both via --artifact)",
     )
     artifact_source = index_import.add_mutually_exclusive_group(required=True)
     artifact_source.add_argument(
@@ -229,8 +230,9 @@ def register(commands: argparse._SubParsersAction) -> None:
         "--export",
         choices=("posts", "artists"),
         default="posts",
-        help="which e621 db export to import (posts: post lookups; artists:"
-        " artist_identifier resolution, default target <provider>-artists)",
+        help="which export to import (posts: post lookups; artists:"
+        " artist_identifier resolution, default target <provider>-artists;"
+        " danbooru artists reads the public artists dump)",
     )
     index_import.add_argument(
         "--max-records",
@@ -534,8 +536,42 @@ def _execute_index(arguments: argparse.Namespace) -> dict[str, object]:
     if provider == "danbooru":
         if arguments.download:
             raise ValueError("danbooru imports require --artifact (no provider export listing)")
+        if arguments.export == "artists":
+            # The danbooru public artists dump (bead bsf): same lookup-v1
+            # artist projection as the e621 exporters, registered as the
+            # provider's artists target beside the posts target.
+            from media_catalog.search_index.importers.danbooru_artists_dump import (
+                import_danbooru_artists_dump,
+            )
+
+            target_name = f"{provider}-artists"
+            destination = arguments.path or _default_index_path(catalog, target_name)
+            result = import_danbooru_artists_dump(
+                arguments.artifact,
+                destination=destination,
+                checksum=arguments.checksum,
+                max_records=arguments.max_records,
+            )
+            with CatalogDatabase(catalog) as database:
+                _upsert_registration(
+                    database,
+                    name=target_name,
+                    provider=provider,
+                    path=destination,
+                    revision=result.snapshot_revision,
+                )
+            return {
+                "catalog": label,
+                "target": target_name,
+                "export": "artists-dump",
+                **result.as_dict(),
+                "url_count": result.url_count,
+            }
         if arguments.export != "posts":
-            raise ValueError("--export is e621-only; danbooru imports are posts snapshots")
+            raise ValueError(
+                "--export must be posts or artists for danbooru"
+                " (artists: the danbooru public artists dump)"
+            )
         from media_catalog.search_index.importers.danbooru_parquet import (
             import_danbooru_parquet,
         )

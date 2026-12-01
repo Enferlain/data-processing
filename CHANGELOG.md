@@ -13,6 +13,32 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-01]
+
+### Added
+
+- **The danbooru artists index closes the dominant coverage gap (bead
+  `data-processing-bsf`, change `add-danbooru-artists-index`, audit B1)** —
+  the identifier-resolution index existed only for e621 (129,523 entries)
+  while danbooru is the corpus's dominant matcher. The dataset investigation
+  (documented in the change's design) evaluated the local posts parquet (no
+  artist tables), the canonical daily `gs://danbooru_public` /
+  BigQuery export, its mirrors, and `/artists.json` sweeps; the chosen
+  source is the danbooru public dump — `catalog index import --provider
+  danbooru --export artists --artifact <dump>` builds the SAME lookup-v1
+  artist projection the e621 exporter builds (no new projection kind; same
+  URL canonicalization, scope, revision, and freshness lifecycle), from
+  `artists.json` + `artist_urls.json` JSONL joined by artist id, with the
+  snapshot revision hashing the dump's content so a fresh dump replans.
+  Live on the operator catalog: `danbooru-artists` registered with
+  384,151 artist entries and 1,709,242 URLs (543,226 twitter/x, 527,779
+  pixiv) — the dump retained beside its projection; a real discovery run
+  resolves an artist through it end to end. Coverage on the audit's probe
+  class (938 distinct x/twitter profile URLs in the posts index sources):
+  unique URL-level joins rise from 96 (10.2%, e621-only) to 316 (33.7%,
+  both indexes) with 113 cross-provider ambiguous URLs surfaced — the
+  pipeline's disagreement review queue, working as designed.
+
 
 ## [2026-11-29]
 
