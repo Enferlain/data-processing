@@ -22,6 +22,7 @@ from media_catalog.projections import handle_resolution
 from media_catalog.projections.handle_resolution import build
 
 EARLY = "2026-01-10T00:00:00Z"
+MID = "2026-02-01T00:00:00Z"
 LATE = "2026-03-15T00:00:00Z"
 
 
@@ -152,7 +153,7 @@ def _counts(connection: sqlite3.Connection) -> tuple[int, int, int]:
     return accounts, snapshots, references
 
 
-def test_build_reports_temporal_renamed_and_casefold_candidates(
+def test_build_reports_historical_lag_renamed_and_casefold_candidates(
     tmp_path: Path,
 ) -> None:
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
@@ -170,9 +171,11 @@ def test_build_reports_temporal_renamed_and_casefold_candidates(
     assert len(d_rex_rows) == 2
 
     renamed = next(row for row in d_rex_rows if row["candidate_native_id"] == "9001")
-    # The account held the handle from EARLY; the claim was observed LATE —
-    # temporally compatible ownership, flagged ambiguous (two candidates).
-    assert renamed["corroboration"] == "temporal"
+    # The claim was observed LATE but the account's d_rex_art window closed
+    # at EARLY (it renamed to d_rex_too) — the directory listing lags the
+    # rename: HISTORICAL agreement, not ownership at claim time (operator
+    # review round 2, finding 2), flagged ambiguous (two candidates).
+    assert renamed["corroboration"] == "historical"
     assert renamed["claim_observed_at"] == LATE
     assert renamed["first_observed_at"] == EARLY
     assert renamed["claimed_handle_last_observed_at"] == EARLY
@@ -187,7 +190,8 @@ def test_build_reports_temporal_renamed_and_casefold_candidates(
     assert renamed["claims"]["post_claim_count"] == 1
 
     case_variant = next(row for row in d_rex_rows if row["candidate_native_id"] == "9002")
-    assert case_variant["corroboration"] == "temporal"
+    # Same lag: the handle's window closed before the claim was observed.
+    assert case_variant["corroboration"] == "historical"
     assert case_variant["renamed"] is False
     assert case_variant["ambiguous"] is True
     assert case_variant["latest_handle"] == "D_REX_ART"  # snapshot spelling kept
@@ -408,7 +412,12 @@ def _binding_fixture(connection: sqlite3.Connection) -> tuple[int, int, int]:
         (x_platform, EARLY, LATE),
     )
     account_id = inserted_id(cursor)
-    for observed_at, handle in ((EARLY, "d_rex_art"), (LATE, "d_rex_too")):
+    # The handle's observation window spans EARLY..MID; the rename closes it.
+    for observed_at, handle in (
+        (EARLY, "d_rex_art"),
+        (MID, "d_rex_art"),
+        (LATE, "d_rex_too"),
+    ):
         connection.execute(
             """INSERT INTO account_snapshots
                    (account_id, observed_at, handle, snapshot_digest)
@@ -462,7 +471,8 @@ def _binding_fixture(connection: sqlite3.Connection) -> tuple[int, int, int]:
            VALUES (?, ?, ?, 'same_identity', 'pending', 'calibrated-v1', ?, ?)""",
         ("a" * 64, entity_id, reference_id, LATE, LATE),
     )
-    # The claim observation (artist directory URL seen at LATE).
+    # The claim observation (artist directory URL seen at MID — inside the
+    # handle's observation window, before the rename).
     connection.execute(
         """INSERT INTO external_links (canonical_url, canonicalization_version,
                                        resolution_state)
@@ -474,7 +484,7 @@ def _binding_fixture(connection: sqlite3.Connection) -> tuple[int, int, int]:
                 scoring_version, started_at, status)
            VALUES ('extractor-v1', 'url-canonicalizer-v1', 'url-recognizer',
                    'calibrated-v1', ?, 'complete')""",
-        (LATE,),
+        (MID,),
     )
     connection.execute(
         """INSERT INTO link_observations
@@ -485,7 +495,7 @@ def _binding_fixture(connection: sqlite3.Connection) -> tuple[int, int, int]:
                      WHERE canonical_url = 'https://x.com/d_rex_art'),
                    (SELECT discovery_run_id FROM discovery_runs), 'attribution', ?,
                    'attribution.url', 'https://x.com/d_rex_art', ?, 'extractor-v1', ?)""",
-        (entity_id, LATE, "d" * 64),
+        (entity_id, MID, "d" * 64),
     )
     connection.execute(
         """INSERT INTO external_link_references VALUES (
@@ -524,8 +534,8 @@ def test_bind_confirm_release_workflow_without_manual_sql(tmp_path: Path) -> Non
         assert bound["decision"] == "bound"
         assert bound["candidates_retargeted"] == 1
         assert bound["evidence_first_observed_at"] == EARLY
-        assert bound["evidence_last_observed_at"] == EARLY
-        assert bound["claim_observed_at"] == LATE
+        assert bound["evidence_last_observed_at"] == MID
+        assert bound["claim_observed_at"] == MID
         reference = connection.execute(
             "SELECT resolved_account_id FROM platform_references WHERE platform_reference_id = ?",
             (reference_id,),
@@ -580,6 +590,71 @@ def test_bind_confirm_release_workflow_without_manual_sql(tmp_path: Path) -> Non
             (account_id,),
         ).fetchone()[0]
         assert still_member == 1
+
+
+def test_bind_rediscover_release_leaves_no_stale_target(tmp_path: Path) -> None:
+    """Operator review round 2, finding 1: the candidate generator used to
+    clear target_reference_id when a reference resolved, so a re-discovery
+    between bind and release stranded the account target — release predi-
+    cates on the reference, and confirm would accept the stale target. The
+    full cycle must leave the candidate pending with NO account target."""
+    from media_catalog.discovery import DiscoveryService
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        reference_id, account_id, _entity_id = _binding_fixture(connection)
+        service = DiscoveryService(database)
+
+        # Bind: the reference resolves and the candidate retargets.
+        service.bind_handle_reference(reference_id, account_id)
+        candidate_id = int(
+            connection.execute(
+                "SELECT attribution_candidate_id FROM attribution_match_candidates"
+            ).fetchone()[0]
+        )
+
+        # A re-discovery observes the same directory URL while the binding
+        # is live: the generator upserts the resolved candidate — and MUST
+        # retain the reference (claim provenance), not clear it.
+        service.discover()
+        row = connection.execute(
+            """SELECT target_account_id, target_reference_id, current_state
+                 FROM attribution_match_candidates
+                WHERE attribution_candidate_id = ?""",
+            (candidate_id,),
+        ).fetchone()
+        assert int(row["target_account_id"]) == account_id
+        assert row["target_reference_id"] == reference_id
+
+        # Release: the live state reverses — no stale confirmable target.
+        released = service.release_handle_reference(reference_id)
+        assert released["decision"] == "released"
+        assert released["candidates_untargeted"] == 1
+        row = connection.execute(
+            """SELECT target_account_id, target_reference_id, current_state
+                 FROM attribution_match_candidates
+                WHERE attribution_candidate_id = ?""",
+            (candidate_id,),
+        ).fetchone()
+        assert row["target_account_id"] is None
+        assert row["target_reference_id"] == reference_id
+        assert row["current_state"] == "pending"
+
+        # Confirming after release fails closed on the handle reference —
+        # no stale target survives the cycle.
+        with pytest.raises(ValueError, match="handle reference"):
+            service.review(f"attribution:{candidate_id}", "confirmed")
+
+        # A later re-discovery of the unresolved reference must not
+        # resurrect anything (COALESCE keeps the released NULL).
+        service.discover()
+        row = connection.execute(
+            """SELECT target_account_id FROM attribution_match_candidates
+                WHERE attribution_candidate_id = ?""",
+            (candidate_id,),
+        ).fetchone()
+        assert row["target_account_id"] is None
 
 
 def test_binding_fail_closed_guards(tmp_path: Path) -> None:

@@ -39,6 +39,52 @@ Rules:
   both indexes) with 113 cross-provider ambiguous URLs surfaced — the
   pipeline's disagreement review queue, working as designed.
 
+### Changed
+
+- **Current danbooru artist tables replace the 2023 bootstrap (operator
+  dataset update)** — the operator located the official Danbooru Cloud
+  Storage exports (`gs://danbooru_public/data/`, requester-pays) and
+  downloaded the current artist tables: `private-exports/danbooru_database`
+  (692,149 artists / 3,215,057 URLs, current as of 2026-12-01). Imported
+  through the existing importer unchanged — revision
+  `9fda884c944b-danbooru-public-artists-v1-full`, ~1.9× the 2023 snapshot
+  (retained beside its projection as potential historical evidence).
+  Coverage re-measured on the 938-probe class: danbooru-2026 alone
+  resolves 582 unique (62.0%, only 2 same-provider ambiguous) — combined
+  487 unique (51.9%) plus 105 cross-provider agreements. The combined-
+  unique dip below danbooru-only is the cross-provider same-artist class
+  (one artist, different provider ids): valuable evidence for the
+  entity-pair confirmation path, not same-provider competition. The
+  remaining downloaded datasets (tags, commentary, pools, wiki, media
+  metadata — zstd-compressed JSONL) are deliberately not imported; their
+  integration is assessed separately after artist matching (streaming
+  decompression filed as `data-processing-fq2`).
+
+### Fixed
+
+- **Five identity corrections from operator review round 2 (bead
+  `data-processing-buv`, change `fix-review2-identity-corrections`)** —
+  two live regressions and three accuracy fixes. The candidate generator
+  cleared the retained reference when a binding resolved it, so
+  bind → re-discover → release stranded a confirmable account target;
+  attribution candidates now retain their reference (claim provenance) on
+  re-discovery and the full cycle is regression-tested — a released
+  binding leaves the candidate pending with no target, and confirming
+  after release fails closed. Migration 0046 dropped
+  `attribution_match_candidates_no_delete` with its table rebuild;
+  migration 0047 restores it (verified live: schema 47, deletion refused).
+  Temporal corroboration now requires the claimed handle's observation
+  window to CONTAIN the claim (an account that renamed away before the
+  claim is historical — the directory listing lags — as is a handle
+  acquired after). Library account-member provenance cites only a
+  connecting confirmed attribution candidate (target = the account,
+  subject entity in the same identity), never an unrelated identity
+  decision. And post-seeded expansion consumes the post_tags → tag-links →
+  entity → confirmed-identity chain: a tagged post surfaces its implied
+  entity as an observed attribution and the entity's identity members as
+  CONFIRMED targets.
+
+
 
 ## [2026-11-29]
 

@@ -185,14 +185,21 @@ def build(
         for account in matched:
             latest_handle = account["latest_handle"]
             first_observed_at = account["first_observed_at"]
-            # Temporal: the account already held the handle when the claim
-            # was observed.  Historical: the account acquired the handle
-            # only after the claim (reuse risk) or the claim time is
-            # unknown — agreement without temporal compatibility.
+            # Temporal (operator review round 2, finding 2): the claimed
+            # handle's observation window on the account CONTAINS the claim
+            # — first observation at or before the claim, the handle's own
+            # last observation at or after it.  Historical covers both
+            # sides: the account acquired the handle only after the claim
+            # (reuse risk), renamed away before the claim was observed
+            # (the directory listing lags), or the times are unknown —
+            # agreement without ownership at claim time.
+            handle_last = account["claimed_handle_last_observed_at"]
             temporal = (
                 claim_observed_at is not None
                 and first_observed_at is not None
+                and handle_last is not None
                 and str(first_observed_at) <= str(claim_observed_at)
+                and str(claim_observed_at) <= str(handle_last)
             )
             candidates.append(
                 enforce_allowlist(

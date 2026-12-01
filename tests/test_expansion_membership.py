@@ -70,9 +70,7 @@ def _tag_id(connection: sqlite3.Connection, provider_tag_id: str) -> int:
     )
 
 
-def _insert_entity_pair_candidate(
-    connection: sqlite3.Connection, subject: int, target: int
-) -> int:
+def _insert_entity_pair_candidate(connection: sqlite3.Connection, subject: int, target: int) -> int:
     cursor = connection.execute(
         """INSERT INTO attribution_match_candidates
                (candidate_key, subject_attribution_id, target_attribution_id,
@@ -82,7 +80,6 @@ def _insert_entity_pair_candidate(
     )
     assert cursor.lastrowid is not None
     return int(cursor.lastrowid)
-
 
 
 def test_attribution_entity_seed_plans_its_identity_members(tmp_path: Path) -> None:
@@ -120,23 +117,17 @@ def test_attribution_entity_seed_plans_its_identity_members(tmp_path: Path) -> N
 
         plan = plan_library_expansion(database, f"attribution:{seed_entity}")
 
-    explicit = [
-        choice for choice in plan.choices if choice.authority.mode.value == "explicit"
-    ]
+    explicit = [choice for choice in plan.choices if choice.authority.mode.value == "explicit"]
     assert len(explicit) == 1
     assert explicit[0].target.catalog_id == seed_entity
-    confirmed = [
-        choice for choice in plan.choices if choice.authority.mode.value == "confirmed"
-    ]
+    confirmed = [choice for choice in plan.choices if choice.authority.mode.value == "confirmed"]
     confirmed_by_kind = {
         choice.target.catalog_id
         for choice in confirmed
         if choice.target.kind.value == "attribution"
     }
     assert confirmed_by_kind == {sibling_entity}
-    account_confirmed = [
-        choice for choice in confirmed if choice.target.kind.value == "account"
-    ]
+    account_confirmed = [choice for choice in confirmed if choice.target.kind.value == "account"]
     assert len(account_confirmed) == 1
     # The account was membered through the attribution decision: its
     # reference cites that candidate, not a fabricated account candidate.
@@ -163,9 +154,7 @@ def test_entity_seed_without_capability_surfaces_exclusion(tmp_path: Path) -> No
         plan = plan_library_expansion(database, f"attribution:{entity_id}")
 
     assert plan.choices == ()
-    assert any(
-        exclusion["source"] == f"attribution:{entity_id}" for exclusion in plan.exclusions
-    )
+    assert any(exclusion["source"] == f"attribution:{entity_id}" for exclusion in plan.exclusions)
 
 
 def test_numeric_e621_record_resolves_through_tag_link(tmp_path: Path) -> None:
@@ -224,10 +213,7 @@ def test_numeric_e621_record_with_ambiguous_links_fails_closed(tmp_path: Path) -
         plan = plan_library_expansion(database, f"attribution:{entity_id}")
 
     assert plan.choices == ()
-    assert any(
-        "ambiguous artist tag links" in exclusion["reason"]
-        for exclusion in plan.exclusions
-    )
+    assert any("ambiguous artist tag links" in exclusion["reason"] for exclusion in plan.exclusions)
 
 
 def test_attribution_membered_account_sibling_cites_attribution_decision(
@@ -240,9 +226,7 @@ def test_attribution_membered_account_sibling_cites_attribution_decision(
         writer = CatalogWriter(database)
         with database.transaction():
             _e621_tag(writer)
-            entity_id = _e621_entity(
-                writer, f"tag:{TAG_ID}", ("https://www.pixiv.net/users/1001",)
-            )
+            entity_id = _e621_entity(writer, f"tag:{TAG_ID}", ("https://www.pixiv.net/users/1001",))
         DiscoveryService(database).discover()
         connection = database.connection
 
@@ -279,28 +263,35 @@ def test_attribution_membered_account_sibling_cites_attribution_decision(
                VALUES (?, ?, ?, 'same_identity', 'pending', 'calibrated-v1', ?, ?)""",
             ("c" * 64, sibling_account_id, pixiv_account_id, NOW, NOW),
         )
-        account_candidate_id = int(
-            connection.execute("SELECT last_insert_rowid()").fetchone()[0]
-        )
+        account_candidate_id = int(connection.execute("SELECT last_insert_rowid()").fetchone()[0])
         connection.commit()
         account_review = DiscoveryService(database).review(
             f"account:{account_candidate_id}", "confirmed"
         )
 
+        # An UNRELATED attribution decision in the same identity: a second
+        # entity joined via an entity-pair candidate (operator review round
+        # 2, finding 3).  The membered account's provenance must cite only
+        # the candidate that CONNECTS it (target = this account), never this
+        # entity-pair decision.
+        _e621_tag(writer, provider_tag_id="77777", name="fluffy_foxy_2")
+        unrelated_entity = _e621_entity(writer, "tag:77777", ())
+        connection.commit()
+        unrelated_pair_id = _insert_entity_pair_candidate(connection, entity_id, unrelated_entity)
+        connection.commit()
+        DiscoveryService(database).review(f"attribution:{unrelated_pair_id}", "confirmed")
+
         # Seeding from the attribution-membered account: the sibling cites
         # its account candidate; seeding from the sibling: the
-        # attribution-membered account cites the ATTRIBUTION decision
-        # (NULL provenance falls back — finding 4c).
+        # attribution-membered account cites the CONNECTING attribution
+        # decision, never the unrelated entity-pair decision.
         plan_from_membered = plan_library_expansion(database, f"account:{pixiv_account_id}")
-        plan_from_candidate = plan_library_expansion(
-            database, f"account:{sibling_account_id}"
-        )
+        plan_from_candidate = plan_library_expansion(database, f"account:{sibling_account_id}")
 
     candidate_siblings = [
         choice
         for choice in plan_from_membered.choices
-        if choice.target.kind.value == "account"
-        and choice.target.catalog_id == sibling_account_id
+        if choice.target.kind.value == "account" and choice.target.catalog_id == sibling_account_id
     ]
     assert len(candidate_siblings) == 1
     assert candidate_siblings[0].authority.reference == (
@@ -309,8 +300,7 @@ def test_attribution_membered_account_sibling_cites_attribution_decision(
     membered_siblings = [
         choice
         for choice in plan_from_candidate.choices
-        if choice.target.kind.value == "account"
-        and choice.target.catalog_id == pixiv_account_id
+        if choice.target.kind.value == "account" and choice.target.catalog_id == pixiv_account_id
     ]
     # The old INNER JOIN dropped this sibling entirely; it now enumerates.
     assert len(membered_siblings) == 1
@@ -328,9 +318,7 @@ def test_post_seed_consumes_resolved_artist_membership(tmp_path: Path) -> None:
         writer = CatalogWriter(database)
         with database.transaction():
             _e621_tag(writer)
-            entity_id = _e621_entity(
-                writer, f"tag:{TAG_ID}", ("https://www.pixiv.net/users/1001",)
-            )
+            entity_id = _e621_entity(writer, f"tag:{TAG_ID}", ("https://www.pixiv.net/users/1001",))
             post_id = writer.upsert_post(
                 PostRecord("danbooru", "5001", NOW, canonical_url="https://example.test/p")
             ).id
@@ -369,8 +357,7 @@ def test_post_seed_consumes_resolved_artist_membership(tmp_path: Path) -> None:
     membership_choices = [
         choice
         for choice in plan.choices
-        if choice.target.kind.value == "attribution"
-        and choice.target.catalog_id == entity_id
+        if choice.target.kind.value == "attribution" and choice.target.catalog_id == entity_id
     ]
     assert len(membership_choices) == 1
     assert membership_choices[0].authority.mode.value == "confirmed"
@@ -384,3 +371,89 @@ def test_post_seed_consumes_resolved_artist_membership(tmp_path: Path) -> None:
         for choice in plan.choices
         if choice.target.kind.value == "account"
     )
+
+
+def test_post_seed_consumes_tag_implied_attribution(tmp_path: Path) -> None:
+    """Operator review round 2, finding 4: a post carrying an artist tag
+    linked (through a retained tag link, the vnq bridge) to an attribution
+    entity surfaces the entity as an observed attribution, and its
+    confirmed identity's members as CONFIRMED targets — even with no
+    participants and no external artist references."""
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        writer = CatalogWriter(database)
+        with database.transaction():
+            _e621_tag(writer)
+            entity_id = _e621_entity(writer, f"tag:{TAG_ID}", ("https://www.pixiv.net/users/1001",))
+            # A post on e621 carrying the artist tag — no participants, no
+            # external artist references: only the tag-implied chain.
+            post_id = writer.upsert_post(
+                PostRecord("e621", "7001", NOW, canonical_url="https://e621.net/posts/7001")
+            ).id
+            tag_id = _tag_id(database.connection, TAG_ID)
+            database.connection.execute(
+                """INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at)
+                   VALUES (?, ?, ?, ?)""",
+                (post_id, tag_id, NOW, NOW),
+            )
+        # The vnq writer linked the entity to its artist tag (exactly-one
+        # name match) — verify the chain input exists.
+        connection = database.connection
+        assert (
+            connection.execute(
+                """SELECT COUNT(*) FROM attribution_tag_links
+                    WHERE attribution_entity_id = ?""",
+                (entity_id,),
+            ).fetchone()[0]
+            == 1
+        )
+        # Confirm the entity's directory claim so its identity holds the
+        # pixiv account too.
+        DiscoveryService(database).discover()
+        candidate = connection.execute(
+            """SELECT attribution_candidate_id FROM attribution_match_candidates
+                WHERE subject_attribution_id = ? AND target_reference_id IS NOT NULL""",
+            (entity_id,),
+        ).fetchone()
+        assert candidate is not None
+        connection.commit()
+        review = DiscoveryService(database).review(
+            f"attribution:{candidate['attribution_candidate_id']}", "confirmed"
+        )
+        pixiv_account_id = int(
+            connection.execute(
+                """SELECT a.account_id FROM accounts a JOIN platforms p USING(platform_id)
+                    WHERE p.platform_key = 'pixiv' AND a.native_account_id = '1001'"""
+            ).fetchone()[0]
+        )
+
+        plan = plan_library_expansion(database, f"post:{post_id}")
+
+    entity_choices = [
+        choice
+        for choice in plan.choices
+        if choice.target.kind.value == "attribution" and choice.target.catalog_id == entity_id
+    ]
+    # The tag-implied entity surfaces as an observed attribution (the
+    # post_tag source names the chain); only OTHER identity members
+    # enumerate as confirmed siblings.
+    assert len(entity_choices) == 1
+    assert entity_choices[0].authority.mode.value == "explicit"
+    assert entity_choices[0].source_kind == "observed_attribution"
+    assert entity_choices[0].source_reference == f"post_tag:{tag_id}"
+
+    # The identity's account member (membered through the attribution
+    # decision) enumerates with its connecting provenance.
+    account_choices = [
+        choice
+        for choice in plan.choices
+        if choice.target.kind.value == "account" and choice.target.catalog_id == pixiv_account_id
+    ]
+    assert len(account_choices) == 1
+    assert account_choices[0].authority.mode.value == "confirmed"
+    assert account_choices[0].authority.reference == (
+        f"attribution_candidate:{candidate['attribution_candidate_id']}"
+        f"/decision:{review['decision_id']}"
+    )
+    # With no participants there are no observed-authorship choices: the
+    # chain ran on the tag alone.
+    assert not any(choice.source_kind == "observed_authorship" for choice in plan.choices)

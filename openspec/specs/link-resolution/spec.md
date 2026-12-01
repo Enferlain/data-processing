@@ -47,12 +47,13 @@ report SHALL emit, per reference, every candidate account on that platform whose
 history shows the claimed handle, with the claim's observation time, the account's first and
 last observation under that handle, the account's latest handle, the distinct-handle count,
 and a rename flag; each corroborated row SHALL state whether corroboration is temporal (the
-account already held the handle when the claim was observed) or historical (the account
-acquired the handle only after the claim was observed, or the claim time is unknown), and the
-row SHALL carry an ambiguity flag when more than one candidate account shows the handle. A
-claim from an artist directory remains a unilateral attribution claim; corroboration means the
-account itself was observed under the claimed handle. The report SHALL carry claim provenance
-and SHALL be read-only.
+account's observation window for the claimed handle contains the claim's observation time —
+the account held the handle when the claim was observed) or historical (the window does not
+contain the claim: the account acquired the handle only after the claim — handle-reuse risk —
+or had renamed away before the claim was observed), and the row SHALL carry an ambiguity flag
+when more than one candidate account shows the handle. A claim from an artist directory remains
+a unilateral attribution claim; corroboration means the account itself was observed under the
+claimed handle. The report SHALL carry claim provenance and SHALL be read-only.
 
 #### Scenario: Directory claim matches observed handle history
 
@@ -61,12 +62,19 @@ and SHALL be read-only.
 - **THEN** the report emits a candidate row with the first observation time of the claimed
   handle and the claim's observation time
 
-#### Scenario: Temporal ownership distinguished from historical agreement
+#### Scenario: Temporal ownership requires the window to contain the claim
 
-- **WHEN** the account's first observation under the claimed handle precedes the claim's
-  observation time
-- **THEN** the candidate row is marked temporal; and when the account only acquired the
-  handle after the claim was observed the row is marked historical
+- **WHEN** the account's observation window for the claimed handle contains the claim's
+  observation time (first observation at or before the claim, the handle's last observation
+  at or after it)
+- **THEN** the candidate row is marked temporal
+
+#### Scenario: Historical agreement covers both sides of the window
+
+- **WHEN** the account acquired the claimed handle only after the claim was observed, or the
+  account's last observation under the handle precedes the claim (it renamed away before the
+  directory claim was recorded)
+- **THEN** the candidate row is marked historical, not temporal
 
 #### Scenario: Ambiguous handle reuse is marked
 
@@ -96,7 +104,6 @@ and SHALL be read-only.
 - **WHEN** the report emits corroborated rows for a handle reference
 - **THEN** no platform reference is resolved, no attribution candidate changes state, and no
   identity is created or confirmed
-
 ### Requirement: Handle references bind to accounts through reviewed decisions
 The system SHALL provide an operator-gated binding of a handle-kind account reference to a
 specific stable account using the recovered temporal evidence. A binding SHALL fail closed

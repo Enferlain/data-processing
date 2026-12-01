@@ -31,9 +31,12 @@ explicit selection as identity or authorship confirmation. A confirmed identity 
 anchor's expansion targets across member types and seed directions: account seeds, attribution-entity
 seeds, and post seeds enumerate confirmed identity members — account members and attribution-entity
 members alike — under confirmed-decision provenance and the target's own capability gating. A member
-whose membership came through an attribution decision SHALL cite that decision's candidate and
-decision identifiers; no provenance SHALL be fabricated. Post seeds SHALL consider the resolved
-artist membership of their participant accounts, not only directly observed attributions.
+whose membership came through an attribution decision SHALL cite a decision that actually connects
+that member — for account members, a confirmed attribution candidate whose target is the account
+and whose subject entity belongs to the same identity — never an unrelated identity decision. Post
+seeds SHALL consider the resolved artist membership of their participant accounts and the
+attribution entities implied by their artist tags through retained tag links, not only directly
+observed attributions.
 
 #### Scenario: Confirmed target uses review provenance
 - **WHEN** the selected target is supported by a confirmed, current review decision
@@ -51,15 +54,31 @@ artist membership of their participant accounts, not only directly observed attr
   enumerate as confirmed targets
 
 #### Scenario: Member through attribution only still enumerates
+
 - **WHEN** an account joined the identity exclusively through an attribution confirmation and no
   account candidate backs its membership
-- **THEN** planning enumerates it citing the attribution candidate and decision that created the
-  membership
+- **THEN** planning enumerates it citing the confirmed attribution candidate and decision that
+  created the membership — the candidate targeting this account with its subject in the same
+  identity
 
-#### Scenario: Post seed consumes resolved membership
+#### Scenario: Unrelated identity decisions are never cited
+
+- **WHEN** an identity holds attribution decisions that do not connect a particular account
+  member (for example an entity-to-entity pairing)
+- **THEN** that account's provenance cites only a connecting candidate, or surfaces as a
+  bounded exclusion when none exists
+
+#### Scenario: Post seed consumes participant membership
 - **WHEN** a post seed's participant account holds a confirmed identity whose members include
   capability-supported attribution entities
 - **THEN** those entities enumerate as confirmed targets of the post seed
+
+#### Scenario: Post seed consumes tag-implied attribution
+
+- **WHEN** a post carries an artist tag linked (through a retained tag link) to an attribution
+  entity
+- **THEN** the entity surfaces as an observed-attribution target, and when it holds confirmed
+  identity membership, that identity's members enumerate as confirmed targets
 
 #### Scenario: Confirmed member without expansion capability
 - **WHEN** a confirmed identity holds a member whose platform declares no expansion capability

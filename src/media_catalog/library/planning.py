@@ -275,9 +275,7 @@ def e621_tag_provider_id(provider_attribution_id: str) -> str:
     return raw_id
 
 
-def _linked_e621_tag_provider_id(
-    connection: sqlite3.Connection, attribution_entity_id: int
-) -> str:
+def _linked_e621_tag_provider_id(connection: sqlite3.Connection, attribution_entity_id: int) -> str:
     """The provider tag id of exactly one distinct artist-category tag
     linked to the entity: a plain-numeric e621 artist record resolves
     through its retained canonical tag link (attribution_tag_links, any
@@ -300,9 +298,7 @@ def _linked_e621_tag_provider_id(
         raise ValueError("e621 attribution target has ambiguous artist tag links")
     provider_tag_id = rows[0]["provider_tag_id"]
     if provider_tag_id is None:
-        raise ValueError(
-            "e621 attribution target's linked artist tag has no provider tag id"
-        )
+        raise ValueError("e621 attribution target's linked artist tag has no provider tag id")
     return str(provider_tag_id)
 
 
@@ -542,9 +538,8 @@ def _account_seed_revision(connection: sqlite3.Connection, account_id: int) -> s
         raise ValueError("expansion seed account not found")
     return stable_digest(tuple(row))
 
-def _attribution_seed_revision(
-    connection: sqlite3.Connection, attribution_id: int
-) -> str:
+
+def _attribution_seed_revision(connection: sqlite3.Connection, attribution_id: int) -> str:
     """Stable digest over an entity seed: the entity row, its latest
     snapshot, and its latest primary name (the identity-join inputs)."""
     row = connection.execute(
@@ -600,9 +595,11 @@ def _identity_account_members(
 ) -> list[sqlite3.Row]:
     """Every account member of the identities with its REAL provenance: the
     account candidate/decision when the membership came through an account
-    candidate, else the confirming attribution candidate/decision of the
-    identity (memberships created by attribution confirmations carry NULL
-    account provenance — operator review finding 4c)."""
+    candidate, else the CONNECTING attribution candidate/decision — a
+    confirmed candidate whose target is this account and whose subject
+    entity belongs to the same identity (memberships created by attribution
+    confirmations carry NULL account provenance; operator review round 2,
+    finding 3 — an unrelated identity decision is never cited)."""
     if not identity_ids:
         return []
     placeholders = ",".join("?" * len(identity_ids))
@@ -610,15 +607,28 @@ def _identity_account_members(
         f"""SELECT ia.account_id,
                    ia.account_candidate_id AS account_candidate_id,
                    ia.decision_id AS account_decision_id,
-                   (SELECT iae.attribution_candidate_id
-                      FROM identity_attribution_entities iae
-                     WHERE iae.identity_id = ia.identity_id
-                     ORDER BY iae.attribution_candidate_id DESC LIMIT 1)
+                   (SELECT c.attribution_candidate_id
+                      FROM attribution_match_candidates c
+                      JOIN identity_attribution_entities iae
+                        ON iae.attribution_entity_id = c.subject_attribution_id
+                       AND iae.identity_id = ia.identity_id
+                     WHERE c.target_account_id = ia.account_id
+                       AND c.current_state = 'confirmed'
+                     ORDER BY c.attribution_candidate_id DESC LIMIT 1)
                        AS attribution_candidate_id,
-                   (SELECT iae.decision_id
-                      FROM identity_attribution_entities iae
-                     WHERE iae.identity_id = ia.identity_id
-                     ORDER BY iae.attribution_candidate_id DESC LIMIT 1)
+                   (SELECT d.attribution_decision_id
+                      FROM attribution_candidate_decisions d
+                     WHERE d.attribution_candidate_id = (
+                           SELECT c2.attribution_candidate_id
+                             FROM attribution_match_candidates c2
+                             JOIN identity_attribution_entities iae2
+                               ON iae2.attribution_entity_id = c2.subject_attribution_id
+                              AND iae2.identity_id = ia.identity_id
+                            WHERE c2.target_account_id = ia.account_id
+                              AND c2.current_state = 'confirmed'
+                            ORDER BY c2.attribution_candidate_id DESC LIMIT 1)
+                       AND d.decision = 'confirmed'
+                     ORDER BY d.attribution_decision_id DESC LIMIT 1)
                        AS attribution_decision_id
               FROM identity_accounts ia
              WHERE ia.identity_id IN ({placeholders})
@@ -653,8 +663,7 @@ def _account_member_reference(row: sqlite3.Row) -> str | None:
     never leaves such rows)."""
     if row["account_candidate_id"] is not None:
         return (
-            f"account_candidate:{row['account_candidate_id']}"
-            f"/decision:{row['account_decision_id']}"
+            f"account_candidate:{row['account_candidate_id']}/decision:{row['account_decision_id']}"
         )
     if row["attribution_candidate_id"] is not None:
         return (
@@ -669,7 +678,6 @@ def _entity_member_reference(row: sqlite3.Row) -> str:
         f"attribution_candidate:{row['attribution_candidate_id']}"
         f"/decision:{row['attribution_decision_id']}"
     )
-
 
 
 def _choice(
@@ -926,9 +934,7 @@ def _candidate_choices(
                 try:
                     target = _attribution_target(connection, entity_id)
                 except ValueError as error:
-                    exclusions.append(
-                        {"source": f"attribution:{entity_id}", "reason": str(error)}
-                    )
+                    exclusions.append({"source": f"attribution:{entity_id}", "reason": str(error)})
                     continue
                 choices.append(
                     _choice(
@@ -936,6 +942,81 @@ def _candidate_choices(
                         ExpansionAuthority(ExpansionAuthorityMode.CONFIRMED, reference),
                         "confirmed_identity",
                         reference,
+                    )
+                )
+
+        # Tag-implied attribution (operator review round 2, finding 4): the
+        # post's artist tags resolve through retained tag links to
+        # attribution entities — the entity surfaces as an observed
+        # attribution, and its confirmed identity's members join the
+        # candidates, like the participant path above.
+        for row in connection.execute(
+            """SELECT DISTINCT t.tag_id, atl.attribution_entity_id
+                 FROM post_tags pt
+                 JOIN tags t ON t.tag_id = pt.tag_id
+                 JOIN attribution_tag_links atl ON atl.tag_id = t.tag_id
+                WHERE pt.post_id = ? AND t.category = 'artist'
+                ORDER BY t.tag_id, atl.attribution_entity_id""",
+            (seed_id,),
+        ):
+            entity_id = int(row["attribution_entity_id"])
+            tag_source = f"post_tag:{row['tag_id']}"
+            try:
+                target = _attribution_target(connection, entity_id)
+            except ValueError as error:
+                exclusions.append({"source": tag_source, "reason": str(error)})
+                continue
+            choices.append(
+                _choice(
+                    target,
+                    ExpansionAuthority(ExpansionAuthorityMode.EXPLICIT),
+                    "observed_attribution",
+                    tag_source,
+                )
+            )
+            tag_identities = _seed_identity_ids(connection, "attribution", entity_id)
+            for member in _identity_entity_members(connection, tag_identities):
+                member_id = int(member["attribution_entity_id"])
+                if member_id == entity_id or member_id in seen_membership_entities:
+                    continue
+                seen_membership_entities.add(member_id)
+                reference = _entity_member_reference(member)
+                try:
+                    member_target = _attribution_target(connection, member_id)
+                except ValueError as error:
+                    exclusions.append({"source": f"attribution:{member_id}", "reason": str(error)})
+                    continue
+                choices.append(
+                    _choice(
+                        member_target,
+                        ExpansionAuthority(ExpansionAuthorityMode.CONFIRMED, reference),
+                        "confirmed_identity",
+                        reference,
+                    )
+                )
+            for member in _identity_account_members(connection, tag_identities):
+                account_reference = _account_member_reference(member)
+                if account_reference is None:
+                    exclusions.append(
+                        {
+                            "source": f"account:{member['account_id']}",
+                            "reason": "membership_without_provenance",
+                        }
+                    )
+                    continue
+                try:
+                    member_target = _account_target(connection, int(member["account_id"]))
+                except ValueError as error:
+                    exclusions.append(
+                        {"source": f"account:{member['account_id']}", "reason": str(error)}
+                    )
+                    continue
+                choices.append(
+                    _choice(
+                        member_target,
+                        ExpansionAuthority(ExpansionAuthorityMode.CONFIRMED, account_reference),
+                        "confirmed_identity",
+                        account_reference,
                     )
                 )
     return choices, exclusions

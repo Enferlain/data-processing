@@ -157,14 +157,28 @@ class CandidateGenerator:
                 f"UPDATE {table} SET candidate_key = ? WHERE {id_column} = ?",
                 (key, legacy_candidate[id_column]),
             )
+        # Attribution candidates RETAIN their reference alongside a resolved
+        # target (operator review round 2, finding 1): the reference is the
+        # claim provenance the confirm path and the handle-resolution report
+        # read, and reference-scoped release (handle bindings) predicates on
+        # it — clearing it on re-discovery stranded a confirmable account
+        # target after release.  The candidate key includes the reference
+        # tuple, so a conflict here IS the same reference.  Account
+        # candidates keep the retiring semantics (nw9 unchanged).
+        reference_clause = (
+            "target_reference_id = excluded.target_reference_id"
+            if kind == "attribution"
+            else f"""target_reference_id = CASE
+                            WHEN excluded.{target_column} IS NOT NULL THEN NULL
+                            ELSE excluded.target_reference_id END"""
+        )
         self.connection.execute(
             f"""INSERT INTO {table}
                 (candidate_key, {subject_column}, {target_column}, target_reference_id,
                  relation_kind, score_version, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_key) DO UPDATE SET
                  {target_column} = COALESCE({table}.{target_column}, excluded.{target_column}),
-                 target_reference_id = CASE WHEN excluded.{target_column} IS NOT NULL THEN NULL
-                                            ELSE excluded.target_reference_id END,
+                 {reference_clause},
                  updated_at = excluded.updated_at""",
             (
                 key,

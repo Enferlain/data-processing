@@ -423,3 +423,16 @@ def test_entity_target_check_and_trigger(tmp_path: Path) -> None:
             )
             == 1
         )
+        # The storage guard 0046 dropped and 0047 restored: candidate rows
+        # are never deletable (operator review round 2, finding 5).
+        with pytest.raises(sqlite3.IntegrityError, match="cannot be deleted"):
+            connection.execute(
+                "DELETE FROM attribution_match_candidates WHERE attribution_candidate_id = ?",
+                (
+                    int(
+                        connection.execute(
+                            "SELECT attribution_candidate_id FROM attribution_match_candidates"
+                        ).fetchone()[0]
+                    ),
+                ),
+            )
