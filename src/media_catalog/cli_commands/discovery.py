@@ -33,7 +33,7 @@ def _fetch_adapter_for(platform: str) -> tuple[Any, float]:
     return adapter_construction(platform)
 
 
-COMMANDS = ("fetch", "discover", "leads", "lexical")
+COMMANDS = ("fetch", "discover", "leads", "lexical", "work-graph")
 
 
 def register(commands: argparse._SubParsersAction) -> None:
@@ -196,6 +196,29 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(lexical_run)
 
+    work_graph = commands.add_parser(
+        "work-graph",
+        description=(
+            "Offline work-graph pass over shared-work portfolio overlap"
+            " (derives artist-pair lineages from retained work identity and"
+            " records reviewable artist-identity evidence; nothing"
+            " auto-confirms)"
+        ),
+    )
+    work_graph_commands = work_graph.add_subparsers(dest="work_graph_command", required=True)
+    work_graph_run = work_graph_commands.add_parser(
+        "run",
+        description="Aggregate distinct shared works into artist-pair lineages",
+    )
+    work_graph_run.add_argument("catalog", type=Path)
+    work_graph_run.add_argument(
+        "--max-candidates",
+        type=int,
+        default=500,
+        help="record at most N new artist-identity candidates this run",
+    )
+    add_json(work_graph_run)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     if arguments.command == "fetch":
@@ -204,6 +227,8 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
         return _execute_leads_promote(arguments)
     if arguments.command == "lexical":
         return _execute_lexical_run(arguments)
+    if arguments.command == "work-graph":
+        return _execute_work_graph_run(arguments)
     return _execute_discover(arguments)
 
 
@@ -216,6 +241,14 @@ def _execute_lexical_run(arguments: argparse.Namespace) -> dict[str, object]:
             max_leads=arguments.max_leads,
             max_candidates=arguments.max_candidates,
         ).run()
+    return {"catalog": public_path(arguments.catalog), **result}
+
+
+def _execute_work_graph_run(arguments: argparse.Namespace) -> dict[str, object]:
+    from media_catalog.discovery.work_graph import WorkGraphPass
+
+    with CatalogDatabase(arguments.catalog) as database:
+        result = WorkGraphPass(database, max_candidates=arguments.max_candidates).run()
     return {"catalog": public_path(arguments.catalog), **result}
 
 

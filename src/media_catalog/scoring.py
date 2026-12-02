@@ -57,9 +57,10 @@ KIND_FAMILY: dict[str, str] = {
 }
 
 #: Evidence-kind sets that restate one identity fact (the artist identity
-#: embedded in a source URL): combined multiplicatively, never summed.
+#: embedded in a source URL or a shared-work portfolio): combined
+#: multiplicatively, never summed.
 CORRELATED_GROUPS: tuple[frozenset[str], ...] = (
-    frozenset({"provider_source_reference", "same_artist_overlap"}),
+    frozenset({"provider_source_reference", "same_artist_overlap", "artist_pair_lineage"}),
 )
 
 

@@ -43,6 +43,37 @@ Rules:
   ladder covers 138 (57.5%) — exact 126, separator +2, compact +10 —
   leaving 102 pairs (42.5%) as the alias-evidence queue for stronger
   evidence (`0227` vs `0227_(art_0227)`, `aoki6311` vs `aoki_(fumomo)`).
+- **Work-graph artist matching: portfolio overlap as reviewable identity
+  evidence (bead `data-processing-jmo`, change
+  `work-graph-artist-matching`, audit W5)** — the 710 identical-md5
+  cross-platform pairs carrying artist tags on both sides were completely
+  unused identity evidence. `catalog work-graph run` derives artist-pair
+  lineages at read time from retained work-identity facts only
+  (byte-identical declared hashes, `same_work`/`same_bytes` equivalence in
+  conclusion statuses, reviewed `same` pair labels; descent kinds never
+  merge — a variant is a different work), counting DISTINCT works per
+  platform-pair/tag-pair: N works over one artist pair are ONE lineage
+  (the kernel lineages-not-observations rule), mirrors and copied tag rows
+  collapse into the works they restate with the multi-post count reported
+  alongside, never subtracted. Lineages whose sides resolve to retained
+  entities create or corroborate `same_identity` attribution candidates
+  with `artist_pair_lineage` evidence (distinct works + both raw spellings,
+  rung-independent; weak at one work, moderate at two or more, never
+  strong — mirrors can copy tag rows); resolution ambiguity blocks
+  creation, never corroboration; name-disagreement lineages reaching no
+  entity surface as the report-only alias-evidence queue (never verified
+  aliases); `artist_pair_lineage` joins the same-artist correlated group so
+  the kinds compound, never sum, with the post-level negative calibration
+  untouched; nothing auto-confirms and no work-domain row is ever written.
+  Live on the operator catalog: the 710-pair class reproduces exactly
+  (19,292 cross-platform pairs, 710 artist-tagged), aggregating to 315
+  lineages over six platforms — 76 multi-work (`personal_ami`↔
+  `personalami` 63 works, `butterchalk` 54, `polki` 34), 191 name-agreeing
+  (exact 175, separator 2, compact 14), 124 in the alias queue (`0227`↔
+  `0227_(art_0227)`, `aelion_umbr`↔`aelion_draws`) — and **the d-rex pair
+  (candidate 3) gains three portfolio-overlap evidence rows**: danbooru×e621
+  5 distinct works, danbooru×sankaku 3, e621×sankaku 1, compounding with
+  its lexical evidence to score 45, pending review.
 
 ## [2026-12-01]
 

@@ -86,6 +86,48 @@ def test_negative_artist_discount_never_inflates_source_evidence() -> None:
     assert mixed < source_alone
 
 
+def test_artist_pair_lineage_compounds_never_sums_with_artist_kinds() -> None:
+    """Portfolio overlap joins the artist correlated group (jmo): per-kind
+    maxima OR-compound, the same-artist discount applies additively after,
+    and the combination never degenerates into a plain sum."""
+    rows = [
+        {"evidence_kind": "artist_pair_lineage", "strength": "moderate"},
+        {"evidence_kind": "provider_source_reference", "strength": "strong"},
+        {"evidence_kind": "same_artist_overlap", "strength": "weak"},
+    ]
+    score, components = score_evidence(rows)
+    lineage = scoring.STRENGTH_SCORES["moderate"] * 1.0  # unmapped kind
+    source = scoring.STRENGTH_SCORES["strong"] * (
+        scoring.family_calibration(scoring.KIND_FAMILY["provider_source_reference"]).factor
+    )
+    overlap = scoring.STRENGTH_SCORES["weak"] * (
+        scoring.family_calibration(scoring.KIND_FAMILY["same_artist_overlap"]).factor
+    )
+    compound = 100.0 * (1.0 - (1.0 - lineage / 100.0) * (1.0 - source / 100.0)) + overlap
+    assert score == round(compound)
+    assert score < round(lineage + source + overlap)  # never the sum
+    assert components["compounds"] == [
+        {
+            "group": [
+                "artist_pair_lineage",
+                "provider_source_reference",
+                "same_artist_overlap",
+            ],
+            "compound": round(compound, 4),
+        }
+    ]
+    # Repeated lineage observations restating one portfolio: per-kind max
+    # inside the group keeps the strongest, never stacks.
+    repeated = score_evidence(
+        [
+            {"evidence_kind": "artist_pair_lineage", "strength": "weak"},
+            {"evidence_kind": "artist_pair_lineage", "strength": "moderate"},
+        ]
+    )
+    single = score_evidence([{"evidence_kind": "artist_pair_lineage", "strength": "moderate"}])
+    assert repeated[0] == single[0]
+
+
 def test_score_is_deterministic() -> None:
     rows = [
         {"evidence_kind": "verified_exact_hash", "strength": "exact"},
