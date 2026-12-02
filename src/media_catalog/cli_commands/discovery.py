@@ -33,7 +33,7 @@ def _fetch_adapter_for(platform: str) -> tuple[Any, float]:
     return adapter_construction(platform)
 
 
-COMMANDS = ("fetch", "discover", "leads")
+COMMANDS = ("fetch", "discover", "leads", "lexical")
 
 
 def register(commands: argparse._SubParsersAction) -> None:
@@ -168,13 +168,55 @@ def register(commands: argparse._SubParsersAction) -> None:
     promote.add_argument("--max-leads", type=int, help="promote at most N leads this run")
     add_json(promote)
 
+    lexical = commands.add_parser(
+        "lexical",
+        description=(
+            "Offline lexical retrieval over the catalog's artist identifiers"
+            " against the registered artist indexes (read-only against the"
+            " indexes; records session-scoped leads and reviewable candidates)"
+        ),
+    )
+    lexical_commands = lexical.add_subparsers(dest="lexical_command", required=True)
+    lexical_run = lexical_commands.add_parser(
+        "run",
+        description="Probe the identifier pool through the normalization ladder",
+    )
+    lexical_run.add_argument("catalog", type=Path)
+    lexical_run.add_argument(
+        "--max-leads",
+        type=int,
+        default=1000,
+        help="record at most N new index leads this run (measurement continues)",
+    )
+    lexical_run.add_argument(
+        "--max-candidates",
+        type=int,
+        default=500,
+        help="record at most N new lexical candidates this run",
+    )
+    add_json(lexical_run)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     if arguments.command == "fetch":
         return _execute_fetch(arguments)
     if arguments.command == "leads":
         return _execute_leads_promote(arguments)
+    if arguments.command == "lexical":
+        return _execute_lexical_run(arguments)
     return _execute_discover(arguments)
+
+
+def _execute_lexical_run(arguments: argparse.Namespace) -> dict[str, object]:
+    from media_catalog.discovery.lexical import LexicalPass
+
+    with CatalogDatabase(arguments.catalog) as database:
+        result = LexicalPass(
+            database,
+            max_leads=arguments.max_leads,
+            max_candidates=arguments.max_candidates,
+        ).run()
+    return {"catalog": public_path(arguments.catalog), **result}
 
 
 def _execute_leads_promote(arguments: argparse.Namespace) -> dict[str, object]:

@@ -13,6 +13,37 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-02]
+
+### Added
+
+- **Lexical artist matching: the normalization ladder and the retrieval
+  pass (bead `data-processing-vqv`, change `lexical-artist-matching`)** —
+  the a24 objective's missing matcher: a measured four-rung
+  normalization ladder (exact → NFKC-casefolded → separator-equivalent →
+  compact; raw spellings and qualifiers preserved at every rung) plus
+  `catalog lexical run`, an offline pass that probes the catalog's
+  identifier pool — artist tags, attribution entity names and aliases,
+  and current AND historical account handles/display names (live: ~29k
+  identifiers) — against every registered artist index's primary names
+  and aliases through all rungs. Index hits record as leads with the
+  provider artist-page URL and snapshot revision (never bulk-copied);
+  retained-entity name agreement produces reviewable candidates through
+  the existing contracts with `lexical_name` weak evidence carrying the
+  rung and both raw spellings — nothing auto-confirms; cross-provider
+  key agreement is reported as evidence, distinct from same-provider
+  ambiguity distributions. Live on the operator catalog: **the first
+  lexical identity candidate — the two d-rex representations (numeric
+  record 24584 and `tag:326944`) joined as a pending entity pair** at
+  the exact rung, 3,006 leads recorded across both indexes, 8,777
+  danbooru artists hit, 1,160 cross-provider agreement keys, and the
+  measured ambiguity distribution (one danbooru key matches 73 distinct
+  artists — surfaced, not deduplicated). Baseline: over today's
+  identical-md5 cross-platform tag pairs (240 distinct name pairs), the
+  ladder covers 138 (57.5%) — exact 126, separator +2, compact +10 —
+  leaving 102 pairs (42.5%) as the alias-evidence queue for stronger
+  evidence (`0227` vs `0227_(art_0227)`, `aoki6311` vs `aoki_(fumomo)`).
+
 ## [2026-12-01]
 
 ### Added
