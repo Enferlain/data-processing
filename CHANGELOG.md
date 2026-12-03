@@ -13,6 +13,47 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-03]
+
+### Added
+
+- **The artist dossier: a composed read surface, and the first live
+  booru-to-booru identity confirmation (bead `data-processing-k9i`, change
+  `artist-dossier`)** — one read-only composed view per artist:
+  `catalog artist-dossier <catalog> <entry> --json` resolves an artist from
+  six entry points (an account, an artist tag, a provider attribution
+  entity, a resolved identity, a known work, or a free-text name through
+  the lexical ladder at its strongest rung with hits), expands anchors
+  through confirmed identity membership into artist clusters, and renders
+  the sections — identity and membership with confirming candidate/decision
+  provenance, names and historical account names, entities and accounts,
+  presences (artist-record URLs, provider references, account handles),
+  attributed posts and distinct works, related works (labeled pairs, parent
+  relations, work relationships, pools), pending candidates and
+  attribution disagreements, per-member expansion plans through the
+  existing offline planner, and discovery coverage with unprobed/unretained
+  gaps — every section citing its source tables, list values bounded with
+  exact totals. Ambiguous entries return the labeled CHOICE list (one
+  labeled cluster with its selecting reference — the expansion plan's
+  contract) and never a silent selection; multi-artist works return their
+  artists as choices; the surface is read-only (all-table counts unchanged,
+  tested). LIVE, the operator-authorized demonstration: the d-rex
+  entity-pair candidate (attribution:3, exact-rung lexical agreement plus
+  portfolio overlap across 9 distinct shared works) was confirmed through
+  the normal match-review surface with a recorded operator note — identity
+  1 with both representations as members — and the dossier now renders the
+  merged artist from every entry point: the name, work, and e621 tag entries
+  that were ambiguous before, the two attribution refs that were split, and
+  the identity. The danbooru d-rex tag and butterchalk render as
+  tag-anchored artists — butterchalk's coverage section surfaces both
+  provider index leads (e621 46060, danbooru 218465) as unpromoted gaps,
+  matching lead names against entity names and raw tag spellings alike.
+  This path is fully q71-independent (no X account involved); X
+  bind→confirm→release stays q71-gated and untouched. Known limitation
+  recorded: works materialization has not covered the danbooru post corpus,
+  so tag-anchored danbooru artists render attributed posts but zero
+  distinct works until materialization runs.
+
 ## [2026-12-02]
 
 ### Added

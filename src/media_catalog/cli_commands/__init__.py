@@ -11,6 +11,7 @@ from media_catalog.cli_commands import (
     admin,
     crosscheck,
     discovery,
+    dossier,
     export,
     ingest,
     library,
@@ -26,6 +27,7 @@ from media_catalog.cli_commands import (
 FAMILIES = (
     admin,
     discovery,
+    dossier,
     ingest,
     media,
     metadata,
@@ -43,6 +45,7 @@ __all__ = [
     "admin",
     "crosscheck",
     "discovery",
+    "dossier",
     "export",
     "ingest",
     "library",
