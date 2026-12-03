@@ -53,6 +53,27 @@ Rules:
   recorded: works materialization has not covered the danbooru post corpus,
   so tag-anchored danbooru artists render attributed posts but zero
   distinct works until materialization runs.
+- **Storage and reference-data research agenda recorded (operator direction,
+  2026-12-03)** — `docs/research/Storage and Reference Data Architecture.md`
+  maps the six storage layers to what is implemented today (operational
+  catalog, registered sidecar projections, bulk artifacts, the
+  `origin='export'`/`origin='api'` base-overlay boundary already present in
+  posts projections, managed media, informal caches), records the
+  December 2026 official Danbooru export facts (requester-pays bucket,
+  BigQuery denied, 21 supplementary tables at ~8.5 GiB compressed /
+  ~80 GB expanded, per-table snapshot dates — favorites/post_votes are
+  2023–2024, HF mirror `Enferlain/danbooru-database-2026` at revision
+  `e8b7478`), and files seven scoped research beads:
+  `data-processing-9xn` (storage layering + engine benchmarks),
+  `data-processing-d86` (HF remote reference storage and public/private
+  dataset boundaries), `data-processing-ro6` (artifact registry and
+  lifecycle), `data-processing-j6s` (TrueNAS and verified backups),
+  `data-processing-s68` (supplementary-table profiling before any importer
+  decisions), `data-processing-2ca` (recommendation modeling, p4),
+  `data-processing-ad4` (external analytical infrastructure, p4, optional
+  only). `data-processing-fq2` updated with the confirmed dataset
+  locations. No migration underway; every engine/format decision is gated
+  on benchmark evidence.
 
 ## [2026-12-02]
 
