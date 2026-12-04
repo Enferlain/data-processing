@@ -122,8 +122,8 @@ def test_n_works_over_one_artist_pair_produce_one_lineage(tmp_path: Path) -> Non
 
         aggregation = aggregate_lineages(connection)
 
-    assert aggregation.cross_platform_pairs == 3
-    assert aggregation.artist_tagged_pairs == 3
+    assert aggregation.cross_platform_components == 3
+    assert aggregation.artist_tagged_components == 3
     assert len(aggregation.lineages) == 1
     lineage = aggregation.lineages[0]
     assert lineage.distinct_works == 3  # three works, ONE lineage row's count
@@ -149,7 +149,7 @@ def test_mirror_copies_collapse_into_the_works_they_restate(tmp_path: Path) -> N
 
         aggregation = aggregate_lineages(connection)
 
-    assert aggregation.artist_tagged_pairs == 2  # two post pairs
+    assert aggregation.artist_tagged_components == 1  # one component, one work
     assert len(aggregation.lineages) == 1
     lineage = aggregation.lineages[0]
     assert lineage.distinct_works == 1  # the pair collapses to one work

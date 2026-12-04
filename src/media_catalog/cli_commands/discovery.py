@@ -252,11 +252,21 @@ def _execute_work_graph_run(arguments: argparse.Namespace) -> dict[str, object]:
     return {"catalog": public_path(arguments.catalog), **result}
 
 
+def _promotion_adapter_platform(provider: str, instance: str) -> str:
+    """The adapter follows the PROVIDER, never the e621 --instance choice
+    (review round 3): --provider danbooru must build the danbooru adapter
+    and land entities under the danbooru platform, not fetch
+    e621.net/artists/{danbooru-id} and file the result under e621."""
+    return instance if provider in ("e621", "e926") else provider
+
+
 def _execute_leads_promote(arguments: argparse.Namespace) -> dict[str, object]:
     from media_catalog.remote_sync.lead_promotion import promote_artist_leads
 
     catalog_label = public_path(arguments.catalog)
-    adapter_factory, minimum_interval = adapter_construction(arguments.instance)
+    adapter_factory, minimum_interval = adapter_construction(
+        _promotion_adapter_platform(arguments.provider, arguments.instance)
+    )
     with httpx.Client() as client, CatalogDatabase(arguments.catalog) as database:
         result = promote_artist_leads(
             database,

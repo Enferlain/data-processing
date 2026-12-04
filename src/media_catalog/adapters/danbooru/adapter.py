@@ -43,6 +43,26 @@ def _stable_id(value: str, name: str) -> str:
     return str(int(value))
 
 
+#: Fields requested from the artists endpoint.  The current API omits
+#: ``urls`` (and other artist-URL-era fields) from the default response;
+#: explicit selection restores them.  Fields the endpoint does not know are
+#: ignored server-side, so the list may name every field the parser reads.
+_ARTIST_FETCH_FIELDS = (
+    "id",
+    "name",
+    "urls",
+    "other_names",
+    "group_name",
+    "is_banned",
+    "is_deleted",
+    "is_active",
+    "is_deprecated",
+    "replacement_id",
+    "created_at",
+    "updated_at",
+)
+
+
 def _artist_fetch_id(value: str) -> str:
     if not value.isdecimal() or int(value) < 1:
         raise ValueError(
@@ -400,7 +420,13 @@ class DanbooruAdapter:
             target = _artist_fetch_id(request.target)
             return (
                 f"/artists/{target}.json",
-                {},
+                # The current danbooru API omits ``urls`` from the default
+                # artist response (the URLs moved to the separate
+                # artist_urls table the December 2026 exports use); explicit
+                # field selection returns them.  Without this, every artist
+                # fetch parses as "artist URLs are malformed" — found live
+                # during review round 3's bounded promotion.
+                {"only": ",".join(_ARTIST_FETCH_FIELDS)},
                 f"{self.instance_key}:fetch_attribution:{target}",
             )
         if request.operation is AdapterOperation.LIST_ACCOUNT_POSTS:
@@ -813,10 +839,15 @@ class DanbooruAdapter:
         ):
             raise AdapterFailure(AdapterOutcome.MALFORMED_RESPONSE, "artist aliases are malformed")
         group_name = body.get("group_name")
-        if group_name is not None and (not isinstance(group_name, str) or not group_name):
+        if group_name is not None and not isinstance(group_name, str):
             raise AdapterFailure(
                 AdapterOutcome.MALFORMED_RESPONSE, "artist group name is malformed"
             )
+        if group_name == "":
+            # The current API returns an empty string for "no group" where
+            # the older payload used null — normalize, never fail the fetch
+            # (found live during review round 3's bounded promotion).
+            group_name = None
         is_banned = body.get("is_banned")
         if is_banned is not None and not isinstance(is_banned, bool):
             raise AdapterFailure(

@@ -13,6 +13,75 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-04]
+
+### Added
+
+- **Post-decision reconsideration surface (bead `data-processing-gcz`,
+  review round 3 finding 6e)** — `match-show` now carries a
+  `reconsideration` block (last decision, its recorded evidence
+  generation, the current generation, `new_evidence_since_decision`) and
+  `catalog matches` flags decided candidates whose evidence grew after the
+  decision. Informational only: nothing re-opens without an operator
+  decision.
+
+### Fixed
+
+- **Matching correctness before scaling (bead `data-processing-gcz`,
+  change `fix-review3-matching-correctness`, operator review of
+  `7f9d0fd`)** — all six findings verified against source; five confirmed
+  and fixed, one (rung consistency of collision/agreement measurement)
+  verified consistent and documented. **Convergence**: identity
+  candidates now key on the proposition — `find_identity_candidate` in
+  `discovery/support.py` (orientation-safe for entity pairs, directional
+  for entity-account) plus canonical creation keys — and the lexical pass
+  attaches-or-creates like the work-graph pass; execution order no longer
+  decides duplication, decided/rejected states survive convergence, and no
+  duplicates existed to reconcile (verified live). **Provider scoping**:
+  work-graph side resolution is channel-based — retained tag links vs
+  same-platform name agreement — and cross-provider names never resolve a
+  side; the three d-rex corroborations that resolved danbooru/sankaku
+  sides through cross-provider names (circular: restating the lexical
+  signal) are gone, recorded honestly. **Lead provenance** (migration
+  `0048`): `discovery_artist_lead_origins` retains every distinct
+  supporting match (origin kind, stable reference, raw spelling, matched
+  index name, rung, primary-vs-alias) on the single lead; the generated
+  artist-page URL is marked `matched_url_origin`; `is_active` reads from
+  the artist record (inactive artists matched through aliases keep their
+  status); the pool carries ALL tag links (a tag linked to two entities
+  stands for both — the `LIMIT 1` ambiguity hid). The 0048 rebuild is
+  replay-safe (repair chain rewind tested) and preserves the leads table's
+  two CASCADE children — the naive DROP would have cascaded through
+  5,445 live origin rows; backup schema pins 47→48. **Measurement
+  completeness**: lead/candidate budgets gate creation only; the alias
+  queue reports its true total (124, was capped at 20) with bounded shown
+  examples; both passes report `creation_skipped_by_limit`. **Coverage**:
+  lineages derive from work-equivalence components (binding kinds
+  recorded: 17,539 label+md5 / 259 md5-only / 1 relationship live), so
+  different-byte equivalent works produce portfolio evidence; the
+  shared-md5 baseline reproduces exactly (315 lineages, 76 multi-work).
+
+  Live validation (finding 7): bounded promotion exposed two danbooru API
+  drifts, both fixed — `urls` omitted from the default artist response
+  (fetch now selects fields explicitly) and `group_name: ""` for no group
+  (normalized) — plus the promotion CLI wiring bug where `--provider
+  danbooru` built an e621 adapter; 52 danbooru artists promoted (52
+  requests, zero failures), creating the retention the work-graph pass
+  needs: **d-rex's danbooru entity now resolves its lineage side through a
+  retained tag link**, producing candidates `attribution:1↔6` and
+  `2↔6` (lexical + 5-work portfolio evidence, score 45, pending) — while
+  the operator-confirmed `1↔2` correctly gains NO circular corroboration.
+  Butterchalk end-to-end: both provider artists fetched and retained,
+  `catalog works materialize` created the 42,621 missing work anchors
+  (45,831 total verified), lexical proposed the pair and the work-graph
+  corroborated it with **53 distinct shared works** (candidate
+  `attribution:6`, score 45, pending), and the dossier renders butterchalk
+  from every entry — with `name:butterchalk` correctly returning the
+  choice list: two unjoined provider clusters, never a silent merge.
+  Works sections for tag-anchored danbooru artists went from 0 to
+  materialized (butterchalk: 179 danbooru / 103 e621 works). Nothing
+  auto-confirmed; every merge remains an operator decision.
+
 ## [2026-12-03]
 
 ### Added

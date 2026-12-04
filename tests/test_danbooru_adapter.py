@@ -148,6 +148,25 @@ def test_listing_uses_opaque_keyset_continuation_and_validates_its_version() -> 
     assert requests[0].url.params["limit"] == "200"
 
 
+def test_artist_fetch_selects_fields_the_default_response_omits() -> None:
+    """Review round 3 (bead data-processing-gcz): the current danbooru API
+    omits ``urls`` from the default artist response, so an unparameterized
+    fetch parses every artist as "artist URLs are malformed".  The artist
+    fetch must select its fields explicitly, including ``urls``."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"id": 1, "name": "a", "urls": []})
+
+    _adapter(handler=handler).fetch(AdapterRequest(AdapterOperation.FETCH_ATTRIBUTION, "4001"))
+    assert requests[0].url.path.endswith("/artists/4001.json")
+    only = requests[0].url.params["only"]
+    assert "urls" in only
+    assert "other_names" in only
+    assert "group_name" in only
+
+
 def test_instances_are_independent_and_malformed_aibooru_does_not_fall_back() -> None:
     danbooru = _adapter().normalize(_case("danbooru.json", "post_with_attribution").response)
     aibooru_adapter = _adapter(AIBOORU)

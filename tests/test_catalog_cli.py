@@ -2045,3 +2045,18 @@ def test_library_capabilities_cli_reports_unsupported_attribution_kind(
     assert view["supported"] is False
     assert view["target"]["provider"] == "gelbooru"
     assert view["reason"] == "no enumeration capability for attribution targets on gelbooru"
+
+
+def test_promotion_adapter_follows_provider_not_e621_instance() -> None:
+    """Review round 3 (bead data-processing-gcz): --provider danbooru must
+    build the danbooru adapter, never the e621 instance's — promoting a
+    danbooru lead through an e621 adapter would fetch
+    e621.net/artists/{danbooru-id} and land the entity under the wrong
+    platform."""
+    from media_catalog.cli_commands.discovery import _promotion_adapter_platform
+
+    assert _promotion_adapter_platform("danbooru", "e621") == "danbooru"
+    assert _promotion_adapter_platform("aibooru", "e621") == "aibooru"
+    # The e621 engine keeps its instance choice.
+    assert _promotion_adapter_platform("e621", "e926") == "e926"
+    assert _promotion_adapter_platform("e621", "e621") == "e621"

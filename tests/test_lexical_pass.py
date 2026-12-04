@@ -306,3 +306,432 @@ def test_lexical_pass_requires_an_artist_index(tmp_path: Path) -> None:
 
     with CatalogDatabase(catalog) as database, pytest.raises(ValueError, match="no artist"):
         LexicalPass(database).run()
+
+
+# ── review round 3 (bead data-processing-gcz) ─────────────────────────────
+
+
+def _seed_entity(connection, platform_key: str, provider_id: str, names: tuple[str, ...]) -> int:
+    connection.execute(
+        """INSERT OR IGNORE INTO platforms (platform_key) VALUES (?)""", (platform_key,)
+    )
+    cursor = connection.execute(
+        """INSERT INTO attribution_entities
+               (platform_id, provider_attribution_id, adapter_version,
+                availability, first_seen_at, last_seen_at)
+           VALUES ((SELECT platform_id FROM platforms WHERE platform_key = ?),
+                   ?, 'adapter-v1', 'available', ?, ?)""",
+        (platform_key, provider_id, NOW, NOW),
+    )
+    entity_id = int(cursor.lastrowid)
+    for name in names:
+        connection.execute(
+            """INSERT INTO attribution_names (attribution_entity_id, name, name_kind,
+                                              observed_at)
+               VALUES (?, ?, 'primary', ?)""",
+            (entity_id, name, NOW),
+        )
+    return entity_id
+
+
+def _register_index(connection, tmp_path: Path, provider: str, source: str) -> None:
+    import hashlib as _hashlib
+
+    destination = tmp_path / f"{provider}-lookup-{source}.sqlite"
+    builder = _builder(
+        destination, provider, _hashlib.sha256(f"{provider}-{source}".encode()).hexdigest()
+    )
+    if source == "converge":
+        builder.add_artist(
+            artist_id=1,
+            name="butterchalk",
+            group_name=None,
+            is_active=1,
+            updated_at=None,
+        )
+    elif source == "alias-inactive":
+        # The artist RECORD is inactive; only its alias matches the pool.
+        builder.add_artist(
+            artist_id=7,
+            name="unrelated_primary",
+            group_name=None,
+            is_active=0,
+            updated_at=None,
+            other_names=("retired_spelling",),
+        )
+    elif source == "multi-origin":
+        builder.add_artist(
+            artist_id=9,
+            name="butterchalk",
+            group_name=None,
+            is_active=1,
+            updated_at=None,
+        )
+    builder.commit(scope="full")
+    connection.execute(
+        """INSERT INTO search_index_registrations
+               (target_name, provider, index_format, private_path,
+                snapshot_revision, registered_at)
+           VALUES (?, ?, 'lookup-v1', ?, ?, ?)""",
+        (
+            f"{provider}-artists-{source}",
+            provider,
+            str(destination),
+            builder.snapshot_revision,
+            NOW,
+        ),
+    )
+
+
+def test_lexical_attaches_to_existing_pair_candidate(tmp_path: Path) -> None:
+    """Convergence (finding 1): an existing pair candidate — any producer's
+    row, either orientation — receives the lexical evidence; the pass never
+    creates a second row for the same identity proposition."""
+    from media_catalog.discovery.support import digest
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a = _seed_entity(connection, "e621", "e:1", ("butterchalk",))
+        entity_b = _seed_entity(connection, "danbooru", "d:1", ("butterchalk",))
+        # A foreign producer's row, REVERSED relative to discovery order.
+        connection.execute(
+            """INSERT INTO attribution_match_candidates
+                   (candidate_key, subject_attribution_id, target_attribution_id,
+                    relation_kind, current_state, score_version, created_at, updated_at)
+               VALUES (?, ?, ?, 'same_identity', 'pending', 'url-claims-v1', ?, ?)""",
+            (digest("url-claim", entity_b, entity_a), entity_b, entity_a, NOW, NOW),
+        )
+        connection.commit()
+        _register_index(connection, tmp_path, "e621", "converge")
+        connection.commit()
+
+        report = LexicalPass(database, max_leads=10, max_candidates=10).run()
+
+        assert report["candidates"]["existing"]["entity_entity"] == 1
+        assert report["candidates"]["inserted"]["entity_entity"] == 0
+        rows = connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
+        assert int(rows) == 1  # ONE row per proposition
+        evidence = connection.execute(
+            """SELECT COUNT(*) FROM match_evidence WHERE evidence_kind = 'lexical_name'"""
+        ).fetchone()[0]
+        assert int(evidence) == 1  # evidence attached to the existing row
+
+
+def test_lexical_convergence_preserves_decided_state(tmp_path: Path) -> None:
+    """A rejected candidate gains lexical evidence without re-opening:
+    convergence never changes review state."""
+    from media_catalog.discovery.support import digest
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a = _seed_entity(connection, "e621", "e:1", ("butterchalk",))
+        entity_b = _seed_entity(connection, "danbooru", "d:1", ("butterchalk",))
+        connection.execute(
+            """INSERT INTO attribution_match_candidates
+                   (candidate_key, subject_attribution_id, target_attribution_id,
+                    relation_kind, current_state, score_version, created_at, updated_at)
+               VALUES (?, ?, ?, 'same_identity', 'rejected', 'url-claims-v1', ?, ?)""",
+            (digest("url-claim", entity_a, entity_b), entity_a, entity_b, NOW, NOW),
+        )
+        connection.commit()
+        _register_index(connection, tmp_path, "e621", "converge")
+        connection.commit()
+
+        LexicalPass(database, max_leads=10, max_candidates=10).run()
+
+        state = str(
+            connection.execute("SELECT current_state FROM attribution_match_candidates").fetchone()[
+                0
+            ]
+        )
+        assert state == "rejected"  # never re-opened by a matching pass
+        rows = int(
+            connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
+        )
+        assert rows == 1
+
+
+def test_inactive_artist_matched_through_alias_keeps_status(tmp_path: Path) -> None:
+    """Finding 6c: is_active comes from the artist RECORD, never from the
+    alias row that matched."""
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        # A pool tag spelling that matches only the inactive artist's alias.
+        connection.execute(
+            """INSERT INTO tags (platform_id, category, name, normalization_version)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
+                       'artist', 'retired_spelling', 'tag-norm-v1')"""
+        )
+        connection.commit()
+        _register_index(connection, tmp_path, "e621", "alias-inactive")
+        connection.commit()
+
+        LexicalPass(database, max_leads=10, max_candidates=10).run()
+
+        lead = connection.execute(
+            "SELECT is_active, matched_url_origin FROM discovery_artist_leads"
+        ).fetchone()
+        assert lead is not None
+        assert int(lead["is_active"]) == 0  # the record's status, not the alias's
+        assert str(lead["matched_url_origin"]) == "generated"
+
+
+def test_lead_records_every_matching_origin(tmp_path: Path) -> None:
+    """Finding 3: two distinct pool identifiers matching one index artist
+    record ONE lead with TWO origins — kind, stable reference, raw spelling,
+    matched index name, rung — never a redundant lead, never a dropped
+    match."""
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        # Two pool spellings both matching the index artist 'butterchalk':
+        # a tag and an entity name.
+        connection.execute(
+            """INSERT INTO tags (platform_id, category, name, normalization_version)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
+                       'artist', 'butterchalk', 'tag-norm-v1')"""
+        )
+        _seed_entity(connection, "e621", "e:1", ("butterchalk",))
+        connection.commit()
+        _register_index(connection, tmp_path, "e621", "multi-origin")
+        connection.commit()
+
+        LexicalPass(database, max_leads=10, max_candidates=10).run()
+
+        leads = connection.execute(
+            "SELECT discovery_artist_lead_id FROM discovery_artist_leads"
+        ).fetchall()
+        assert len(leads) == 1  # one lead, never one per match
+        origins = connection.execute(
+            """SELECT origin_kind, origin_reference, origin_raw, matched_index_name,
+                      matched_rung, matched_name_kind
+                 FROM discovery_artist_lead_origins
+                WHERE discovery_artist_lead_id = ?
+                ORDER BY origin_kind, origin_reference""",
+            (int(leads[0][0]),),
+        ).fetchall()
+        assert len(origins) == 2
+        by_kind = {str(row["origin_kind"]): row for row in origins}
+        assert set(by_kind) == {"tag", "entity_name"}
+        assert by_kind["tag"]["origin_reference"].startswith("tag:")
+        assert by_kind["entity_name"]["origin_reference"].startswith("attribution:")
+        assert by_kind["tag"]["origin_raw"] == "butterchalk"
+        assert by_kind["entity_name"]["origin_raw"] == "butterchalk"
+        assert by_kind["tag"]["matched_rung"] == "exact"
+        assert by_kind["tag"]["matched_name_kind"] == "primary"
+
+        # Re-run: idempotent — the lead is not duplicated, the origins are
+        # not duplicated.
+        LexicalPass(database, max_leads=10, max_candidates=10).run()
+        assert (
+            int(connection.execute("SELECT COUNT(*) FROM discovery_artist_leads").fetchone()[0])
+            == 1
+        )
+        assert (
+            int(
+                connection.execute("SELECT COUNT(*) FROM discovery_artist_lead_origins").fetchone()[
+                    0
+                ]
+            )
+            == 2
+        )
+
+
+def test_multi_linked_tag_probes_all_entities(tmp_path: Path) -> None:
+    """Finding 6a: a tag linked to two entities stands for BOTH — the pool
+    item carries every link.  The discriminating shape: the entities carry
+    DISTINCT names (so they never pair through them), and an account handle
+    agrees with the TAG spelling — both linked entities must reach the
+    handle as separate candidates.  The old LIMIT-1 pick silently saw only
+    one."""
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a = _seed_entity(connection, "e621", "e:1", ("alpha",))
+        entity_b = _seed_entity(connection, "e621", "e:2", ("beta",))
+        cursor = connection.execute(
+            """INSERT INTO tags (platform_id, category, name, normalization_version)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
+                       'artist', 'd-rex', 'tag-norm-v1')"""
+        )
+        tag_id = int(cursor.lastrowid)
+        for entity_id in (entity_a, entity_b):
+            connection.execute(
+                """INSERT INTO attribution_tag_links
+                       (attribution_entity_id, tag_id, observed_at, link_basis)
+                   VALUES (?, ?, ?, 'name_inferred')""",
+                (entity_id, tag_id, NOW),
+            )
+        connection.execute("""INSERT OR IGNORE INTO platforms (platform_key) VALUES ('x')""")
+        account = connection.execute(
+            """INSERT INTO accounts (platform_id, native_account_id, first_seen_at,
+                                      last_seen_at)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'x'),
+                       '9001', ?, ?)""",
+            (NOW, NOW),
+        )
+        snapshot_digest = "deadbeef" * 8
+        connection.execute(
+            """INSERT INTO account_snapshots (account_id, observed_at, handle,
+                                              snapshot_digest)
+               VALUES (?, ?, 'd-rex', ?)""",
+            (int(account.lastrowid), NOW, snapshot_digest),
+        )
+        connection.commit()
+        _register_index(connection, tmp_path, "e621", "multi-origin")
+        connection.commit()
+
+        LexicalPass(database, max_leads=10, max_candidates=10).run()
+
+        # BOTH linked entities reach the handle: two entity-account
+        # propositions, each with its own candidate row.
+        pairs = connection.execute(
+            """SELECT subject_attribution_id, target_account_id
+                 FROM attribution_match_candidates
+                WHERE target_account_id IS NOT NULL"""
+        ).fetchall()
+        subjects = {int(row[0]) for row in pairs}
+        assert subjects == {entity_a, entity_b}
+        assert len(pairs) == 2
+        # The shared tag link also proposes the entity-entity pair: both
+        # entities' names transitively agree through the tag, so the fix
+        # surfaces that ambiguity as ONE pending candidate for review
+        # instead of hiding it behind an arbitrary single link.
+        entity_pairs = connection.execute(
+            """SELECT subject_attribution_id, target_attribution_id
+                 FROM attribution_match_candidates
+                WHERE target_attribution_id IS NOT NULL"""
+        ).fetchall()
+        assert len(entity_pairs) == 1
+        assert {int(entity_pairs[0][0]), int(entity_pairs[0][1])} == {entity_a, entity_b}
+
+
+def test_candidate_limit_keeps_lexical_measurement_complete(tmp_path: Path) -> None:
+    """Finding 6d: the candidate budget gates creation only — the
+    population is fully counted and the skipped-creation count reported."""
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        # Three independent name-agreeing entity pairs.
+        for index in range(3):
+            _seed_entity(connection, "e621", f"e:{index}", (f"artist_{index}",))
+            _seed_entity(connection, "danbooru", f"d:{index}", (f"artist_{index}",))
+        connection.commit()
+        _register_index(connection, tmp_path, "e621", "converge")
+        connection.commit()
+
+        budgeted = LexicalPass(database, max_leads=10, max_candidates=1).run()
+
+        assert budgeted["stopped_reason"] == "candidate limit reached"
+        assert budgeted["candidates"]["inserted"]["entity_entity"] == 1
+        # Measurement complete: the run reports the creation budget gap
+        # rather than truncating the population count.
+        assert budgeted["candidates"]["creation_skipped_by_limit"] >= 1
+        created = int(
+            connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
+        )
+        assert created == 1
+
+
+def test_lead_origin_migration_replays_without_losing_children(tmp_path: Path) -> None:
+    """The 0048 rebuild is replay-safe (bead data-processing-gcz): the repair
+    path rewinds user_version and replays the chain, and the leads table has
+    two ON DELETE CASCADE children (origins, promotions).  Replaying the
+    migration over a fully-shaped catalog must preserve every child row —
+    the naive DROP would have cascaded through 5,445 live origins."""
+    import sqlite3 as _sqlite3
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        session = connection.execute(
+            """INSERT INTO discovery_sessions
+                   (input_kind, live_authorized, status, step_count, started_at)
+               VALUES ('lexical', 0, 'complete', 0, ?)""",
+            (NOW,),
+        )
+        lead = connection.execute(
+            """INSERT INTO discovery_artist_leads
+                   (discovery_session_id, provider, artist_native_id, artist_name,
+                    other_names, matched_url, matched_url_origin, is_active,
+                    snapshot_revision, recorded_at)
+               VALUES (?, 'e621', '77', 'butterchalk', '', 'https://e621.net/artists/77',
+                       'generated', 1, 'rev-v1', ?)""",
+            (int(session.lastrowid), NOW),
+        )
+        lead_id = int(lead.lastrowid)
+        for reference in ("tag:5", "attribution:9"):
+            connection.execute(
+                """INSERT INTO discovery_artist_lead_origins
+                       (discovery_artist_lead_id, origin_kind, origin_reference,
+                        origin_raw, matched_index_name, matched_rung, matched_name_kind,
+                        recorded_at)
+                   VALUES (?, 'tag', ?, 'butterchalk', 'butterchalk', 'exact',
+                           'primary', ?)""",
+                (lead_id, reference, NOW),
+            )
+        run = connection.execute(
+            """INSERT INTO remote_runs
+                   (platform_id, instance_host, operation, target, adapter_version,
+                    schema_version, status, request_budget, page_budget, record_budget,
+                    time_budget_seconds, started_at)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
+                       '', 'fetch_attribution', '77', 'e621-native-v2', 'v2',
+                       'complete', 1, 1, 250, 60, ?)""",
+            (NOW,),
+        )
+        connection.execute(
+            """INSERT INTO discovery_lead_promotions
+                   (discovery_artist_lead_id, remote_run_id, attribution_entity_id,
+                    status, reason, promoted_at)
+               VALUES (?, ?, NULL, 'failed', 'test', ?)""",
+            (lead_id, int(run.lastrowid), NOW),
+        )
+        connection.commit()
+        assert connection.execute("PRAGMA user_version").fetchone()[0] >= 48
+
+    # Rewind: reopening replays migration 0048 over the fully-shaped catalog
+    # (the repair path's contract).
+    raw = _sqlite3.connect(catalog)
+    raw.execute("PRAGMA user_version = 47")
+    raw.commit()
+    raw.close()
+
+    with CatalogDatabase(catalog) as database:  # migrate() replays 0048
+        connection = database.connection
+        assert connection.execute("PRAGMA user_version").fetchone()[0] >= 48
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        leads = int(connection.execute("SELECT COUNT(*) FROM discovery_artist_leads").fetchone()[0])
+        origins = connection.execute(
+            "SELECT origin_reference FROM discovery_artist_lead_origins ORDER BY origin_reference"
+        ).fetchall()
+        promotions = int(
+            connection.execute("SELECT COUNT(*) FROM discovery_lead_promotions").fetchone()[0]
+        )
+        origin = str(
+            connection.execute("SELECT matched_url_origin FROM discovery_artist_leads").fetchone()[
+                0
+            ]
+        )
+        assert leads == 1  # no duplicated or lost leads
+        assert [str(row["origin_reference"]) for row in origins] == [
+            "attribution:9",
+            "tag:5",
+        ]  # both children survived the replay
+        assert promotions == 1
+        assert origin == "generated"  # the column re-derives its default

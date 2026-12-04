@@ -351,7 +351,9 @@ from competing same-provider records (ambiguity). External index name hits SHALL
 session-scoped leads with the provider artist-page URL and the index snapshot revision,
 preserving the index's age and evidence provenance — never bulk-copied into the catalog — and
 re-running after an index refresh SHALL reproduce the measurement without implementation
-changes.
+changes. An artist tag linked to several retained entities SHALL stand for all of them in the
+identifier pool — one link is never picked arbitrarily — and an artist's active status SHALL be
+read from the artist record, never from whichever alias name matched.
 
 #### Scenario: A catalog artist tag matches both provider indexes
 
@@ -390,16 +392,35 @@ changes.
 - **WHEN** an artist index re-imports under a new snapshot revision and the pass re-runs
 - **THEN** leads and measurements regenerate under the new revision with no matching changes
 
+#### Scenario: A tag linked to several entities stands for all of them
+
+- **WHEN** an artist-category tag carries retained links to two attribution entities and its
+  spelling matches an index artist
+- **THEN** the pool item carries both entities, both participate in candidate generation, and
+  no arbitrary single link is selected
+
+#### Scenario: An inactive artist matched through an alias keeps its status
+
+- **WHEN** an inactive index artist is reached through a matching alias name
+- **THEN** the recorded lead carries the artist record's inactive status, not the status of
+  the alias row that matched
+
 ### Requirement: Shared-work portfolio overlap produces reviewable artist-identity evidence
 
 The system SHALL aggregate cross-platform posts that share work identity and carry
 artist-category tags on both sides into artist-pair lineages: one lineage per
 platform-pair and artist-tag-pair, its corroboration counting DISTINCT works —
-never observations, posts, or tag rows. A lineage whose sides resolve to retained
-attribution entities SHALL produce or corroborate `same_identity` attribution
+never observations, posts, or tag rows — derived from work-equivalence components
+(byte-identical declared hashes, equivalence relationships in conclusion statuses,
+and reviewed same pair labels; never descent kinds). A lineage whose sides resolve to
+retained attribution entities SHALL produce or corroborate `same_identity` attribution
 candidates with `artist_pair_lineage` evidence naming the distinct-work count and
-both raw tag spellings, rung-independent. Artist-identity verdicts SHALL record
-only through candidate review — never as work verdicts, never automatically.
+both raw tag spellings, rung-independent. Side resolution SHALL use two recorded
+channels — retained tag links, and name agreement with entities of the same
+platform as the side's tag — and SHALL NOT resolve a side through cross-provider
+name matching, which restates the lexical signal instead of independently supporting
+it. Artist-identity verdicts SHALL record only through candidate review — never as
+work verdicts, never automatically.
 
 #### Scenario: N works over one artist pair produce one lineage
 
@@ -443,6 +464,29 @@ only through candidate review — never as work verdicts, never automatically.
   `same_identity` candidate for a pair whose entities both appear in the side
   sets still gains the lineage evidence
 
+#### Scenario: Cross-provider name agreement never resolves a side
+
+- **WHEN** a lineage side's tag spelling matches the name of an entity registered
+  on a different platform with no retained link to the side's tag
+- **THEN** the side does not resolve through that name match, the cross-provider
+  agreement remains lexical evidence for review, and any lineage the side strands
+  is reported as unresolved rather than corroborated circularly
+
+#### Scenario: Resolution channels are recorded and reported
+
+- **WHEN** a lineage side resolves through tag links, same-platform name
+  agreement, or both
+- **THEN** the evidence components and the run report name the channels used, so
+  name-channel corroboration stays visible to review
+
+#### Scenario: Equivalent works beyond shared bytes produce lineages
+
+- **WHEN** posts on two platforms depict the same work through a confirmed
+  same-work relationship or a reviewed same pair label rather than shared bytes,
+  with artist tags on both sides
+- **THEN** the lineage forms with the component as one distinct work, and the
+  report measures these components separately from the shared-md5 baseline
+
 #### Scenario: Portfolio overlap compounds, never sums, with same-artist evidence
 
 - **WHEN** `artist_pair_lineage` and `same_artist_overlap` evidence co-occur on
@@ -457,3 +501,85 @@ only through candidate review — never as work verdicts, never automatically.
 - **THEN** it reads work-identity facts without writing them: no pair label,
   relationship, or work row is created, and no work verdict decides an artist
   identity
+
+### Requirement: Equivalent identity propositions converge on one reviewable candidate
+
+Candidate identity SHALL represent the identity proposition being evaluated — a subject
+attribution entity and its target — not the detector that discovered it. Matching passes SHALL
+locate an existing `same_identity` candidate for the same proposition before creating one,
+in either orientation for entity pairs, and SHALL attach their evidence to that candidate
+rather than creating a duplicate row. Newly created candidates SHALL use canonical
+proposition keys so that any writer converges on one row per proposition. Convergence SHALL
+preserve evidence from every detector on the single row and SHALL NOT change a decided
+candidate's state: a rejected or confirmed candidate gains evidence without being re-opened
+or re-pended by the matching passes.
+
+#### Scenario: Execution order does not decide convergence
+
+- **WHEN** the lexical pass and the work-graph pass both hold evidence for the same entity
+  pair, in either execution order
+- **THEN** one candidate row carries both evidence kinds, and no second row exists for the
+  proposition
+
+#### Scenario: A URL-claim candidate absorbs lexical evidence
+
+- **WHEN** a link-claim candidate already joins an entity pair and the lexical pass later
+  records name agreement for the same pair
+- **THEN** the lexical evidence attaches to the existing candidate and no duplicate is created
+
+#### Scenario: Reversed orientation converges
+
+- **WHEN** an existing candidate holds the pair with subject and target swapped relative to a
+  new pass's discovery
+- **THEN** the new evidence attaches to the existing candidate
+
+#### Scenario: Decided candidates are never re-opened by convergence
+
+- **WHEN** a rejected or confirmed candidate for the proposition exists and a matching pass
+  records further evidence
+- **THEN** the evidence attaches, the score recomputes, and the review state stays exactly as
+  decided until an operator reviews again
+
+### Requirement: Post-decision evidence surfaces reconsideration
+
+When a decided candidate acquires evidence after its latest recorded decision, the review
+surfaces SHALL report that fact: candidate detail SHALL carry a reconsideration block naming
+the latest decision, the evidence generation at decision time, the current evidence
+generation, and whether new evidence has arrived since; candidate listings SHALL flag decided
+candidates whose evidence generation exceeds their latest decision's. The signal SHALL be
+informational only — nothing re-opens, re-pends, or re-confirms a candidate without an
+operator decision.
+
+#### Scenario: New evidence after a decision is visible
+
+- **WHEN** an operator confirms a candidate at evidence generation four and a matching pass
+  later attaches evidence raising the generation to five
+- **THEN** the candidate detail reports the last decision with its generation, the current
+  generation, and a new-evidence-since-decision signal, while the candidate stays confirmed
+
+#### Scenario: Undecided and unchanged candidates report cleanly
+
+- **WHEN** a candidate has no decisions, or its evidence generation equals its latest
+  decision's
+- **THEN** the reconsideration block reports undecided or unchanged without implying action
+
+### Requirement: Matching measurements cover the full population
+
+Matching passes SHALL measure the full eligible population on every run regardless of lead or
+candidate budgets: limits gate recording and creation only, never measurement, and a run that
+stops creating SHALL still report complete population counts with its stop reason. Report
+counts that bound display SHALL distinguish the complete total from the shown examples, and
+queue reports SHALL carry the complete eligible total independently of how many entries are
+displayed.
+
+#### Scenario: A candidate limit does not truncate population statistics
+
+- **WHEN** a matching run reaches its candidate budget mid-population
+- **THEN** the report still counts every lineage, name-agreement class, resolution outcome,
+  and queue member it would have counted unbudgeted, alongside the stop reason
+
+#### Scenario: The alias-evidence queue reports its true size
+
+- **WHEN** more name-disagreement lineages reach no retained entity than the display bound
+- **THEN** the report carries the complete eligible total with the bounded shown examples
+  distinguished from it

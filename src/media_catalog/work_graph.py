@@ -1,22 +1,29 @@
-"""Read-time work-key derivation and artist-pair lineage aggregation (jmo).
+"""Read-time work-equivalence components and artist-pair lineage aggregation
+(jmo, corrected in review round 3).
 
 The work graph answers ONE question here: which posts depict the same work.
 Artist identity is a different question answered elsewhere — attribution
 candidates and review — and the two decision domains stay separate: this
 module reads work-identity facts without writing any.
 
-Work keys are derived at read time from retained, reviewed facts only:
+Work components are derived at read time from retained, reviewed facts only:
 byte-identical declared hashes, equivalence relationships in conclusion
 statuses, and reviewed ``same`` pair labels — mirroring the dependence
-policy's equivalence-only rule (a variant is a different work; collapsing
-it would understate a portfolio).  Nothing is stamped onto retained rows.
+policy's equivalence-only rule (a variant is a different work; collapsing it
+would understate a portfolio).  Lineages are enumerated over COMPONENTS, not
+over shared-md5 pairs: equivalent works with different bytes produce portfolio
+evidence too (review round 3, finding 5), while the binding kinds — declared
+hash agreement, reviewed relationship, operator label — stay distinguishable
+so added coverage is measured against the shared-md5 baseline instead of
+silently merging into it.  Nothing is stamped onto retained rows.
 
 A lineage is one artist pair over a platform pair: its corroboration is the
-set of DISTINCT works the pair spans (the kernel lineages-not-observations
-rule — N works over one artist pair are one lineage, never N observations).
-Distinct works stay separate from evidence-source dependence: mirrors and
-copied tag rows collapse into the works they restate, and the multi-post
-count is reported alongside, never subtracted.
+set of DISTINCT components the pair spans (the kernel
+lineages-not-observations rule — N works over one artist pair are one
+lineage, never N observations).  Distinct works stay separate from
+evidence-source dependence: mirrors and copied tag rows collapse into the
+works they restate, and the multi-post count is reported alongside, never
+subtracted.
 """
 
 from __future__ import annotations
@@ -34,14 +41,32 @@ WORK_EQUIVALENCE_KINDS = frozenset({"same_bytes", "same_work"})
 #: Conclusion-grade epistemic statuses a work-identity edge may carry.
 CONCLUSION_STATUSES = frozenset({"observed", "verified", "derived", "reviewed"})
 
+#: Binding kinds: how a component's posts were proven the same work.  The
+#: distinction between declared hash agreement, reviewed relationship, and
+#: operator label is part of the measurement, never collapsed.
+MD5_BINDING = "md5"
+RELATIONSHIP_BINDING = "relationship"
+LABEL_BINDING = "label"
+
 _Node = tuple[str, int]
 
 
+@dataclass(frozen=True, slots=True)
+class WorkComponent:
+    """One derived work: its member posts and how they were bound."""
+
+    key: int
+    posts: tuple[int, ...]
+    bindings: frozenset[str]
+
+
 class _Components:
-    """Union-find with deterministic min-root representatives."""
+    """Union-find with deterministic min-root representatives and
+    per-merge binding-kind tracking."""
 
     def __init__(self) -> None:
         self._parent: dict[_Node, _Node] = {}
+        self._bindings: dict[_Node, set[str]] = {}
 
     def add(self, node: _Node) -> None:
         self._parent.setdefault(node, node)
@@ -52,27 +77,31 @@ class _Components:
             self._parent[node] = self.find(parent)
         return self._parent[node]
 
-    def union(self, first: _Node, second: _Node) -> None:
+    def union(self, first: _Node, second: _Node, binding: str | None = None) -> None:
         self.add(first)
         self.add(second)
         a, b = self.find(first), self.find(second)
-        if a != b:
-            self._parent[max(a, b)] = min(a, b)
+        if binding is not None:
+            # Bindings live on roots so they always read through find().
+            self._bindings.setdefault(a, set()).add(binding)
+        if a == b:
+            return
+        root, other = (a, b) if a < b else (b, a)
+        self._parent[other] = root
+        merged = self._bindings.setdefault(root, set())
+        merged |= self._bindings.get(other, set())
+
+    def bindings(self, node: _Node) -> frozenset[str]:
+        return frozenset(self._bindings.get(self.find(node), set()))
 
 
-def derive_work_keys(connection: sqlite3.Connection) -> dict[int, int]:
-    """Map every post to a canonical work key, derived at read time.
-
-    Edges: post ↔ work anchors and representations; posts sharing a
-    declared md5 (byte identity); ``same_bytes``/``same_work`` relationships
-    in conclusion statuses excluding rejected; reviewed ``same`` pair labels.
-    Read-only and deterministic; the same retained facts always derive the
-    same keys.
-    """
+def _build_components(connection: sqlite3.Connection) -> _Components:
     components = _Components()
     for (post_id,) in connection.execute("SELECT post_id FROM posts"):
         components.add(("post", int(post_id)))
     for work_id, origin_post_id in connection.execute("SELECT work_id, origin_post_id FROM works"):
+        # Work anchors are structural: a post, its occurrences, and its work
+        # anchor are one node for lineage purposes (no binding kind).
         components.union(("work", int(work_id)), ("post", int(origin_post_id)))
     for work_id, post_id in connection.execute(
         """SELECT wr.work_id, mo.post_id
@@ -89,7 +118,8 @@ def derive_work_keys(connection: sqlite3.Connection) -> dict[int, int]:
             ORDER BY mo.declared_md5, mo.post_id"""
     ):
         first = first_by_md5.setdefault(str(declared_md5), int(post_id))
-        components.union(("post", int(post_id)), ("post", first))
+        if int(post_id) != first:
+            components.union(("post", int(post_id)), ("post", first), MD5_BINDING)
     # Equivalence relationships: reviewed work identity beyond bytes.
     kind_marks = ", ".join("?" for _ in WORK_EQUIVALENCE_KINDS)
     status_marks = ", ".join("?" for _ in CONCLUSION_STATUSES)
@@ -105,6 +135,7 @@ def derive_work_keys(connection: sqlite3.Connection) -> dict[int, int]:
         components.union(
             (str(row[0]), int(row[1])),
             (str(row[2]), int(row[3])),
+            RELATIONSHIP_BINDING,
         )
     # Reviewed operator ``same`` labels: the operator decided the pair is one
     # work.  Auto rows restate byte identity and land in the same components.
@@ -112,7 +143,33 @@ def derive_work_keys(connection: sqlite3.Connection) -> dict[int, int]:
         """SELECT post_a_id, post_b_id FROM pair_labels
             WHERE verdict = 'same' ORDER BY pair_label_id"""
     ):
-        components.union(("post", int(post_a)), ("post", int(post_b)))
+        components.union(("post", int(post_a)), ("post", int(post_b)), LABEL_BINDING)
+    return components
+
+
+def work_components(connection: sqlite3.Connection) -> list[WorkComponent]:
+    """Every derived work component — singletons included (an unconnected
+    post is its own work) — with its binding kinds.  Read-only and
+    deterministic."""
+    components = _build_components(connection)
+    posts_by_root: dict[_Node, list[int]] = {}
+    for (post_id,) in connection.execute("SELECT post_id FROM posts"):
+        posts_by_root.setdefault(components.find(("post", int(post_id))), []).append(int(post_id))
+    return [
+        WorkComponent(
+            key=root[1],
+            posts=tuple(sorted(posts)),
+            bindings=components.bindings(root),
+        )
+        for root, posts in sorted(posts_by_root.items())
+    ]
+
+
+def derive_work_keys(connection: sqlite3.Connection) -> dict[int, int]:
+    """Map every post to its component's canonical key, derived at read
+    time.  Read-only and deterministic; the same retained facts always derive
+    the same keys."""
+    components = _build_components(connection)
     return {
         int(post_id): components.find(("post", int(post_id)))[1]
         for (post_id,) in connection.execute("SELECT post_id FROM posts")
@@ -132,7 +189,7 @@ class Lineage:
     works: frozenset[int]
     post_pairs: int
     multi_pair_works: int
-    md5s: tuple[str, ...]
+    bindings: frozenset[str]
 
     @property
     def key(self) -> tuple[str, str, str, str]:
@@ -149,93 +206,103 @@ class Lineage:
 
 @dataclass(frozen=True, slots=True)
 class Aggregation:
-    """Lineages plus the pair-class measurement they derive from."""
+    """Lineages plus the component measurement they derive from."""
 
     lineages: tuple[Lineage, ...]
-    cross_platform_pairs: int
-    artist_tagged_pairs: int
+    cross_platform_components: int
+    artist_tagged_components: int
+    binding_kinds: dict[str, int]
 
 
 def aggregate_lineages(connection: sqlite3.Connection) -> Aggregation:
-    """Aggregate cross-platform shared-work pairs into artist-pair lineages.
+    """Aggregate work-equivalence components into artist-pair lineages.
 
-    Pairs are posts on different platforms sharing a declared md5 (byte
-    identity); every cross pair of their artist-category tags forms one
-    lineage per platform-pair/tag-pair.  Corroboration counts DISTINCT
-    works: mirrors and repeated posts collapse through the work key, and
-    ``multi_pair_works`` reports that collapse without reducing the count.
+    Each multi-platform component contributes, for every unordered platform
+    pair among its posts, one lineage entry per artist-tag cross-product pair;
+    the component counts as ONE distinct work (mirrors collapse inside it).
+    Components bound only by shared md5 reproduce the previous shared-md5
+    pair join exactly; relationship- and label-bound components are the added
+    coverage, counted separately in ``binding_kinds``.
     """
-    work_keys = derive_work_keys(connection)
-    platform_by_tag: dict[int, str] = {
-        int(tag_id): str(platform_key)
-        for tag_id, platform_key in connection.execute(
-            "SELECT t.tag_id, p.platform_key FROM tags t JOIN platforms p USING(platform_id)"
+    platform_by_post = {
+        int(post_id): str(platform_key)
+        for post_id, platform_key in connection.execute(
+            "SELECT p.post_id, pl.platform_key FROM posts p"
+            " JOIN platforms pl ON pl.platform_id = p.platform_id"
         )
     }
     artist_tags: dict[int, dict[int, str]] = {}
     for post_id, tag_id, name in connection.execute(
         """SELECT pt.post_id, pt.tag_id, t.name
-             FROM post_tags pt JOIN tags t ON t.tag_id = pt.tag_id
+             FROM post_tags pt
+             JOIN tags t ON t.tag_id = pt.tag_id
             WHERE t.category = 'artist'"""
     ):
         artist_tags.setdefault(int(post_id), {})[int(tag_id)] = str(name)
 
-    stats: dict[tuple[tuple[str, str], tuple[str, str]], dict[str, set[Any]]] = {}
-    pairs: set[tuple[int, int]] = set()
-    tagged_pairs: set[tuple[int, int]] = set()
-    for post_a, post_b, declared_md5 in connection.execute(
-        """SELECT DISTINCT m1.post_id, m2.post_id, m1.declared_md5
-             FROM media_occurrences m1
-             JOIN media_occurrences m2
-               ON m1.declared_md5 = m2.declared_md5
-              AND m1.media_occurrence_id < m2.media_occurrence_id
-             JOIN posts p1 ON p1.post_id = m1.post_id
-             JOIN posts p2 ON p2.post_id = m2.post_id
-            WHERE m1.declared_md5 IS NOT NULL AND m1.declared_md5 != ''
-              AND p1.platform_id != p2.platform_id
-            ORDER BY m1.declared_md5, m1.post_id, m2.post_id"""
-    ):
-        a, b = min(int(post_a), int(post_b)), max(int(post_a), int(post_b))
-        pairs.add((a, b))
-        tags_a = artist_tags.get(a)
-        tags_b = artist_tags.get(b)
-        if not tags_a or not tags_b:
+    stats: dict[tuple[tuple[str, str], tuple[str, str]], dict[str, Any]] = {}
+    cross_platform = 0
+    artist_tagged = 0
+    binding_counts: dict[str, int] = {}
+    for component in work_components(connection):
+        kinds = component.bindings
+        bucket = "+".join(sorted(kinds)) if kinds else "unbound"
+        binding_counts[bucket] = binding_counts.get(bucket, 0) + 1
+        platforms = {platform_by_post.get(post) for post in component.posts}
+        platforms.discard(None)
+        if len(platforms) < 2:
             continue
-        tagged_pairs.add((a, b))
-        work = work_keys[a]  # a and b share bytes: one work key
-        for tag_a_id, tag_a_name in sorted(tags_a.items()):
-            for tag_b_id, tag_b_name in sorted(tags_b.items()):
-                left = (platform_by_tag[tag_a_id], tag_a_name)
-                right = (platform_by_tag[tag_b_id], tag_b_name)
-                left_ids = {tag_a_id}
-                right_ids = {tag_b_id}
-                if left > right:
-                    left, right = right, left
-                    left_ids, right_ids = right_ids, left_ids
-                entry = stats.setdefault(
-                    (left, right),
-                    {
-                        "tag_ids_a": set(),
-                        "tag_ids_b": set(),
-                        "works": set(),
-                        "post_pairs": set(),
-                        "md5s": set(),
-                    },
-                )
-                entry["tag_ids_a"] |= left_ids
-                entry["tag_ids_b"] |= right_ids
-                entry["works"].add(work)
-                entry["post_pairs"].add((a, b))
-                entry["md5s"].add(str(declared_md5))
+        cross_platform += 1
+        posts_by_platform: dict[str, list[int]] = {}
+        for post in component.posts:
+            platform = platform_by_post.get(post)
+            if platform is not None:
+                posts_by_platform.setdefault(platform, []).append(post)
+        tags_by_platform: dict[str, dict[int, str]] = {}
+        for platform, posts in posts_by_platform.items():
+            tags: dict[int, str] = {}
+            for post in posts:
+                tags.update(artist_tags.get(post, {}))
+            tags_by_platform[platform] = tags
+        if sum(1 for tags in tags_by_platform.values() if tags) < 2:
+            continue
+        artist_tagged += 1
+        names = sorted(tags_by_platform)
+        for index_a, platform_a in enumerate(names):
+            for platform_b in names[index_a + 1 :]:
+                left_posts = posts_by_platform[platform_a]
+                right_posts = posts_by_platform[platform_b]
+                pairs = len(left_posts) * len(right_posts)
+                for tag_a_id, tag_a_name in sorted(tags_by_platform[platform_a].items()):
+                    for tag_b_id, tag_b_name in sorted(tags_by_platform[platform_b].items()):
+                        left = (platform_a, tag_a_name)
+                        right = (platform_b, tag_b_name)
+                        left_ids = {tag_a_id}
+                        right_ids = {tag_b_id}
+                        if left > right:
+                            left, right = right, left
+                            left_ids, right_ids = right_ids, left_ids
+                        entry = stats.setdefault(
+                            (left, right),
+                            {
+                                "tag_ids_a": set(),
+                                "tag_ids_b": set(),
+                                "works": set(),
+                                "post_pairs": 0,
+                                "multi_pair_works": 0,
+                                "bindings": set(),
+                            },
+                        )
+                        entry["tag_ids_a"] |= left_ids
+                        entry["tag_ids_b"] |= right_ids
+                        entry["works"].add(component.key)
+                        entry["post_pairs"] += pairs
+                        if pairs > 1:
+                            entry["multi_pair_works"] += 1
+                        entry["bindings"] |= kinds
 
     lineages: list[Lineage] = []
     for (left, right), entry in sorted(stats.items()):
-        works = entry["works"]
-        post_pairs = entry["post_pairs"]
-        pairs_per_work: dict[int, set[tuple[int, int]]] = {}
-        for a, b in post_pairs:
-            pairs_per_work.setdefault(work_keys[a], set()).add((a, b))
-        multi = sum(1 for members in pairs_per_work.values() if len(members) > 1)
         lineages.append(
             Lineage(
                 platform_a=left[0],
@@ -244,14 +311,15 @@ def aggregate_lineages(connection: sqlite3.Connection) -> Aggregation:
                 tag_b=right[1],
                 tag_ids_a=frozenset(entry["tag_ids_a"]),
                 tag_ids_b=frozenset(entry["tag_ids_b"]),
-                works=frozenset(works),
-                post_pairs=len(post_pairs),
-                multi_pair_works=multi,
-                md5s=tuple(sorted(entry["md5s"])),
+                works=frozenset(entry["works"]),
+                post_pairs=int(entry["post_pairs"]),
+                multi_pair_works=int(entry["multi_pair_works"]),
+                bindings=frozenset(entry["bindings"]),
             )
         )
     return Aggregation(
         lineages=tuple(lineages),
-        cross_platform_pairs=len(pairs),
-        artist_tagged_pairs=len(tagged_pairs),
+        cross_platform_components=cross_platform,
+        artist_tagged_components=artist_tagged,
+        binding_kinds=binding_counts,
     )

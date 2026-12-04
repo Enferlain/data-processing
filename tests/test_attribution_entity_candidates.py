@@ -436,3 +436,131 @@ def test_entity_target_check_and_trigger(tmp_path: Path) -> None:
                     ),
                 ),
             )
+
+
+# ── review round 3, finding 6e (bead data-processing-gcz) ─────────────────
+
+
+def _insert_pair_candidate_directly(
+    connection: sqlite3.Connection, subject_id: int, target_id: int
+) -> int:
+    from media_catalog.discovery.support import digest
+
+    cursor = connection.execute(
+        """INSERT INTO attribution_match_candidates
+               (candidate_key, subject_attribution_id, target_attribution_id,
+                relation_kind, current_state, evidence_generation,
+                score_version, created_at, updated_at)
+           VALUES (?, ?, ?, 'same_identity', 'pending', 0, 'test-v1', ?, ?)""",
+        (digest("test", subject_id, target_id), subject_id, target_id, NOW, NOW),
+    )
+    return int(cursor.lastrowid)
+
+
+def _add_evidence_row(connection: sqlite3.Connection, candidate_id: int, digest_value: str) -> None:
+    from media_catalog.discovery.support import digest as _digest
+
+    connection.execute(
+        """INSERT INTO match_evidence
+               (evidence_digest, stance, evidence_kind, direction, strength, detector,
+                detector_version, observed_at, explanation, components_json)
+           VALUES (?, 'supports', 'artist_pair_lineage', 'symmetric', 'weak',
+                   'work-graph', 'jmo-v2', ?, 'later evidence', '{}')""",
+        (_digest("late", digest_value), NOW),
+    )
+    evidence_id = int(
+        connection.execute(
+            "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
+            (_digest("late", digest_value),),
+        ).fetchone()[0]
+    )
+    connection.execute(
+        """INSERT INTO attribution_candidate_evidence
+               (attribution_candidate_id, evidence_id) VALUES (?, ?)""",
+        (candidate_id, evidence_id),
+    )
+
+
+def test_match_show_flags_new_evidence_after_decision(tmp_path: Path) -> None:
+    """Decided candidate + later evidence: the reconsideration block
+    reports the last decision, its generation, the current generation, and
+    the growth — informationally; the state never changes on its own."""
+    from media_catalog.discovery import DiscoveryQueries
+    from media_catalog.discovery.review import MatchReviewService
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject_id, target_id = _seed_entities(catalog)
+        candidate_id = _insert_pair_candidate_directly(connection, subject_id, target_id)
+        connection.commit()
+
+        service = MatchReviewService(database)
+        service.review(f"attribution:{candidate_id}", "confirmed", note="operator decision")
+        connection.commit()
+
+        # Pre-growth: decided, no new evidence.
+        before = DiscoveryQueries(connection).candidate(f"attribution:{candidate_id}")
+        assert before["reconsideration"] == {
+            "decided": True,
+            "last_decision": "confirmed",
+            "decision_evidence_generation": 0,
+            "current_evidence_generation": 0,
+            "new_evidence_since_decision": False,
+        }
+
+        # Evidence arrives AFTER the decision: generation grows, state does
+        # not move.
+        _add_evidence_row(connection, candidate_id, "growth")
+        connection.execute(
+            "UPDATE attribution_match_candidates SET evidence_generation = 1"
+            " WHERE attribution_candidate_id = ?",
+            (candidate_id,),
+        )
+        connection.commit()
+
+        after = DiscoveryQueries(connection).candidate(f"attribution:{candidate_id}")
+        block = after["reconsideration"]
+        assert block["decided"] is True
+        assert block["last_decision"] == "confirmed"
+        assert block["decision_evidence_generation"] == 0
+        assert block["current_evidence_generation"] == 1
+        assert block["new_evidence_since_decision"] is True
+        assert after["candidate"]["current_state"] == "confirmed"  # unchanged
+
+
+def test_matches_listing_flags_decided_candidates_with_new_evidence(tmp_path: Path) -> None:
+    """The listing surfaces the same signal per row; undecided candidates
+    report cleanly."""
+    from media_catalog.discovery import DiscoveryQueries
+    from media_catalog.discovery.review import MatchReviewService
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject_id, target_id = _seed_entities(catalog)
+        decided = _insert_pair_candidate_directly(connection, subject_id, target_id)
+        undecided = _insert_pair_candidate_directly(connection, target_id, subject_id)
+        connection.commit()
+
+        MatchReviewService(database).review(f"attribution:{decided}", "rejected")
+        connection.commit()
+
+        _add_evidence_row(connection, decided, "late-a")
+        connection.execute(
+            "UPDATE attribution_match_candidates SET evidence_generation = 1"
+            " WHERE attribution_candidate_id = ?",
+            (decided,),
+        )
+        connection.commit()
+
+        listing = DiscoveryQueries(connection).candidates(kind="attribution")
+        flags = {
+            item["match_ref"]: item["new_evidence_since_decision"] for item in listing["results"]
+        }
+        assert flags[f"attribution:{decided}"] is True
+        assert flags[f"attribution:{undecided}"] is False

@@ -1,11 +1,15 @@
-"""Work-graph pass tests (bead data-processing-jmo): portfolio overlap into
-reviewable artist-identity candidates.
+"""Work-graph pass tests (bead data-processing-jmo; review round 3, bead
+data-processing-gcz): portfolio overlap into reviewable artist-identity
+candidates.
 
 Under test: unique-resolution creation, corroboration of existing pair
-candidates with score compounding, the ambiguity rule (blocks creation,
-never corroboration), strength tiers, rung-independent name disagreement,
-the report-only alias-evidence queue, idempotent re-runs, and the separation
-invariant — no work-domain row is ever written, nothing auto-confirms.
+candidates (convergence on the identity PROPOSITION, not the detector),
+provider-scoped side resolution with recorded channels (cross-provider name
+agreement never resolves a side), the ambiguity rule (blocks creation, never
+corroboration), strength tiers, rung-independent name disagreement, the
+alias-evidence queue with complete totals, budget-independent measurement,
+idempotent re-runs, and the separation invariant — no work-domain row is
+ever written, nothing auto-confirms.
 """
 
 from __future__ import annotations
@@ -60,14 +64,14 @@ def _tag_post(connection, post_id: int, tag_id: int) -> None:
     )
 
 
-def _entity(connection, provider_id: str, names: tuple[str, ...]) -> int:
+def _entity(connection, platform_key: str, provider_id: str, names: tuple[str, ...]) -> int:
     cursor = connection.execute(
         """INSERT INTO attribution_entities
                (platform_id, provider_attribution_id, adapter_version,
                 availability, first_seen_at, last_seen_at)
-           VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
+           VALUES ((SELECT platform_id FROM platforms WHERE platform_key = ?),
                    ?, 'adapter-v1', 'available', ?, ?)""",
-        (provider_id, NOW, NOW),
+        (platform_key, provider_id, NOW, NOW),
     )
     entity_id = int(cursor.lastrowid)
     for name in names:
@@ -114,36 +118,20 @@ def _candidate_evidence(connection, candidate_id: int) -> list[dict]:
     ]
 
 
-def _insert_lexical_candidate(connection, subject_id: int, target_id: int) -> int:
-    """A producer's existing pair candidate (the vqv shape): pending, weak
-    lexical evidence attached, scored."""
+def _insert_pair_candidate(
+    connection, subject_id: int, target_id: int, *, state: str = "pending"
+) -> int:
+    """A producer's existing pair candidate: possibly a URL-claim row keyed
+    by its own reference provenance, possibly a detector-keyed row — the
+    proposition is the same either way."""
     cursor = connection.execute(
         """INSERT INTO attribution_match_candidates
                (candidate_key, subject_attribution_id, target_attribution_id,
                 relation_kind, current_state, score, score_version, created_at, updated_at)
-           VALUES (?, ?, ?, 'same_identity', 'pending', 10, 'lexical-calibrated-v1', ?, ?)""",
-        (digest("lexical", subject_id, "attribution", target_id), subject_id, target_id, NOW, NOW),
+           VALUES (?, ?, ?, 'same_identity', ?, 0, 'some-producer-v1', ?, ?)""",
+        (digest("producer", subject_id, target_id), subject_id, target_id, state, NOW, NOW),
     )
-    candidate_id = int(cursor.lastrowid)
-    connection.execute(
-        """INSERT INTO match_evidence
-               (evidence_digest, stance, evidence_kind, direction, strength, detector,
-                detector_version, observed_at, explanation, components_json)
-           VALUES (?, 'supports', 'lexical_name', 'symmetric', 'weak', 'lexical-ladder',
-                   'vqv-v1', ?, 'names agree', '{}')""",
-        (digest("lexical", subject_id, target_id, "exact"), NOW),
-    )
-    evidence_id = int(
-        connection.execute(
-            "SELECT evidence_id FROM match_evidence ORDER BY evidence_id DESC LIMIT 1"
-        ).fetchone()[0]
-    )
-    connection.execute(
-        "INSERT INTO attribution_candidate_evidence"
-        " (attribution_candidate_id, evidence_id) VALUES (?, ?)",
-        (candidate_id, evidence_id),
-    )
-    return candidate_id
+    return int(cursor.lastrowid)
 
 
 def _catalog(tmp_path: Path) -> Path:
@@ -157,13 +145,12 @@ def test_creates_candidate_on_unique_resolution(tmp_path: Path) -> None:
     path = _catalog(tmp_path)
     with CatalogDatabase(path) as database:
         connection = database.connection
-        # Unique per-side resolution: each tag links to its own entity and
-        # the two spellings disagree at every rung, so neither name pulls
-        # the other side's entity in.
+        # Unique per-side resolution: each tag links to its own platform's
+        # entity, spellings disagree at every rung.
         e621_tag = _tag(connection, "e621", "kagura")
         danbooru_tag = _tag(connection, "danbooru", "kagurart")
-        entity_a = _entity(connection, "e:1", ("kagura",))
-        entity_b = _entity(connection, "d:1", ("kagurart",))
+        entity_a = _entity(connection, "e621", "e:1", ("kagura",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("kagurart",))
         _link(connection, entity_a, e621_tag)
         _link(connection, entity_b, danbooru_tag)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
@@ -199,18 +186,28 @@ def test_creates_candidate_on_unique_resolution(tmp_path: Path) -> None:
         # Name disagreement is recorded rung-independently, never laundered.
         assert components["name_agreement"] is None
         assert components["multi_pair_works"] == 0
+        # Both sides resolved through their retained links — and, because
+        # the entity names spell the tag names, through the same-platform
+        # names channel as well: channels are recorded honestly per side.
+        assert components["side_channels"] == {
+            "a": ["tag_links", "names"],
+            "b": ["tag_links", "names"],
+        }
 
 
-def test_corroborates_existing_pair_candidate(tmp_path: Path) -> None:
+def test_corroborates_existing_pair_candidate_and_converges(tmp_path: Path) -> None:
     path = _catalog(tmp_path)
     with CatalogDatabase(path) as database:
         connection = database.connection
         e621_tag = _tag(connection, "e621", "d-rex")
         danbooru_tag = _tag(connection, "danbooru", "d-rex")
-        entity_a = _entity(connection, "e:1", ("d-rex",))
-        entity_b = _entity(connection, "d:1", ("d-rex",))
+        entity_a = _entity(connection, "e621", "e:1", ("d-rex",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("d-rex",))
         _link(connection, entity_a, e621_tag)
-        existing = _insert_lexical_candidate(connection, entity_a, entity_b)
+        _link(connection, entity_b, danbooru_tag)
+        # A producer's row already holds the proposition (URL-claim or
+        # another detector — either way the SAME identity question).
+        existing = _insert_pair_candidate(connection, entity_a, entity_b)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
         _shared_work(connection, 1, e621_tag, danbooru_tag, "bb" * 16)
 
@@ -221,57 +218,161 @@ def test_corroborates_existing_pair_candidate(tmp_path: Path) -> None:
         total = int(
             connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
         )
-        assert total == 1  # attach-or-create: ONE row per entity pair
+        assert total == 1  # convergence: ONE row per proposition
+        # The producer's row is found regardless of its orientation or key.
+        assert int(existing) == int(
+            connection.execute(
+                "SELECT attribution_candidate_id FROM attribution_match_candidates"
+            ).fetchone()[0]
+        )
 
         evidence = _candidate_evidence(connection, existing)
-        kinds = {row["kind"] for row in evidence}
-        assert kinds == {"lexical_name", "artist_pair_lineage"}
         lineage = next(r for r in evidence if r["kind"] == "artist_pair_lineage")
         assert lineage["strength"] == "moderate"  # two distinct works
         assert lineage["components"]["distinct_works"] == 2
-        # Distinct kinds in distinct groups: 10 + 35 compound to 45.
-        score = int(
+        assert lineage["components"]["work_bindings"] == ["md5"]
+
+
+def test_convergence_survives_reversed_orientation_and_decided_states(
+    tmp_path: Path,
+) -> None:
+    path = _catalog(tmp_path)
+    with CatalogDatabase(path) as database:
+        connection = database.connection
+        e621_tag = _tag(connection, "e621", "d-rex")
+        danbooru_tag = _tag(connection, "danbooru", "d-rex")
+        entity_a = _entity(connection, "e621", "e:1", ("d-rex",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("d-rex",))
+        _link(connection, entity_a, e621_tag)
+        _link(connection, entity_b, danbooru_tag)
+        # REVERSED orientation: subject/target swapped relative to discovery.
+        rejected = _insert_pair_candidate(connection, entity_b, entity_a, state="rejected")
+        _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
+
+        report = WorkGraphPass(database).run()
+
+        assert report["candidates"]["created"] == 0
+        assert report["candidates"]["corroborated"] == 1
+        # The decided state is preserved: convergence never re-opens.
+        state = str(
             connection.execute(
-                "SELECT score FROM attribution_match_candidates WHERE attribution_candidate_id = ?",
-                (existing,),
+                "SELECT current_state FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (rejected,),
             ).fetchone()[0]
         )
-        assert score == 45
+        assert state == "rejected"
+        assert any(
+            row["kind"] == "artist_pair_lineage"
+            for row in _candidate_evidence(connection, rejected)
+        )
+
+
+def test_cross_provider_names_never_resolve_a_side(tmp_path: Path) -> None:
+    path = _catalog(tmp_path)
+    with CatalogDatabase(path) as database:
+        connection = database.connection
+        # A danbooru tag whose spelling matches an e621-registered entity's
+        # name, with NO retained link: the cross-provider agreement is
+        # lexical evidence, never side resolution (review round 3, finding 2).
+        e621_tag = _tag(connection, "e621", "artist_x")
+        danbooru_tag = _tag(connection, "danbooru", "artist_x")
+        entity_a = _entity(connection, "e621", "e:1", ("artist_x",))
+        _link(connection, entity_a, e621_tag)
+        _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
+
+        report = WorkGraphPass(database).run()
+
+        # The danbooru side resolves to nothing: one-side, no candidate.
+        assert report["candidates"]["created"] == 0
+        assert report["resolution"]["one_side"] == 1
+        # Channels are recorded per side: the danbooru side contributed
+        # NONE despite the e621 entity's matching name; the e621 side
+        # resolved through its retained link (and its own same-platform
+        # name).
+        side_channels = report["resolution"]["side_channels"]
+        assert side_channels["none"] == 1
+        assert any("tag_links" in key for key in side_channels)
+        # Names AGREE across providers here, so the stranded lineage is not
+        # an alias-queue entry — it is a one-side resolution reported as
+        # such, never circularly corroborated.
+        assert report["alias_queue"]["total"] == 0
+        assert (
+            connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
+            == 0
+        )
+
+
+def test_same_platform_name_channel_resolves_and_is_recorded(tmp_path: Path) -> None:
+    path = _catalog(tmp_path)
+    with CatalogDatabase(path) as database:
+        connection = database.connection
+        # The danbooru side has NO tag link, but a danbooru-registered
+        # entity carries the matching name: same-platform name agreement is
+        # the weaker channel — recorded as such, still a real resolution.
+        e621_tag = _tag(connection, "e621", "kagura")
+        danbooru_tag = _tag(connection, "danbooru", "kagurart")
+        entity_a = _entity(connection, "e621", "e:1", ("kagura",))
+        # The danbooru entity exists only as a retained name — no tag link:
+        # its same-platform name is what resolves the danbooru side.
+        _entity(connection, "danbooru", "d:1", ("kagurart",))
+        _link(connection, entity_a, e621_tag)
+        _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
+
+        report = WorkGraphPass(database).run()
+
+        assert report["candidates"]["created"] == 1
+        evidence = _candidate_evidence(
+            connection,
+            int(
+                connection.execute(
+                    "SELECT attribution_candidate_id FROM attribution_match_candidates"
+                ).fetchone()[0]
+            ),
+        )
+        components = evidence[0]["components"]
+        # Canonical side order (danbooru first): side a resolved through
+        # the weaker names channel alone; side b through both its retained
+        # link and its own same-platform name.
+        assert components["side_channels"]["a"] == ["names"]
+        assert components["side_channels"]["b"] == ["tag_links", "names"]
+        assert report["resolution"]["side_channels"]["names"] == 1
+        assert report["resolution"]["side_channels"]["tag_links|names"] == 1
 
 
 def test_ambiguity_blocks_creation_never_corroboration(tmp_path: Path) -> None:
     path = _catalog(tmp_path)
-    with CatalogDatabase(path) as as_database:
-        connection = as_database.connection
-        # The live d-rex shape: one e621 tag linked to BOTH entities, and
-        # both entities named alike, so each side resolves to {a, b}.
+    with CatalogDatabase(path) as database:
+        connection = database.connection
+        # The live d-rex shape: one e621 tag linked to BOTH e621 entities,
+        # so the e621 side resolves to a set.
         e621_tag = _tag(connection, "e621", "d-rex")
         danbooru_tag = _tag(connection, "danbooru", "d-rex")
-        entity_a = _entity(connection, "e:1", ("d-rex",))
-        entity_b = _entity(connection, "e:2", ("d-rex",))
+        entity_a = _entity(connection, "e621", "e:1", ("d-rex",))
+        entity_b = _entity(connection, "e621", "e:2", ("d-rex",))
+        entity_c = _entity(connection, "danbooru", "d:1", ("d-rex",))
         _link(connection, entity_a, e621_tag)
         _link(connection, entity_b, e621_tag)
+        _link(connection, entity_c, danbooru_tag)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
 
-        report = WorkGraphPass(as_database).run()
+        report = WorkGraphPass(database).run()
 
         assert report["candidates"]["created"] == 0
-        assert report["resolution"]["ambiguous_blocked_pairs"] == 1
+        assert report["resolution"]["ambiguous_blocked_pairs"] == 2  # (a,c) and (b,c)
         assert (
-            int(
-                connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[
-                    0
-                ]
-            )
+            connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
             == 0
         )
 
         # Corroboration is never blocked: the existing pair gains evidence.
-        existing = _insert_lexical_candidate(connection, entity_a, entity_b)
-        report = WorkGraphPass(as_database).run()
+        existing = _insert_pair_candidate(connection, entity_a, entity_c)
+        report = WorkGraphPass(database).run()
         assert report["candidates"]["corroborated"] == 1
-        evidence = _candidate_evidence(connection, existing)
-        assert any(row["kind"] == "artist_pair_lineage" for row in evidence)
+        assert any(
+            row["kind"] == "artist_pair_lineage"
+            for row in _candidate_evidence(connection, existing)
+        )
 
 
 def test_multi_work_lineage_is_moderate_single_work_is_weak(tmp_path: Path) -> None:
@@ -280,8 +381,8 @@ def test_multi_work_lineage_is_moderate_single_work_is_weak(tmp_path: Path) -> N
         connection = database.connection
         e621_tag = _tag(connection, "e621", "mira")
         danbooru_tag = _tag(connection, "danbooru", "miradan")
-        entity_a = _entity(connection, "e:1", ("mira",))
-        entity_b = _entity(connection, "d:1", ("miradan",))
+        entity_a = _entity(connection, "e621", "e:1", ("mira",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("miradan",))
         _link(connection, entity_a, e621_tag)
         _link(connection, entity_b, danbooru_tag)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
@@ -326,8 +427,8 @@ def test_name_disagreement_still_records_both_spellings(tmp_path: Path) -> None:
         connection = database.connection
         e621_tag = _tag(connection, "e621", "aoki6311")
         danbooru_tag = _tag(connection, "danbooru", "aoki_(fumomo)")
-        entity_a = _entity(connection, "e:1", ("aoki6311",))
-        entity_b = _entity(connection, "d:1", ("aoki_(fumomo)",))
+        entity_a = _entity(connection, "e621", "e:1", ("aoki6311",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("aoki_(fumomo)",))
         _link(connection, entity_a, e621_tag)
         _link(connection, entity_b, danbooru_tag)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
@@ -353,39 +454,60 @@ def test_name_disagreement_still_records_both_spellings(tmp_path: Path) -> None:
         assert report["name_agreement"]["none"] == 1
 
 
-def test_alias_queue_reports_unresolved_name_disagreement(tmp_path: Path) -> None:
+def test_alias_queue_reports_complete_total(tmp_path: Path) -> None:
     path = _catalog(tmp_path)
     with CatalogDatabase(path) as database:
         connection = database.connection
-        e621_tag = _tag(connection, "e621", "0227")
-        danbooru_tag = _tag(connection, "danbooru", "0227_(art_0227)")
-        _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
+        # More name-disagreement lineages than the display bound: the total
+        # must count them all, the shown list stays bounded.
+        e621_tags = []
+        for index in range(7):
+            e621_tag = _tag(connection, "e621", f"spelling_a{index}")
+            danbooru_tag = _tag(connection, "danbooru", f"spelling_b{index}")
+            e621_tags.append((e621_tag, danbooru_tag))
+            _shared_work(connection, index, e621_tag, danbooru_tag, f"{index:02x}" * 16)
 
         report = WorkGraphPass(database).run()
 
-        # No entity is reachable on either side: report-only queue, no
-        # candidate, no link row, no verified alias.
         assert report["candidates"]["created"] == 0
-        assert report["alias_queue"]["reported"] == 1
-        entry = report["alias_queue"]["examples"][0]
-        assert entry["lineage"] == (
-            "danbooru",
-            "0227_(art_0227)",
-            "e621",
-            "0227",
-        )
-        assert entry["distinct_works"] == 1
+        assert report["alias_queue"]["total"] == 7
+        assert len(report["alias_queue"]["shown"]) <= 5  # bounded display
+        assert all(entry["distinct_works"] == 1 for entry in report["alias_queue"]["shown"])
         assert (
-            int(
-                connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[
-                    0
-                ]
-            )
+            connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[0]
             == 0
         )
-        assert (
-            int(connection.execute("SELECT COUNT(*) FROM attribution_tag_links").fetchone()[0]) == 0
-        )
+        assert connection.execute("SELECT COUNT(*) FROM attribution_tag_links").fetchone()[0] == 0
+
+
+def test_candidate_limit_keeps_measurement_complete(tmp_path: Path) -> None:
+    path = _catalog(tmp_path)
+    with CatalogDatabase(path) as database:
+        connection = database.connection
+        e621_tag = _tag(connection, "e621", "artist_x")
+        e621_side = _entity(connection, "e621", "e:1", ("artist_x",))
+        _link(connection, e621_side, e621_tag)
+        dan_tags = []
+        for name in ("artist_y", "artist_z"):
+            danbooru_tag = _tag(connection, "danbooru", name)
+            dan_entity = _entity(connection, "danbooru", f"d:{name}", (name,))
+            _link(connection, dan_entity, danbooru_tag)
+            dan_tags.append(danbooru_tag)
+        for index, danbooru_tag in enumerate(dan_tags):
+            _shared_work(connection, index, e621_tag, danbooru_tag, f"{index:02x}" * 16)
+
+        budgeted = WorkGraphPass(database, max_candidates=1).run()
+
+        assert budgeted["candidates"]["created"] == 1
+        assert budgeted["stopped_reason"] == "candidate limit reached"
+        # Measurement is complete despite the budget: both lineages counted.
+        assert budgeted["lineages"]["total"] == 2
+        assert budgeted["name_agreement"]["none"] == 2
+        assert budgeted["resolution"]["creation_skipped_by_limit"] == 1
+        # The unbudgeted run reaches the same population and creates both.
+        unbudgeted = WorkGraphPass(database).run()
+        assert unbudgeted["candidates"]["created"] == 1  # the second one
+        assert unbudgeted["resolution"]["creation_skipped_by_limit"] == 0
 
 
 def test_rerun_is_idempotent(tmp_path: Path) -> None:
@@ -394,8 +516,8 @@ def test_rerun_is_idempotent(tmp_path: Path) -> None:
         connection = database.connection
         e621_tag = _tag(connection, "e621", "mira")
         danbooru_tag = _tag(connection, "danbooru", "miradan")
-        entity_a = _entity(connection, "e:1", ("mira",))
-        entity_b = _entity(connection, "d:1", ("miradan",))
+        entity_a = _entity(connection, "e621", "e:1", ("mira",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("miradan",))
         _link(connection, entity_a, e621_tag)
         _link(connection, entity_b, danbooru_tag)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
@@ -437,8 +559,8 @@ def test_pass_never_writes_the_work_domain(tmp_path: Path) -> None:
         connection = database.connection
         e621_tag = _tag(connection, "e621", "mira")
         danbooru_tag = _tag(connection, "danbooru", "miradan")
-        entity_a = _entity(connection, "e:1", ("mira",))
-        entity_b = _entity(connection, "d:1", ("miradan",))
+        entity_a = _entity(connection, "e621", "e:1", ("mira",))
+        entity_b = _entity(connection, "danbooru", "d:1", ("miradan",))
         _link(connection, entity_a, e621_tag)
         _link(connection, entity_b, danbooru_tag)
         _shared_work(connection, 0, e621_tag, danbooru_tag, "aa" * 16)
@@ -454,31 +576,3 @@ def test_pass_never_writes_the_work_domain(tmp_path: Path) -> None:
         }
 
         assert before == after
-
-
-def test_max_candidates_limits_creation_only(tmp_path: Path) -> None:
-    path = _catalog(tmp_path)
-    with CatalogDatabase(path) as database:
-        connection = database.connection
-        e621_tag = _tag(connection, "e621", "artist_x")
-        danbooru_tag_a = _tag(connection, "danbooru", "artist_y")
-        danbooru_tag_b = _tag(connection, "danbooru", "artist_z")
-        entity_a = _entity(connection, "e:1", ("artist_x",))
-        _entity(connection, "d:1", ("artist_y",))
-        _entity(connection, "d:2", ("artist_z",))
-        _link(connection, entity_a, e621_tag)
-        _shared_work(connection, 0, e621_tag, danbooru_tag_a, "aa" * 16)
-        _shared_work(connection, 1, e621_tag, danbooru_tag_b, "bb" * 16)
-
-        report = WorkGraphPass(database, max_candidates=1).run()
-
-        assert report["candidates"]["created"] == 1
-        assert report["stopped_reason"] == "candidate limit reached"
-        assert (
-            int(
-                connection.execute("SELECT COUNT(*) FROM attribution_match_candidates").fetchone()[
-                    0
-                ]
-            )
-            == 1
-        )

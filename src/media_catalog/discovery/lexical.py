@@ -30,7 +30,12 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-from media_catalog.discovery.support import digest, now
+from media_catalog.discovery.support import (
+    digest,
+    find_identity_candidate,
+    identity_candidate_key,
+    now,
+)
 from media_catalog.lexical import RUNGS, rung_key
 from media_catalog.scoring import score_candidate_evidence
 
@@ -45,14 +50,16 @@ MAX_EXAMPLES = 5
 _POOL_SQL = """
     SELECT 'tag' AS kind, t.tag_id AS source_id, t.name AS name,
            p.platform_key AS platform, p.base_url AS base_url,
-           (SELECT atl.attribution_entity_id FROM attribution_tag_links atl
-             WHERE atl.tag_id = t.tag_id LIMIT 1) AS linked_entity_id
-      FROM tags t JOIN platforms p USING(platform_id)
+           COALESCE(GROUP_CONCAT(DISTINCT atl.attribution_entity_id), '') AS linked_entity_ids
+      FROM tags t
+      JOIN platforms p ON p.platform_id = t.platform_id
+      LEFT JOIN attribution_tag_links atl ON atl.tag_id = t.tag_id
      WHERE t.category = 'artist' AND t.name != ''
+     GROUP BY t.tag_id
     UNION ALL
     SELECT 'entity_name' AS kind, ae.attribution_entity_id AS source_id,
            n.name AS name, p.platform_key AS platform, p.base_url AS base_url,
-           ae.attribution_entity_id AS linked_entity_id
+           ae.attribution_entity_id AS linked_entity_ids
       FROM attribution_names n
       JOIN attribution_entities ae USING(attribution_entity_id)
       JOIN platforms p USING(platform_id)
@@ -60,14 +67,14 @@ _POOL_SQL = """
     UNION ALL
     SELECT 'account_identifier' AS kind, a.account_id AS source_id,
            s.handle AS name, p.platform_key AS platform, p.base_url AS base_url,
-           NULL AS linked_entity_id
+           NULL AS linked_entity_ids
       FROM account_snapshots s JOIN accounts a USING(account_id)
       JOIN platforms p USING(platform_id)
      WHERE s.handle IS NOT NULL AND s.handle != ''
     UNION ALL
     SELECT 'account_identifier' AS kind, a.account_id AS source_id,
            s.display_name AS name, p.platform_key AS platform,
-           p.base_url AS base_url, NULL AS linked_entity_id
+           p.base_url AS base_url, NULL AS linked_entity_ids
       FROM account_snapshots s JOIN accounts a USING(account_id)
       JOIN platforms p USING(platform_id)
      WHERE s.display_name IS NOT NULL AND s.display_name != ''
@@ -80,18 +87,39 @@ class PoolItem:
     source_id: int
     name: str
     platform: str
-    linked_entity_id: int | None
+    linked_entity_ids: tuple[int, ...]
 
     @property
     def entity_id(self) -> int | None:
         """The retained entity this identifier stands for, if any —
-        entity names stand for their entity; a linked tag stands for the
-        entity its tag link resolves to (the vnq bridge)."""
+        entity names stand for their entity; a linked tag stands for
+        EVERY entity its tag links resolve to (the vnq bridge); a tag
+        linked to several entities stands for all of them, never an
+        arbitrarily picked one (review round 3, finding 6a)."""
         if self.kind == "entity_name":
             return self.source_id
         if self.kind == "tag":
-            return self.linked_entity_id
+            return self.linked_entity_ids[0] if self.linked_entity_ids else None
         return None
+
+    @property
+    def entity_ids(self) -> tuple[int, ...]:
+        """Every retained entity this identifier stands for (entity names
+        stand for exactly one; tags for all their linked entities)."""
+        if self.kind == "entity_name":
+            return (self.source_id,)
+        if self.kind == "tag":
+            return self.linked_entity_ids
+        return ()
+
+    @property
+    def reference(self) -> str:
+        """The stable catalog reference for the originating identifier."""
+        if self.kind == "entity_name":
+            return f"attribution:{self.source_id}"
+        if self.kind == "tag":
+            return f"tag:{self.source_id}"
+        return f"account:{self.source_id}"
 
 
 @dataclass
@@ -191,28 +219,41 @@ class LexicalPass:
                     probed += 1
                     name = str(row["name"])
                     artist_id = int(row["artist_id"])
-                    matched: PoolItem | None = None
+                    name_kind = "primary" if row["is_primary"] else "alias"
+                    bucket: list[PoolItem] | None = None
                     matched_rung: str | None = None
                     for rung in self.rungs:
-                        bucket = keys_by_rung[rung].get(rung_key(name, rung))
-                        if bucket:
+                        rung_bucket = keys_by_rung[rung].get(rung_key(name, rung))
+                        if rung_bucket:
+                            # Every rung's key counts toward the hit-key and
+                            # ambiguity measurements; matching itself uses
+                            # only the strongest rung with a bucket.
                             provider_hit_keys.setdefault(rung_key(name, rung), set()).add(artist_id)
-                            if matched is None:
-                                matched = bucket[0]
+                            if bucket is None:
+                                bucket = rung_bucket
                                 matched_rung = rung
-                    if matched is None:
+                    if bucket is None or matched_rung is None:
                         continue
                     entry = hits.setdefault(
                         artist_id,
                         {
                             "primary": name if row["is_primary"] else None,
-                            "is_active": int(row["is_active"]),
+                            "record_is_active": None,
                             "hit_items": [],
                         },
                     )
-                    if row["is_primary"] and entry["primary"] is None:
-                        entry["primary"] = name
-                    entry["hit_items"].append((matched, matched_rung, name))
+                    if row["is_primary"]:
+                        if entry["primary"] is None:
+                            entry["primary"] = name
+                        # The artist RECORD's status — never the alias row's
+                        # (review round 3, finding 6c): an inactive artist
+                        # matched through an alias keeps its status.
+                        entry["record_is_active"] = int(row["is_active"])
+                    # Every matching pool item at the matched rung is a
+                    # supporting match — bucket[0] discarded the rest
+                    # (finding 3).
+                    for item in bucket:
+                        entry["hit_items"].append((item, matched_rung, name, name_kind))
                 for artist_id, entry in hits.items():
                     if entry["primary"] is None:
                         row = index.execute(
@@ -220,6 +261,15 @@ class LexicalPass:
                             (artist_id,),
                         ).fetchone()
                         entry["primary"] = str(row["name"]) if row else ""
+                    if entry["record_is_active"] is None:
+                        # Only alias rows matched this artist: read the
+                        # record's own status rather than trusting the
+                        # alias union's forced active flag.
+                        row = index.execute(
+                            "SELECT is_active FROM artist_entries WHERE artist_id = ?",
+                            (artist_id,),
+                        ).fetchone()
+                        entry["record_is_active"] = int(row["is_active"]) if row else 1
                     others = [
                         str(item["name"])
                         for item in index.execute(
@@ -242,12 +292,13 @@ class LexicalPass:
                         artist_name=entry["primary"],
                         other_names=others,
                         matched_url=f"{base_url}/artists/{artist_id}",
-                        is_active=entry["is_active"],
+                        is_active=int(entry["record_is_active"]),
                         snapshot_revision=target.snapshot.revision if target.snapshot else "",
+                        hit_items=entry["hit_items"],
                     )
                     lead_counts[outcome] += 1
                     if len(examples) < MAX_EXAMPLES and entry["hit_items"]:
-                        item, rung, name = entry["hit_items"][0]
+                        item, rung, name, _kind = entry["hit_items"][0]
                         examples.append(
                             {
                                 "pool_kind": item.kind,
@@ -312,18 +363,26 @@ class LexicalPass:
     # ── pool ──────────────────────────────────────────────────────────
 
     def _pool(self) -> list[PoolItem]:
-        return [
-            PoolItem(
-                kind=str(row["kind"]),
-                source_id=int(row["source_id"]),
-                name=str(row["name"]),
-                platform=str(row["platform"]),
-                linked_entity_id=(
-                    int(row["linked_entity_id"]) if row["linked_entity_id"] is not None else None
-                ),
+        pool: list[PoolItem] = []
+        for row in self.connection.execute(_POOL_SQL):
+            kind = str(row["kind"])
+            linked: tuple[int, ...] = ()
+            if kind == "tag":
+                raw = str(row["linked_entity_ids"] or "")
+                linked = tuple(int(value) for value in raw.split(",") if value.strip().isdigit())
+            elif kind == "entity_name":
+                value = row["linked_entity_ids"]
+                linked = (int(value),) if value is not None else ()
+            pool.append(
+                PoolItem(
+                    kind=kind,
+                    source_id=int(row["source_id"]),
+                    name=str(row["name"]),
+                    platform=str(row["platform"]),
+                    linked_entity_ids=linked,
+                )
             )
-            for row in self.connection.execute(_POOL_SQL)
-        ]
+        return pool
 
     # ── index targets ─────────────────────────────────────────────────
 
@@ -414,35 +473,67 @@ class LexicalPass:
         matched_url: str,
         is_active: int,
         snapshot_revision: str,
+        hit_items: list[tuple[PoolItem, str, str, str]],
     ) -> str:
+        """One lead per (provider, artist, revision) — refresh-repeatable —
+        with EVERY distinct supporting match recorded as an origin row:
+        the originating pool identifier's kind and stable reference, its
+        raw spelling, the matched index name, the matched rung, and
+        primary-vs-alias (review round 3, finding 3).  The artist-page URL
+        is composed from the index hit, never observed: recorded as
+        generated."""
         # Refresh-repeatable idempotence: one live lead row per
-        # (provider, artist, snapshot revision).  Re-running the pass is a
-        # no-op until an index refresh lands a new revision.
+        # (provider, artist, snapshot revision).  Re-running the pass adds
+        # missing origins, never a duplicate lead.
         existing = self.connection.execute(
             """SELECT discovery_artist_lead_id FROM discovery_artist_leads
                 WHERE provider = ? AND artist_native_id = ? AND snapshot_revision = ?""",
             (provider, artist_native_id, snapshot_revision),
         ).fetchone()
         if existing is not None:
-            return "existing"
-        self.connection.execute(
-            """INSERT INTO discovery_artist_leads
-                   (discovery_session_id, provider, artist_native_id, artist_name,
-                    other_names, matched_url, is_active, snapshot_revision, recorded_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                session_id,
-                provider,
-                artist_native_id,
-                artist_name,
-                " ".join(other_names),
-                matched_url,
-                is_active,
-                snapshot_revision,
-                now(),
-            ),
-        )
-        return "inserted"
+            lead_id = int(existing[0])
+            outcome = "existing"
+        else:
+            cursor = self.connection.execute(
+                """INSERT INTO discovery_artist_leads
+                       (discovery_session_id, provider, artist_native_id, artist_name,
+                        other_names, matched_url, matched_url_origin, is_active,
+                        snapshot_revision, recorded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'generated', ?, ?, ?)""",
+                (
+                    session_id,
+                    provider,
+                    artist_native_id,
+                    artist_name,
+                    " ".join(other_names),
+                    matched_url,
+                    is_active,
+                    snapshot_revision,
+                    now(),
+                ),
+            )
+            lead_id = int(cursor.lastrowid)
+            outcome = "inserted"
+        for item, rung, index_name, name_kind in hit_items:
+            self.connection.execute(
+                """INSERT INTO discovery_artist_lead_origins
+                       (discovery_artist_lead_id, origin_kind, origin_reference,
+                        origin_raw, matched_index_name, matched_rung, matched_name_kind,
+                        recorded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT DO NOTHING""",
+                (
+                    lead_id,
+                    item.kind,
+                    item.reference,
+                    item.name,
+                    index_name,
+                    rung,
+                    name_kind,
+                    now(),
+                ),
+            )
+        return outcome
 
     def _record_candidates(
         self,
@@ -452,22 +543,26 @@ class LexicalPass:
         """Candidates from lexical agreement: a retained entity's name vs
         another entity (direct pair, bead eiw) or an account identifier —
         through the existing candidate and evidence contracts, weak and
-        pending, never confirmed."""
+        pending, never confirmed.  A tag linked to several entities stands
+        for all of them (finding 6a); the candidate budget gates CREATION
+        only — measurement counts the full population either way
+        (finding 4)."""
         inserted = {"entity_entity": 0, "entity_account": 0}
         existing = {"entity_entity": 0, "entity_account": 0}
         too_ambiguous = 0
+        creation_skipped = 0
         examples: list[dict[str, Any]] = []
         stopped: str | None = None
         seen_pairs: set[tuple[int, str, int]] = set()
+        budget_reached = False
         for rung in self.rungs:
             for _key, items in keys_by_rung[rung].items():
                 entities: dict[int, PoolItem] = {}
                 accounts: dict[int, PoolItem] = {}
                 for item in items:
-                    entity_id = item.entity_id
-                    if entity_id is not None:
+                    for entity_id in item.entity_ids:
                         entities.setdefault(entity_id, item)
-                    elif item.kind == "account_identifier":
+                    if item.kind == "account_identifier":
                         accounts.setdefault(item.source_id, item)
                 if len(entities) + len(accounts) > MAX_BUCKET:
                     too_ambiguous += 1
@@ -480,6 +575,9 @@ class LexicalPass:
                         if pair in seen_pairs:
                             continue
                         seen_pairs.add(pair)
+                        if budget_reached:
+                            creation_skipped += 1
+                            continue
                         outcome = self._upsert_candidate(
                             subject_id, "attribution", target_id, subject, target, rung
                         )
@@ -498,12 +596,16 @@ class LexicalPass:
                             and inserted["entity_entity"] + inserted["entity_account"]
                             >= self.max_candidates
                         ):
-                            return "candidate limit reached"
+                            budget_reached = True
+                            stopped = "candidate limit reached"
                     for account_id, account in accounts.items():
                         pair = (subject_id, "account", account_id)
                         if pair in seen_pairs:
                             continue
                         seen_pairs.add(pair)
+                        if budget_reached:
+                            creation_skipped += 1
+                            continue
                         outcome = self._upsert_candidate(
                             subject_id, "account", account_id, subject, account, rung
                         )
@@ -522,12 +624,14 @@ class LexicalPass:
                             and inserted["entity_entity"] + inserted["entity_account"]
                             >= self.max_candidates
                         ):
-                            return "candidate limit reached"
+                            budget_reached = True
+                            stopped = "candidate limit reached"
         report["candidates"] = {
             "inserted": inserted,
             "existing": existing,
             "total": sum(inserted.values()) + sum(existing.values()),
             "too_ambiguous_keys": too_ambiguous,
+            "creation_skipped_by_limit": creation_skipped,
             "examples": examples,
         }
         return stopped
@@ -541,18 +645,27 @@ class LexicalPass:
         target: PoolItem,
         rung: str,
     ) -> str:
-        candidate_key = digest("lexical", subject_id, target_kind, target_id)
+        """Converge on the identity PROPOSITION, never the detector (review
+        round 3, finding 1): an existing ``same_identity`` candidate for
+        this proposition — either orientation for pairs — receives the
+        lexical evidence; only a proposition with no candidate creates a
+        row, under the canonical proposition key.  The evidence digest
+        keys on the candidate's own key, so attaching to an existing row
+        keeps its digest history stable — no duplicate evidence lands
+        through convergence."""
+        existing_id = find_identity_candidate(self.connection, subject_id, target_kind, target_id)
+        if existing_id is not None:
+            row = self.connection.execute(
+                "SELECT candidate_key FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (existing_id,),
+            ).fetchone()
+            self._record_evidence(existing_id, str(row["candidate_key"]), subject, target, rung)
+            return "existing"
+        candidate_key = identity_candidate_key(subject_id, target_kind, target_id)
         target_column = (
             "target_attribution_id" if target_kind == "attribution" else "target_account_id"
         )
-        existing = self.connection.execute(
-            """SELECT attribution_candidate_id FROM attribution_match_candidates
-                WHERE candidate_key = ?""",
-            (candidate_key,),
-        ).fetchone()
-        if existing is not None:
-            self._record_evidence(int(existing[0]), candidate_key, subject, target, rung)
-            return "existing"
         cursor = self.connection.execute(
             f"""INSERT INTO attribution_match_candidates
                 (candidate_key, subject_attribution_id, {target_column}, relation_kind,

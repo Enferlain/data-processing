@@ -69,14 +69,29 @@ class DiscoveryQueries:
                 raise ValueError(f"unsupported candidate kind: {selected}")
             table = f"{selected}_match_candidates"
             id_column = f"{selected}_candidate_id"
-            sql = f"SELECT * FROM {table}"
+            decision_table = f"{selected}_candidate_decisions"
+            decision_id = f"{selected}_decision_id"
+            sql = (
+                f"SELECT c.*, ("
+                f"  SELECT d.evidence_generation FROM {decision_table} d"
+                f"  WHERE d.{id_column} = c.{id_column}"
+                f"  ORDER BY d.{decision_id} DESC LIMIT 1"
+                f") AS latest_decision_generation FROM {table} c"
+            )
             parameters: tuple[object, ...] = ()
             if state:
-                sql += " WHERE current_state = ?"
+                sql += " WHERE c.current_state = ?"
                 parameters = (state,)
-            sql += f" ORDER BY score DESC, {id_column}"
+            sql += f" ORDER BY c.score DESC, c.{id_column}"
             for row in self.connection.execute(sql, parameters):
                 item = dict(row)
+                decided_generation = item.pop("latest_decision_generation")
+                # Decided candidates whose evidence grew after the decision
+                # are flagged for reconsideration (finding 6e); the state
+                # itself never changes without review.
+                item["new_evidence_since_decision"] = decided_generation is not None and int(
+                    decided_generation
+                ) < int(item["evidence_generation"])
                 item["kind"] = selected
                 item["match_ref"] = f"{selected}:{item[id_column]}"
                 results.append(item)
@@ -119,6 +134,35 @@ class DiscoveryQueries:
             "evidence": evidence,
             "history": history,
             "identity": identity,
+            "reconsideration": self._reconsideration(int(row["evidence_generation"]), history),
+        }
+
+    def _reconsideration(
+        self,
+        current_generation: int,
+        history: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Whether evidence arrived after the latest decision (review round
+        3, finding 6e): the decisions ledger snapshots the evidence
+        generation at decision time, so growth past the latest decision's
+        snapshot is new evidence.  Informational only — nothing reopens
+        without an operator decision."""
+        if not history:
+            return {
+                "decided": False,
+                "last_decision": None,
+                "decision_evidence_generation": None,
+                "current_evidence_generation": current_generation,
+                "new_evidence_since_decision": False,
+            }
+        latest = history[-1]
+        decision_generation = int(latest["evidence_generation"])
+        return {
+            "decided": True,
+            "last_decision": latest["decision"],
+            "decision_evidence_generation": decision_generation,
+            "current_evidence_generation": current_generation,
+            "new_evidence_since_decision": current_generation > decision_generation,
         }
 
     def _attribution_identity(self, attribution_entity_id: int) -> dict[str, Any] | None:
