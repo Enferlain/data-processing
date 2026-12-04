@@ -82,6 +82,39 @@ Rules:
   materialized (butterchalk: 179 danbooru / 103 e621 works). Nothing
   auto-confirmed; every merge remains an operator decision.
 
+### Changed
+
+- **X identity discovery unblocked from the legacy archive (operator
+  review second item; `4u5` superseded by `q71`)** — `q71` and `4u5` were
+  word-for-word duplicates (created seconds apart on 2026-11-27);
+  `4u5` is superseded and `q71` is narrowed to the legacy HISTORICAL
+  import only: per-observation handle ground truth for temporal rename
+  corroboration, operator-blocked on the `likes.sqlite3` file. Current
+  X evidence acquisition no longer waits on it — live investigation on a
+  small representative batch (40 bounded public FxTwitter requests, no
+  credentials) measured three channels: post re-enrichment joins live
+  `/2/status` author stable ids to the existing 1,841 X accounts at
+  **19/19 exact stable-id joins** (19/20 live, one transient) — a bounded
+  pass over the 3,147 participant-bearing x posts binds current handles
+  to nearly the whole X account population with no legacy data; artist
+  record handle claims measure **99 distinct handles** in
+  `attribution_urls` (the 189 x-family URLs include 82 `x.com/i` route
+  paths that must be excluded), with a 20-handle sample resolving 7 and
+  honestly tombstoning 13 (`D_rex_art` renamed/deleted stays a unilateral
+  historical claim; `d_rex_too` resolves to its stable id carrying a
+  reciprocal bsky website link — cross-platform discovery evidence); and
+  the artist indexes hold 1,157,918 distinct x-family URLs as a
+  corpus-scale resolution source for bounded batches. `/2/profile/{handle}`
+  is verified live as the profile lookup (stable numeric id, current
+  handle, description facets, website). Temporal semantics preserved by
+  design: re-enrichment writes today-observed snapshots bound by stable
+  id, never by handle — current ownership never claims historical
+  ownership, and 404 tombstones keep old claims unilateral. Findings,
+  measurements, and the implementation design (client extension +
+  first-class adapter evaluation, bounded batches, reviewed confirmation
+  only) are recorded on new bead `data-processing-57g`; epic notes
+  updated.
+
 ## [2026-12-03]
 
 ### Added
