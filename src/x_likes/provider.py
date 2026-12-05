@@ -85,6 +85,10 @@ class FxTwitterClient:
     ) -> None:
         self._attempts = attempts
         self._owns_client = client is None
+        #: HTTP attempts consumed by the most recent fetch, transport
+        #: retries included — a caller with a request budget reads this
+        #: to count real network traffic, not pass-level fetch units.
+        self.last_request_attempts = 0
         self._client = client or httpx.Client(
             base_url=base_url,
             follow_redirects=True,
@@ -132,9 +136,13 @@ class FxTwitterClient:
         return account
 
     def _get_json(self, path: str) -> dict[str, Any]:
-        """GET one JSON payload under the shared retry/backoff policy."""
+        """GET one JSON payload under the shared retry/backoff policy.  The
+        HTTP attempt count (transport retries included) is left on
+        ``last_request_attempts`` for request-budget callers."""
         response: httpx.Response | None = None
+        self.last_request_attempts = 0
         for attempt in range(self._attempts):
+            self.last_request_attempts += 1
             try:
                 response = self._client.get(path)
             except httpx.RequestError as error:

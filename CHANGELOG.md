@@ -57,6 +57,51 @@ Rules:
   discovery probes the artist indexes offline from the recovered profile
   URLs. Nothing auto-confirmed; corpus-scale enrichment is gated on
   operator review of this batch.
+- **Corpus-scale X enrichment executed and measured (bead
+  `data-processing-29i`)** — a 500-request posts batch enriched **456
+  accounts (91.2% hit rate, zero mismatches)** before the budget stopped
+  it exactly at 500; 593 X accounts now carry handles, 1,290 author
+  accounts remain. Downstream surfaces re-ran and the full link chain is
+  measured live: 593 snapshots → 48,805 recognized URLs (485 bio-facet,
+  379 website) → 749 platform references (597 x, 152 pixiv) → **162 new
+  strong (score 70–99) official_link candidates in one batch** — profile
+  links are consumed end-to-end, not dead weight. Handle-resolution
+  reports 550 temporal, 43 historical, 82 unilateral rows (zero
+  ambiguous); a 200-lead danbooru promotion (200/200 promoted) re-ran
+  lexical for +17 exact-rung candidates and banked 13,064 leads total.
+  Review queue: 216 pending (164 strong), 15 touching confirmed
+  identities. Per-account candidate yield is flat batch-over-batch
+  (0.373 → 0.355), with quality up (strong links vs weak lexical) —
+  acquisition is not the bottleneck; the manual review queue is.
+- **Danbooru 2026 supplementary-table profile (bead
+  `data-processing-s68`, `docs/research/danbooru-table-profiling.md`)** —
+  all 21 gzip tables stream-profiled from the F: mirror (never
+  extracted): schemas, exact row counts (19/21; favorites and
+  media_metadata extrapolated to 0.002% agreement), field coverage,
+  upstream snapshot dates (favorites 2024-01-30 and post_votes 2023-11-21
+  are historical, and favorites rows carry no timestamps at all), and
+  full-stream join coverage against the live catalog. Importer decisions:
+  stream `artist_urls` (63,847 rows already reference our 6,000 danbooru
+  leads), `artist_commentaries` (91% join on catalog posts), `artists`
+  (`other_names` aliases), `wiki_pages` and the tag alias/implication
+  ladders; leave-archival the interaction tables, `media_metadata`
+  (unjoinable — no `media_asset_id` in the catalog) and governance tables;
+  pools/groups/notes deferred. Favorites↔votes overlap measured (3 shared
+  user-post pairs in 400 K-pair prefixes — dedupe by `(user_id, post_id)`
+  if ever imported). No importer implemented.
+
+### Fixed
+
+- **X enrichment budget and tombstone memory (bead `data-processing-29i`,
+  pre-execution corrections)** — the request budget now counts real HTTP
+  attempts (transport retries surfaced by the client on
+  `last_request_attempts`), and both passes remember dead probes across
+  batches: posts whose recent `fetch_post` runs ended `deleted/unavailable`
+  and handles whose recent `fetch_account` runs ended `unavailable` are
+  excluded from later batches within a 7-day cooldown (expired tombstones
+  become eligible again; transient failures stay retry-eligible), with
+  `no_live_candidates` / `skipped_recent_tombstones` as measured outcomes.
+  Five regression tests pin the four pre-execution properties.
 
 ### Removed
 

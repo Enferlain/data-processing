@@ -44,6 +44,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from media_catalog.database import CatalogDatabase
@@ -80,9 +81,47 @@ class FxClient(Protocol):
     """The transport surface the enrichment passes need: the FxTwitter
     client's own shape, so tests stub it without inheriting it."""
 
+    last_request_attempts: int
+
     def fetch(self, post_id: str) -> PostMetadata: ...
 
     def fetch_profile(self, handle: str) -> AccountMetadata: ...
+
+
+def _transport_overhead(client: FxClient) -> int:
+    """Extra HTTP attempts beyond the first that the last fetch consumed
+    (transport retries) — a request budget must count real traffic, not
+    pass-level fetch units."""
+    return max(0, int(getattr(client, "last_request_attempts", 1) or 1) - 1)
+
+
+def _cooldown_cutoff(days: int) -> str:
+    """The exclusive lower bound for 'recent' tombstones: a probe that
+    failed after this moment keeps its target excluded; older failures
+    become eligible again (posts get un-protected, handles return)."""
+    moment = datetime.now(UTC) - timedelta(days=days)
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def _recently_tombstoned(
+    connection: sqlite3.Connection, operation: str, target: str, cutoff: str
+) -> bool:
+    """Did this target recently end a probe as user-not-found?  Handles are
+    compared case-insensitively: a re-claimed spelling of the same dead
+    handle is still the same handle."""
+    row = connection.execute(
+        """SELECT 1
+             FROM remote_runs
+            WHERE operation = ?
+              AND origin_kind = 'x_enrichment'
+              AND status = 'failed'
+              AND termination_outcome = 'unavailable'
+              AND target = ? COLLATE NOCASE
+              AND finished_at > ?
+            LIMIT 1""",
+        (operation, target, cutoff),
+    ).fetchone()
+    return row is not None
 
 
 def enrich_x_accounts(
@@ -92,6 +131,7 @@ def enrich_x_accounts(
     max_requests: int = _DEFAULT_MAX_REQUESTS,
     per_author_attempts: int = _DEFAULT_PER_AUTHOR_ATTEMPTS,
     minimum_interval_seconds: float = _DEFAULT_MINIMUM_INTERVAL,
+    tombstone_cooldown_days: int = 7,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Bind current handles to existing X accounts through their own posts.
@@ -128,6 +168,7 @@ def enrich_x_accounts(
         "verified_no_handle": 0,
         "stable_id_mismatch": 0,
         "tombstone_exhausted": 0,
+        "no_live_candidates": 0,
         "errors_exhausted": 0,
         "errors": 0,
     }
@@ -135,6 +176,7 @@ def enrich_x_accounts(
     fallback_requests = 0
     stopped: str | None = None
     examples: list[dict[str, Any]] = []
+    cutoff = _cooldown_cutoff(tombstone_cooldown_days)
     for row in plan:
         if requests_used >= max_requests:
             stopped = "request budget reached"
@@ -149,10 +191,22 @@ def enrich_x_accounts(
                  FROM post_participants pp
                  JOIN posts post ON post.post_id = pp.post_id
                 WHERE pp.account_id = ? AND pp.role = 'author'
+                  AND NOT EXISTS (
+                        SELECT 1 FROM remote_runs r
+                         WHERE r.operation = 'fetch_post'
+                           AND r.origin_kind = 'x_enrichment'
+                           AND r.status = 'failed'
+                           AND r.termination_outcome IN ('deleted', 'unavailable')
+                           AND r.target = post.native_post_id
+                           AND r.finished_at > ?
+                      )
                 ORDER BY CAST(post.native_post_id AS INTEGER) DESC
                 LIMIT ?""",
-            (account_id, per_author_attempts),
+            (account_id, cutoff, per_author_attempts),
         ):
+            # Recently-tombstoned posts stay excluded across batches (dead
+            # posts stay dead); transient failures record no such marker,
+            # so they stay eligible for the next batch.
             if requests_used >= max_requests:
                 stopped = "request budget reached"
                 break
@@ -172,6 +226,7 @@ def enrich_x_accounts(
             try:
                 meta = client.fetch(native_post_id)
             except ProviderUnavailable as error:
+                requests_used += _transport_overhead(client)
                 _ledger_fetch(
                     writer,
                     run_id,
@@ -186,6 +241,7 @@ def enrich_x_accounts(
                 connection.commit()
                 continue
             except ProviderError as error:
+                requests_used += _transport_overhead(client)
                 author_errored = True
                 outcomes["errors"] += 1
                 _ledger_fetch(
@@ -201,6 +257,9 @@ def enrich_x_accounts(
                 )
                 connection.commit()
                 continue
+            # Transport finished (success or terminal): count any retries
+            # the fetch consumed before the outcome branches run.
+            requests_used += _transport_overhead(client)
             author = meta.account
             if author is None or not author.account_id:
                 author_errored = True
@@ -285,11 +344,16 @@ def enrich_x_accounts(
             account_done = True
             break
         if not account_done and stopped is None:
-            # Pure-tombstone exhaustion is terminal dead posts; transient
+            # The author's candidate posts either ran out or were all
+            # recently-tombstoned: exhausted for this batch.  Pure
+            # tombstone exhaustion is terminal dead posts; transient
             # faults are counted separately and the account stays in the
-            # residual plan (it re-appears in the next explicit run).
+            # residual plan (it re-appears in the next explicit run);
+            # an author with no eligible candidates cost zero requests.
             if author_errored:
                 outcomes["errors_exhausted"] += 1
+            elif attempts == 0:
+                outcomes["no_live_candidates"] += 1
             else:
                 outcomes["tombstone_exhausted"] += 1
         if stopped is not None:
@@ -316,6 +380,7 @@ def resolve_x_profile_claims(
     *,
     max_claims: int = _DEFAULT_MAX_CLAIMS,
     minimum_interval_seconds: float = _DEFAULT_MINIMUM_INTERVAL,
+    tombstone_cooldown_days: int = 7,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Resolve retained artist-URL handle claims through profile lookup.
@@ -355,20 +420,33 @@ def resolve_x_profile_claims(
 
     bounded = max(0, max_claims)
     planned = [claims[key] for key in order[:bounded]]
-    outcomes = {"resolved": 0, "reobserved_unchanged": 0, "tombstone_404": 0, "errors": 0}
+    outcomes = {
+        "resolved": 0,
+        "reobserved_unchanged": 0,
+        "tombstone_404": 0,
+        "skipped_recent_tombstones": 0,
+        "errors": 0,
+    }
     requests_used = 0
     stopped: str | None = None
     extracted: list[dict[str, Any]] = []
+    cutoff = _cooldown_cutoff(tombstone_cooldown_days)
     for claim in planned:
+        handle = str(claim["handle"])
+        if _recently_tombstoned(connection, "fetch_account", handle, cutoff):
+            # A recent user-not-found stays unprobed across batches: the
+            # handle is dead TODAY, and hammering it changes nothing.
+            outcomes["skipped_recent_tombstones"] += 1
+            continue
         requests_used += 1
         sleep(minimum_interval_seconds)
-        handle = str(claim["handle"])
         run_id = _begin_run(writer, "fetch_account", handle, account_id=None)
         connection.commit()
         started = now()
         try:
             profile = client.fetch_profile(handle)
         except ProviderUnavailable as error:
+            requests_used += _transport_overhead(client)
             outcomes["tombstone_404"] += 1
             _ledger_fetch(
                 writer,
@@ -383,6 +461,7 @@ def resolve_x_profile_claims(
             connection.commit()
             continue
         except ProviderError as error:
+            requests_used += _transport_overhead(client)
             outcomes["errors"] += 1
             _ledger_fetch(
                 writer,
@@ -396,6 +475,7 @@ def resolve_x_profile_claims(
             )
             connection.commit()
             continue
+        requests_used += _transport_overhead(client)
         record = _account_record(profile, observed_at=now())
         raw_id = _ledger_fetch(
             writer,
@@ -636,4 +716,5 @@ def _handled_accounts(outcomes: dict[str, int]) -> int:
         + outcomes["verified_no_handle"]
         + outcomes["stable_id_mismatch"]
         + outcomes["tombstone_exhausted"]
+        + outcomes["no_live_candidates"]
     )

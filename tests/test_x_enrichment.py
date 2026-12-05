@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.discovery.support import digest, now
 from media_catalog.persistence.support import inserted_id
 from media_catalog.remote_sync.x_enrichment import (
     enrich_x_accounts,
@@ -677,3 +678,167 @@ def test_cli_dispatch_wires_budgets_to_the_right_pass(monkeypatch, tmp_path: Pat
         ("posts", {"max_requests": 7}),
         ("claims", {"max_claims": 9}),
     ]
+
+
+# ── batch-memory regressions (corpus-scale execution, 2026-12-05) ──────
+
+
+class _RetryingStubClient(_StubClient):
+    """A stub that reports transport retries, like the real client after
+    a fetch that needed backoff: every fetch consumed N HTTP attempts."""
+
+    def __init__(self, attempts_per_fetch: int, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.last_request_attempts = attempts_per_fetch
+
+
+def test_retry_budget_counts_transport_retries(tmp_path: Path) -> None:
+    """Budget honesty: a fetch that needed 3 HTTP attempts (2 transport
+    retries) must count as 3 requests, not one pass-level fetch unit."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _RetryingStubClient(
+            attempts_per_fetch=3,
+            statuses={"500": _status("500", _author("1001", "retry_survivor"))},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["enriched"] == 1
+        assert report["requests_used"] == 3  # 1 fetch + 2 transport retries
+
+
+def test_recently_tombstoned_posts_stay_excluded_across_batches(
+    tmp_path: Path,
+) -> None:
+    """Cross-batch tombstone memory: a post that ended a probe as
+    deleted/unavailable is not re-probed by the NEXT batch — the author
+    costs zero requests and counts as having no live candidates."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        first_client = _StubClient(
+            statuses={"500": ProviderUnavailable("Post is deleted", reason="deleted", raw={})},
+            profiles={},
+        )
+        first_report = enrich_x_accounts(database, first_client, sleep=_no_sleep)
+        assert first_report["outcomes"]["tombstone_exhausted"] == 1
+        assert first_report["requests_used"] == 1
+
+        second_client = _StubClient(statuses={}, profiles={})
+        second_report = enrich_x_accounts(database, second_client, sleep=_no_sleep)
+
+        assert second_client.fetched_statuses == []  # nothing re-probed
+        assert second_report["outcomes"]["no_live_candidates"] == 1
+        assert second_report["requests_used"] == 0
+        assert second_report["remaining_accounts"] == 0  # handled, not residual
+
+
+def test_expired_tombstones_become_eligible_again(tmp_path: Path) -> None:
+    """Cooldown expiry: a tombstone older than the cooldown window does
+    not exclude its post — the next batch re-probes it (posts get
+    un-protected, protection is bounded in time, not forever)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        # A stale tombstone: recorded years before any cooldown window.
+        _begin_run(connection, "500", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={"500": _status("500", _author("1001", "revived_handle"))},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert client.fetched_statuses == ["500"]  # eligible again
+        assert report["outcomes"]["enriched"] == 1
+
+
+def test_transient_failures_stay_eligible_across_batches(tmp_path: Path) -> None:
+    """The exclusion is tombstone-shaped, not failure-shaped: a recent
+    transient_provider run does NOT exclude its post — transient faults
+    stay retry-eligible in the next batch."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        # A recent transient failure: finished now, but not a tombstone.
+        run_id = _begin_run(connection, "500", account_id)
+        connection.execute(
+            """UPDATE remote_runs
+                  SET termination_outcome = 'transient_provider', finished_at = ?
+                WHERE remote_run_id = ?""",
+            (now(), run_id),
+        )
+        connection.commit()
+
+        client = _StubClient(
+            statuses={"500": _status("500", _author("1001", "second_try_handle"))},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert client.fetched_statuses == ["500"]  # still eligible
+        assert report["outcomes"]["enriched"] == 1
+
+
+def test_claims_skip_recently_tombstoned_handles(tmp_path: Path) -> None:
+    """Claims cross-batch memory: a handle that recently 404'd is not
+    re-probed — and a re-claimed spelling of the same handle (different
+    case) is still the same dead handle."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/Dead_Handle")
+        connection.commit()
+
+        first_client = _StubClient(
+            statuses={},
+            profiles={"dead_handle": ProviderUnavailable("User not found", reason="user", raw={})},
+        )
+        first_report = resolve_x_profile_claims(database, first_client, sleep=_no_sleep)
+        assert first_report["outcomes"]["tombstone_404"] == 1
+
+        # The claim returns, re-claimed in a different spelling.
+        connection.execute("DELETE FROM attribution_urls")
+        _seed_claim(connection, "https://x.com/dead_handle")
+        connection.commit()
+
+        second_client = _StubClient(statuses={}, profiles={})
+        second_report = resolve_x_profile_claims(database, second_client, sleep=_no_sleep)
+
+        assert second_client.fetched_profiles == []  # nothing re-probed
+        assert second_report["outcomes"]["skipped_recent_tombstones"] == 1
+        assert second_report["requests_used"] == 0
+
+
+def _begin_run(connection: sqlite3.Connection, target: str, account_id: int) -> int:
+    """A remote run row in the x_enrichment ledger shape, without the
+    writer: tests seed history directly."""
+    cursor = connection.execute(
+        """INSERT INTO remote_runs
+             (platform_id, operation, target, adapter_version, schema_version,
+              status, request_budget, page_budget, record_budget,
+              time_budget_seconds, termination_outcome, started_at,
+              finished_at, origin_kind, origin_reference)
+           SELECT platform_id, 'fetch_post', ?, 'fxtwitter-client-v1',
+                  'fxtwitter-v2', 'failed', 1, 1, 1, 60, 'deleted',
+                  '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z', 'x_enrichment',
+                  ?
+             FROM platforms WHERE platform_key = 'x'""",
+        (target, digest("x-enrichment", account_id)),
+    )
+    return inserted_id(cursor)
