@@ -26,7 +26,9 @@ mechanism when one is approved).
     (`discovery_artist_leads`, `artist_native_id`)
 - The community posts snapshot (`nyanko-devs/danbooru2026`, referenced by the
   dataset README) is NOT on local disk; the catalog is the only local posts
-  reference.
+  reference. For the `media_asset_id` join check below, its
+  `metadata/posts-snapshot.parquet` (11,740,666 rows) was fetched from the
+  HF hub once, streamed with column projection, and deleted — never kept.
 - `artist_commentaries.json.gz.tmp` (0 bytes) is a leftover partial of a
   completed download; `artist_commentaries.json.gz` itself streamed complete
   (10,342,547 rows, exact).
@@ -65,7 +67,7 @@ posts / entities / leads (full-table stream, exact).
 | `notes` | 4,541,528 | 859 rows on catalog posts | **later** (region annotations) |
 | `post_approvals` | 3,188,108 | 5,326 rows on catalog posts | **leave-archival** |
 | `post_appeals` | 137,429 | 148 rows | **leave-archival** |
-| `post_replacements` | 80,654 | 21 rows | **leave-archival** |
+| `post_replacements` | 80,654 | 21 rows | **later (version tracking)** |
 | `favorites` | ≈199,163,850 | 193,568 rows on catalog posts | **leave-archival** (historical 2024-01-30) |
 | `post_votes` | 106,744,100 | 131,635 rows on catalog posts | **leave-archival** (historical 2023-11-21) |
 | `media_metadata` | ≈39,855,820 | unjoinable today (see below) | **leave-archival** |
@@ -115,15 +117,26 @@ posts / entities / leads (full-table stream, exact).
 - **`media_metadata` — leave-archival.** Joins on `media_asset_id`
   (README: media metadata → media assets), and the catalog retains no
   post→media_asset mapping (the `files` table has no native asset id column),
-  so the join is impossible today. Content is ExifTool technical metadata —
-  low identity value. If a future posts importer retains
-  `post_id → media_asset_id`, revisit; otherwise 4.1 GB stays on disk.
+  so the join is impossible today. **The community post snapshot does NOT
+  supply the missing key**: `nyanko-devs/danbooru2026`
+  `posts-snapshot.parquet` carries a `media_asset` struct whose `id` field
+  is null in 100% of 11,740,666 rows across all eras (it retains md5,
+  dimensions, and variant URLs but strips the asset id). 90.2% of catalog
+  posts appear in that snapshot (19,468/21,575), none gain an asset id.
+  media_metadata therefore stays unjoinable through every available path;
+  revisit only if a snapshot that retains `media_asset.id` appears.
+- **`post_replacements` — later, a version-tracking opportunity.** Each row
+  records a post's file replacement: `old_md5`/`old_media_asset_id` →
+  `md5`, plus `original_url`/`replacement_url`. That is historical file
+  provenance for the same post — a future importer could retain the old
+  hashes/urls as prior versions of works we hold (the 21 rows on catalog
+  posts are the immediate candidates). Not an identity source; low volume.
 - Governance/history tables (`forum_*`, `bulk_update_requests`,
-  `tag_versions`, `dtext_links`, `post_appeals`, `post_replacements`,
-  `post_approvals`) — no identity value proportional to their size.
-  `dtext_links` is a one-day 2019 extraction window (all observed rows
-  2019-10-28); `post_approvals` and `post_replacements` prefix-observe
-  early-2017 and end-2022 windows. Leave-archival.
+  `tag_versions`, `dtext_links`, `post_appeals`, `post_approvals`) — no
+  identity value proportional to their size. `dtext_links` is a one-day
+  2019 extraction window (all observed rows 2019-10-28);
+  `post_approvals` and `post_replacements` prefix-observe early-2017 and
+  end-2022 windows. Leave-archival.
 
 ## Favorites ↔ post_votes correlation
 
@@ -221,7 +234,9 @@ on catalog posts; prefix-observed dates end 2024-06.
 file_size, image_width, image_height, old_* variants, original_url,
 replacement_url, creator_id, created_at, updated_at`. 21 rows on catalog
 posts; the `old_*` size fields are 0% in the prefix window (populated only
-in newer rows). Prefix-observed dates end 2022-12.
+in newer rows). Prefix-observed dates end 2022-12. Retained as a future
+version-tracking opportunity: `old_md5`/`old_media_asset_id`/`original_url`
+are prior file states of the same post (see decision rationale).
 
 ### favorites — ≈199,163,850 rows (extrapolated; 198,891,787 scanned before
 the time cap; pass-2 full stream counted 199,163,850 rows at 482 s), 1.6 GB
@@ -237,7 +252,10 @@ consistent with the 2023-11-21 export.
 before the cap), 4.1 GB
 `id, media_asset_id, metadata, created_at, updated_at`. `metadata` is a
 nested object (ExifTool-style). Joins on `media_asset_id`, which the catalog
-does not retain for any post — unjoinable today.
+does not retain for any post — and the community post snapshot cannot supply
+it either (its `media_asset.id` is null in all 11,740,666 rows; 90.2% of
+catalog posts appear there, none gain an asset id) — unjoinable through
+every available path.
 
 ### forum_topics — 38,020 rows (exact), 1.9 MB
 `id, title, creator_id, category_id, response_count, is_sticky, is_locked,

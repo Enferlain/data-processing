@@ -31,7 +31,7 @@ from media_catalog.labeling.calibration import wilson_interval
 # re-exports it for its existing importers.
 STRENGTH_SCORES = {"weak": 10, "moderate": 35, "strong": 70, "exact": 100}
 
-SCORING_POLICY_VERSION = "calibrated-evidence-v2"
+SCORING_POLICY_VERSION = "calibrated-evidence-v3"
 
 #: Operator label snapshots per labeling signal family:
 #: (same_or_variant labels, different labels).  identical_md5 uses the
@@ -101,16 +101,26 @@ def _group_of(kind: str) -> frozenset[str] | None:
 def score_evidence(rows: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
     """Score supporting evidence rows under the calibrated policy.
 
-    Each row carries ``evidence_kind`` and ``strength``.  Contributions are
+    Each row carries ``evidence_kind`` and ``strength``, and MAY carry
+    ``source_key`` — the identity of the underlying link observation's
+    claim source (its external link).  Contributions are
     ``STRENGTH_SCORES[strength] * family factor`` (unmapped kinds factor
     1.0); contributions inside a correlation group compound as
     ``100 * (1 - prod(1 - c/100))``; the total sums groups and standalone
-    kinds.  Deterministic: the same rows always score the same.
+    kinds.  ``official_link`` rows that restate ONE source link (the same
+    claim URL re-scanned) count once per source — the max per source key,
+    summed across DISTINCT sources — so a restated directory claim can
+    never double a proposition's score while genuinely independent claims
+    still add.  Rows without a source key stay row-uncorrelated (v1
+    additive behavior).  Deterministic: the same rows always score the
+    same.
     """
     per_family: dict[str, dict[str, Any]] = {}
     best_in_group: dict[frozenset[str], dict[str, float]] = {}
     standalone_total = 0.0
-    for row in rows:
+    official_sources: dict[str, float] = {}
+    official_rows = 0
+    for index, row in enumerate(rows):
         kind = str(row["evidence_kind"])
         strength = str(row["strength"])
         base = STRENGTH_SCORES[strength]
@@ -133,13 +143,36 @@ def score_evidence(rows: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
         )
         entry["count"] += 1
         entry["contribution"] = round(entry["contribution"] + contribution, 4)
-        group = _group_of(kind)
-        if group is None:
-            standalone_total += contribution
+        if kind == "official_link":
+            # Restatements of one source link count once: max per source
+            # key, summed across distinct sources.  A row without a source
+            # key is uncorrelated with every other row (v1 additive
+            # behavior preserved for callers that do not supply keys).
+            official_rows += 1
+            source_key = row.get("source_key")
+            if source_key is None:
+                source_key = f"row:{index}"
+            source_key = str(source_key)
+            previous = official_sources.get(source_key)
+            official_sources[source_key] = (
+                contribution if previous is None else max(previous, contribution)
+            )
         else:
-            members = best_in_group.setdefault(group, {})
-            previous = members.get(kind)
-            members[kind] = contribution if previous is None else max(previous, contribution)
+            group = _group_of(kind)
+            if group is None:
+                standalone_total += contribution
+            else:
+                members = best_in_group.setdefault(group, {})
+                previous = members.get(kind)
+                members[kind] = contribution if previous is None else max(previous, contribution)
+
+    if official_rows:
+        official_total = sum(official_sources.values())
+        standalone_total += official_total
+        entry = per_family["official_link"]
+        entry["scored_contribution"] = round(official_total, 4)
+        entry["distinct_sources"] = len(official_sources)
+        entry["restated_rows"] = official_rows - len(official_sources)
 
     total = standalone_total
     compounds: list[dict[str, Any]] = []
@@ -182,12 +215,15 @@ def score_candidate_evidence(
     """
 
     rows = connection.execute(
-        f"""SELECT e.evidence_kind, e.strength
+        f"""SELECT e.evidence_kind, e.strength,
+                   (SELECT lo.external_link_id FROM link_observations lo
+                     WHERE lo.link_observation_id = e.link_observation_id)
+                      AS source_key
               FROM {join_table} ce JOIN match_evidence e ON e.evidence_id = ce.evidence_id
              WHERE ce.{id_column} = ? AND e.stance = 'supports'""",
         (candidate_id,),
     ).fetchall()
     score, components = score_evidence(
-        [{"evidence_kind": row[0], "strength": row[1]} for row in rows]
+        [{"evidence_kind": row[0], "strength": row[1], "source_key": row[2]} for row in rows]
     )
     return score, json.dumps(components, sort_keys=True), len(rows)

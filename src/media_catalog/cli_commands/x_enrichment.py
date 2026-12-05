@@ -65,6 +65,15 @@ def register(commands: argparse._SubParsersAction) -> None:
         default=100,
         help="bounded distinct-claim budget for this run (default 100)",
     )
+    claims.add_argument(
+        "--refresh",
+        action="store_true",
+        help=(
+            "explicit re-acquisition: re-observe live handles whose recent"
+            " probe already resolved (ordinary runs skip them so bounded"
+            " batches advance through the population)"
+        ),
+    )
     add_json(claims)
 
 
@@ -82,5 +91,10 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
         if arguments.x_enrich_command == "posts":
             result = enrich_x_accounts(database, client, max_requests=arguments.max_requests)
         else:
-            result = resolve_x_profile_claims(database, client, max_claims=arguments.max_claims)
+            result = resolve_x_profile_claims(
+                database,
+                client,
+                max_claims=arguments.max_claims,
+                refresh=getattr(arguments, "refresh", False),
+            )
     return {"catalog": public_path(arguments.catalog), **result}

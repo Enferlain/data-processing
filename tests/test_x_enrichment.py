@@ -47,14 +47,14 @@ class _StubClient:
         self.fetched_statuses: list[str] = []
         self.fetched_profiles: list[str] = []
 
-    def fetch(self, post_id: str) -> PostMetadata:
+    def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata:
         self.fetched_statuses.append(post_id)
         result = self._statuses[post_id]
         if isinstance(result, Exception):
             raise result
         return result
 
-    def fetch_profile(self, handle: str) -> AccountMetadata:
+    def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata:
         self.fetched_profiles.append(handle)
         result = self._profiles[handle.casefold()]
         if isinstance(result, Exception):
@@ -416,12 +416,16 @@ def test_changed_handle_accumulates_exactly_one_new_snapshot(
 
         # The handle changed since the first observation: a NEW profile
         # state, recorded as a new snapshot — history accumulates, it is
-        # never rewritten.
+        # never rewritten.  Re-observing a live handle is the explicit
+        # refresh path (ordinary acquisition skips fresh successes so
+        # bounded batches advance).
         after = _StubClient(
             statuses={},
             profiles={"renamed_person": _author("777", "new_handle")},
         )
-        report = resolve_x_profile_claims(database, after, sleep=_no_sleep)
+        report = resolve_x_profile_claims(
+            database, after, refresh=True, sleep=_no_sleep
+        )
 
         assert report["outcomes"]["reobserved_unchanged"] == 0
         account_id = int(
@@ -432,7 +436,9 @@ def test_changed_handle_accumulates_exactly_one_new_snapshot(
         rows = _snapshots(connection, account_id)
         assert [row["handle"] for row in rows] == ["old_handle", "new_handle"]
         # An unchanged re-observation stays a no-op.
-        again = resolve_x_profile_claims(database, after, sleep=_no_sleep)
+        again = resolve_x_profile_claims(
+            database, after, refresh=True, sleep=_no_sleep
+        )
         assert again["outcomes"]["reobserved_unchanged"] == 1
         assert len(_snapshots(connection, account_id)) == 2
 
@@ -638,8 +644,8 @@ def test_cli_dispatch_wires_budgets_to_the_right_pass(monkeypatch, tmp_path: Pat
         calls.append(("posts", {"max_requests": max_requests}))
         return {"channel": "posts", "stopped_reason": None}
 
-    def fake_claims(database, client, *, max_claims):
-        calls.append(("claims", {"max_claims": max_claims}))
+    def fake_claims(database, client, *, max_claims, refresh=False):
+        calls.append(("claims", {"max_claims": max_claims, "refresh": refresh}))
         return {"channel": "claims", "stopped_reason": None}
 
     # execute() lazy-imports the names, so patch the SOURCE module the
@@ -676,7 +682,7 @@ def test_cli_dispatch_wires_budgets_to_the_right_pass(monkeypatch, tmp_path: Pat
     assert claims_result["channel"] == "claims"
     assert calls == [
         ("posts", {"max_requests": 7}),
-        ("claims", {"max_claims": 9}),
+        ("claims", {"max_claims": 9, "refresh": False}),
     ]
 
 
@@ -685,16 +691,38 @@ def test_cli_dispatch_wires_budgets_to_the_right_pass(monkeypatch, tmp_path: Pat
 
 class _RetryingStubClient(_StubClient):
     """A stub that reports transport retries, like the real client after
-    a fetch that needed backoff: every fetch consumed N HTTP attempts."""
+    a fetch that needed backoff: every fetch consumed N HTTP attempts,
+    with a per-attempt status-code trail (None for transport errors)."""
 
-    def __init__(self, attempts_per_fetch: int, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        attempts_per_fetch: int,
+        status_codes: list[int | None] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(**kwargs)
         self.last_request_attempts = attempts_per_fetch
+        self.last_status_codes = list(status_codes or [])
+
+    def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata:
+        # A capped fetch consumes at most the caller's remaining budget.
+        if attempts is not None:
+            self.last_request_attempts = min(self.last_request_attempts, attempts)
+            self.last_status_codes = self.last_status_codes[: self.last_request_attempts]
+        return super().fetch(post_id)
+
+    def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata:
+        if attempts is not None:
+            self.last_request_attempts = min(self.last_request_attempts, attempts)
+            self.last_status_codes = self.last_status_codes[: self.last_request_attempts]
+        return super().fetch_profile(handle)
 
 
 def test_retry_budget_counts_transport_retries(tmp_path: Path) -> None:
     """Budget honesty: a fetch that needed 3 HTTP attempts (2 transport
-    retries) must count as 3 requests, not one pass-level fetch unit."""
+    retries) must count as 3 requests, not one pass-level fetch unit —
+    and the persistent ledger records every attempt (reviewer: the
+    remote-run/request ledger must reflect actual transport attempts)."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -704,6 +732,7 @@ def test_retry_budget_counts_transport_retries(tmp_path: Path) -> None:
 
         client = _RetryingStubClient(
             attempts_per_fetch=3,
+            status_codes=[429, 429, 200],
             statuses={"500": _status("500", _author("1001", "retry_survivor"))},
             profiles={},
         )
@@ -711,6 +740,126 @@ def test_retry_budget_counts_transport_retries(tmp_path: Path) -> None:
 
         assert report["outcomes"]["enriched"] == 1
         assert report["requests_used"] == 3  # 1 fetch + 2 transport retries
+        run = connection.execute(
+            """SELECT request_count FROM remote_runs
+                WHERE origin_kind = 'x_enrichment' AND operation = 'fetch_post'"""
+        ).fetchone()
+        assert run["request_count"] == 3  # real attempts, not logical fetches
+        attempts = connection.execute(
+            """SELECT attempt_number, outcome, status_code
+                 FROM remote_requests
+                WHERE remote_run_id IN (
+                    SELECT remote_run_id FROM remote_runs
+                     WHERE origin_kind = 'x_enrichment' AND operation = 'fetch_post')
+                ORDER BY attempt_number"""
+        ).fetchall()
+        assert [(a["attempt_number"], a["outcome"], a["status_code"]) for a in attempts] == [
+            (1, "rate_limited", 429),
+            (2, "rate_limited", 429),
+            (3, "success", 200),
+        ]
+        # Only the final attempt links the raw payload.
+        raw_link_count = connection.execute(
+            """SELECT COUNT(*) FROM remote_requests
+                WHERE raw_observation_id IS NOT NULL"""
+        ).fetchone()[0]
+        assert raw_link_count == 1
+
+
+def test_budget_is_enforced_inside_the_retry_loop(tmp_path: Path) -> None:
+    """The final fetch cannot overshoot the remaining budget (reviewer:
+    transport overhead was previously added after the fetch completed):
+    with 2 requests of budget left, a client that wants 3 attempts per
+    fetch is capped to 2, and the run spends exactly the budget."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _RetryingStubClient(
+            attempts_per_fetch=3,
+            status_codes=[429, 429, 200],
+            statuses={"500": _status("500", _author("1001", "capped_handle"))},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, max_requests=2, sleep=_no_sleep)
+
+        # The retry loop spent at most the 2 remaining attempts, and the
+        # budget was never exceeded.
+        assert client.last_request_attempts == 2
+        assert report["requests_used"] == 2
+        assert report["request_budget"] == 2
+        run = connection.execute(
+            "SELECT request_count, request_budget FROM remote_runs WHERE origin_kind='x_enrichment'"
+        ).fetchone()
+        assert run["request_count"] == 2
+        assert run["request_budget"] == 2
+
+
+def test_bounded_claims_batches_advance_through_the_population(
+    tmp_path: Path,
+) -> None:
+    """Claims resumability (reviewer: the pass sliced the population
+    before exclusions and never skipped fresh successes): an ordinary
+    bounded run skips handles a recent probe already resolved, so the
+    next batch starts where the last ended — and only the explicit
+    refresh mode re-observes a live handle."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/first_handle")
+        _seed_claim(connection, "https://x.com/second_handle")
+        connection.commit()
+        first = _author("111", "first_handle")
+        second = _author("222", "second_handle")
+
+        run_one_client = _StubClient(
+            statuses={},
+            profiles={
+                "first_handle": first,
+                "second_handle": second,
+            },
+        )
+        run_one = resolve_x_profile_claims(database, run_one_client, max_claims=1, sleep=_no_sleep)
+        assert run_one["outcomes"]["resolved"] == 1
+        assert run_one["planned_claims"] == 1
+        assert run_one["remaining_claims"] == 1  # the second claim waits
+
+        # Ordinary acquisition: the fresh success is skipped, the batch
+        # ADVANCES to the second claim instead of re-fetching the first.
+        run_two_client = _StubClient(
+            statuses={},
+            profiles={
+                "first_handle": first,
+                "second_handle": second,
+            },
+        )
+        run_two = resolve_x_profile_claims(database, run_two_client, max_claims=1, sleep=_no_sleep)
+        assert run_two_client.fetched_profiles == ["second_handle"]
+        assert run_two["outcomes"]["skipped_recent_resolutions"] == 1
+        assert run_two["outcomes"]["resolved"] == 1
+        assert run_two["remaining_claims"] == 0  # the population is done
+
+        # Explicit refresh re-observes the live handles deliberately.
+        run_three_client = _StubClient(
+            statuses={},
+            profiles={
+                "first_handle": first,
+                "second_handle": second,
+            },
+        )
+        run_three = resolve_x_profile_claims(
+            database, run_three_client, max_claims=5, refresh=True, sleep=_no_sleep
+        )
+        assert run_three["refresh"] is True
+        assert sorted(run_three_client.fetched_profiles) == [
+            "first_handle",
+            "second_handle",
+        ]
+        assert run_three["outcomes"]["resolved"] == 2
+        assert run_three["outcomes"]["reobserved_unchanged"] == 2
 
 
 def test_recently_tombstoned_posts_stay_excluded_across_batches(

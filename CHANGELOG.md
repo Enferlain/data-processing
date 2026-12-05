@@ -73,6 +73,17 @@ Rules:
   identities. Per-account candidate yield is flat batch-over-batch
   (0.373 → 0.355), with quality up (strong links vs weak lexical) —
   acquisition is not the bottleneck; the manual review queue is.
+  **Population then acquired in full** (operator-verified corrections
+  applied first): batches 3–5 enriched 1,225 more accounts (462, 444,
+  319) — **1,818 of 1,841 X author accounts now carry handles (98.8%,
+  1,775 enriched / 1,984 requests across the epic, zero stable-id
+  mismatches)**; 43 transient-error authors stay retry-eligible. Final
+  downstream state: 61,184 snapshots link-scanned (50,951 recognized),
+  16,989 leads banked, 818 pending propositions (0 redundant rows after
+  the v3 scoring fix; 53 reuse-risk flags, 2 cross-platform bridges,
+  0 merge conflicts; six artists own 74 propositions — artist grouping
+  concentrates review), identities still exactly 2 — nothing
+  auto-confirmed.
 - **Danbooru 2026 supplementary-table profile (bead
   `data-processing-s68`, `docs/research/danbooru-table-profiling.md`)** —
   all 21 gzip tables stream-profiled from the F: mirror (never
@@ -85,10 +96,15 @@ Rules:
   leads), `artist_commentaries` (91% join on catalog posts), `artists`
   (`other_names` aliases), `wiki_pages` and the tag alias/implication
   ladders; leave-archival the interaction tables, `media_metadata`
-  (unjoinable — no `media_asset_id` in the catalog) and governance tables;
-  pools/groups/notes deferred. Favorites↔votes overlap measured (3 shared
-  user-post pairs in 400 K-pair prefixes — dedupe by `(user_id, post_id)`
-  if ever imported). No importer implemented.
+  (unjoinable — no `media_asset_id` in the catalog, and the community
+  `nyanko-devs/danbooru2026` posts snapshot does not supply it either:
+  its `media_asset.id` is null in all 11,740,666 rows, while 90.2% of
+  catalog posts appear there) and governance tables; pools/groups/notes
+  deferred; `post_replacements` retained as a future version-tracking
+  opportunity (`old_md5`/`old_media_asset_id`/`original_url` are prior
+  file states of the same post). Favorites↔votes overlap measured (3
+  shared user-post pairs in 400 K-pair prefixes — dedupe by
+  `(user_id, post_id)` if ever imported). No importer implemented.
 
 ### Fixed
 
@@ -102,6 +118,35 @@ Rules:
   become eligible again; transient failures stay retry-eligible), with
   `no_live_candidates` / `skipped_recent_tombstones` as measured outcomes.
   Five regression tests pin the four pre-execution properties.
+- **Operator review of the corpus-scale batch (2026-12-05, four
+  findings)** — (1) the request budget is now enforced inside the client
+  retry loop (`fetch`/`fetch_profile` take a per-call attempt cap bounded
+  by the remaining budget), so a retrying final fetch can never overshoot
+  the budget, and the persistent ledger records actual transport attempts:
+  one `remote_requests` row per HTTP attempt with its status code (earlier
+  attempts outcome `rate_limited`/`transient_provider`, only the final
+  attempt links the raw) and `remote_runs.request_count` is the real
+  attempt count; (2) the claims pass is resumable: eligibility
+  (tombstone cooldown plus a skip of recently-resolved handles) is
+  computed over the whole population before the claim bound slices it, so
+  repeated bounded batches advance through the population — re-observing
+  a live handle is the explicit `--refresh` path; (3) official_link
+  evidence that restate one source link (the same claim URL re-scanned)
+  now count once per source — max per source key, summed across distinct
+  sources (`calibrated-evidence-v3`) — fixing the four d-rex
+  propositions that doubled 70→140 on a second link scan while genuinely
+  independent claims stay additive; (4) investigations recorded on the
+  bead: 0 of 593 accounts show multi-handle history yet (renames only
+  become detectable through refresh re-observations), most of the 550
+  temporal handle corroborations are account self-references from the
+  same batch's snapshots (same-observation circularity — genuine
+  directory claims number 98, of which 43 prove historical), and the
+  review-queue grouping shows the 216 pending rows are 216 propositions
+  with zero restated rows after the scoring fix: 2 cross-platform
+  bridges, 45 handle-reuse-risk flags (unproven temporal order — claim
+  dates need the s68 artist_urls import), 0 genuine merge conflicts, and
+  a clean name-matched high-confidence head (skirthike, ijigendd,
+  ideolo, Butterchalk).
 
 ### Removed
 

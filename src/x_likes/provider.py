@@ -89,6 +89,11 @@ class FxTwitterClient:
         #: retries included — a caller with a request budget reads this
         #: to count real network traffic, not pass-level fetch units.
         self.last_request_attempts = 0
+        #: Per-attempt HTTP status codes for the most recent fetch, one
+        #: entry per attempt (``None`` for transport errors) — the honest
+        #: per-attempt ledger a caller needs to record what actually
+        #: happened on the wire.
+        self.last_status_codes: list[int | None] = []
         self._client = client or httpx.Client(
             base_url=base_url,
             follow_redirects=True,
@@ -103,11 +108,11 @@ class FxTwitterClient:
         if self._owns_client:
             self._client.close()
 
-    def fetch(self, post_id: str) -> PostMetadata:
-        payload = self._get_json(f"/2/status/{post_id}")
+    def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata:
+        payload = self._get_json(f"/2/status/{post_id}", attempts=attempts)
         return normalize_fxtwitter(payload, expected_post_id=post_id)
 
-    def fetch_profile(self, handle: str) -> AccountMetadata:
+    def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata:
         """Resolve one handle to its live profile (FxTwitter v2
         ``/2/profile/{handle}``, bead data-processing-57g).
 
@@ -119,7 +124,7 @@ class FxTwitterClient:
         handle = handle.strip()
         if not handle:
             raise ValueError("profile handle must be a non-empty handle string")
-        payload = self._get_json(f"/2/profile/{handle}")
+        payload = self._get_json(f"/2/profile/{handle}", attempts=attempts)
         code = payload.get("code")
         if code == 404:
             message = payload.get("message") or "User not found"
@@ -135,25 +140,35 @@ class FxTwitterClient:
             raise ProviderError("FxTwitter profile has no stable account id", raw=payload)
         return account
 
-    def _get_json(self, path: str) -> dict[str, Any]:
-        """GET one JSON payload under the shared retry/backoff policy.  The
-        HTTP attempt count (transport retries included) is left on
-        ``last_request_attempts`` for request-budget callers."""
+    def _get_json(self, path: str, *, attempts: int | None = None) -> dict[str, Any]:
+        """GET one JSON payload under the shared retry/backoff policy.
+
+        ``attempts`` bounds this fetch's total HTTP attempts from above —
+        a caller with a remaining request budget passes it so a retrying
+        fetch can never spend more than the budget allows (the budget is
+        enforced inside this loop, not after it).  The attempt count and
+        per-attempt status codes are left on ``last_request_attempts`` /
+        ``last_status_codes`` for the caller's per-attempt ledger.
+        """
+        attempt_cap = self._attempts if attempts is None else max(1, min(self._attempts, attempts))
         response: httpx.Response | None = None
         self.last_request_attempts = 0
-        for attempt in range(self._attempts):
+        self.last_status_codes = []
+        for attempt in range(attempt_cap):
             self.last_request_attempts += 1
             try:
                 response = self._client.get(path)
             except httpx.RequestError as error:
-                if attempt + 1 == self._attempts:
+                self.last_status_codes.append(None)
+                if attempt + 1 == attempt_cap:
                     raise ProviderError(f"FxTwitter request failed: {error}") from error
                 time.sleep(2**attempt)
                 continue
 
+            self.last_status_codes.append(response.status_code)
             if response.status_code not in {429, 500, 502, 503, 504}:
                 break
-            if attempt + 1 < self._attempts:
+            if attempt + 1 < attempt_cap:
                 retry_after = response.headers.get("Retry-After")
                 delay = float(retry_after) if retry_after and retry_after.isdigit() else 2**attempt
                 time.sleep(delay)

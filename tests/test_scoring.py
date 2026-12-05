@@ -31,6 +31,45 @@ def test_unmapped_kinds_keep_v1_behavior() -> None:
     assert score_evidence([{"evidence_kind": "manual_assessment", "strength": "exact"}])[0] == 100
 
 
+def test_official_link_restatements_of_one_source_count_once() -> None:
+    """A restated claim (the same source link re-scanned) never doubles a
+    proposition's score: max per source, not a sum (operator review round
+    2026-12-05, finding 3 — the d-rex directory claims re-scanned by a
+    second discover-links run scored 140 for one strong claim)."""
+    restated = [
+        {"evidence_kind": "official_link", "strength": "strong", "source_key": 42},
+        {"evidence_kind": "official_link", "strength": "strong", "source_key": 42},
+    ]
+    single = [{"evidence_kind": "official_link", "strength": "strong", "source_key": 42}]
+    score, components = score_evidence(restated)
+    assert score == score_evidence(single)[0] == 70
+    family = components["families"]["official_link"]
+    assert family["distinct_sources"] == 1
+    assert family["restated_rows"] == 1
+
+
+def test_official_link_distinct_sources_still_add() -> None:
+    """Genuinely independent claim sources (artist directory + account
+    bio, two different links) remain additive."""
+    rows = [
+        {"evidence_kind": "official_link", "strength": "strong", "source_key": 42},
+        {"evidence_kind": "official_link", "strength": "strong", "source_key": 99},
+    ]
+    score, components = score_evidence(rows)
+    assert score == 140
+    assert components["families"]["official_link"]["distinct_sources"] == 2
+
+
+def test_official_link_without_source_keys_stays_additive() -> None:
+    """Callers that do not supply source keys keep the v1 additive
+    behavior (each row is its own uncorrelated source)."""
+    rows = [
+        {"evidence_kind": "official_link", "strength": "strong"},
+        {"evidence_kind": "official_link", "strength": "strong"},
+    ]
+    assert score_evidence(rows)[0] == 140
+
+
 def test_calibrated_family_outranks_raw_strength() -> None:
     # Same tier, different families: calibration, not raw strength, orders them.
     source = score_evidence([{"evidence_kind": "provider_source_reference", "strength": "weak"}])[0]

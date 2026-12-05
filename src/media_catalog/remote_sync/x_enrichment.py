@@ -82,17 +82,29 @@ class FxClient(Protocol):
     client's own shape, so tests stub it without inheriting it."""
 
     last_request_attempts: int
+    last_status_codes: list[int | None]
 
-    def fetch(self, post_id: str) -> PostMetadata: ...
+    def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata: ...
 
-    def fetch_profile(self, handle: str) -> AccountMetadata: ...
+    def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata: ...
 
 
-def _transport_overhead(client: FxClient) -> int:
-    """Extra HTTP attempts beyond the first that the last fetch consumed
-    (transport retries) — a request budget must count real traffic, not
-    pass-level fetch units."""
-    return max(0, int(getattr(client, "last_request_attempts", 1) or 1) - 1)
+def _transport_report(client: FxClient) -> tuple[int, list[int | None]]:
+    """What the last fetch actually did on the wire: its total HTTP
+    attempt count (transport retries included) and one status code per
+    attempt (None for transport errors).  A request budget counts real
+    traffic, and the ledger records every attempt, not one logical
+    fetch."""
+    attempts = max(1, int(getattr(client, "last_request_attempts", 1) or 1))
+    codes = list(getattr(client, "last_status_codes", None) or [])
+    return attempts, codes
+
+
+def _transport_retry_outcome(status_code: int | None) -> str:
+    """The honest ledger outcome for a non-final retried attempt."""
+    if status_code == 429:
+        return "rate_limited"
+    return "transient_provider"
 
 
 def _cooldown_cutoff(days: int) -> str:
@@ -116,6 +128,27 @@ def _recently_tombstoned(
               AND origin_kind = 'x_enrichment'
               AND status = 'failed'
               AND termination_outcome = 'unavailable'
+              AND target = ? COLLATE NOCASE
+              AND finished_at > ?
+            LIMIT 1""",
+        (operation, target, cutoff),
+    ).fetchone()
+    return row is not None
+
+
+def _recently_resolved(
+    connection: sqlite3.Connection, operation: str, target: str, cutoff: str
+) -> bool:
+    """Did this target recently complete a probe successfully?  Ordinary
+    acquisition skips it — a bounded batch must ADVANCE through the
+    population instead of re-fetching yesterday's answers; explicit
+    refresh is the only path that re-observes a live target."""
+    row = connection.execute(
+        """SELECT 1
+             FROM remote_runs
+            WHERE operation = ?
+              AND origin_kind = 'x_enrichment'
+              AND status = 'complete'
               AND target = ? COLLATE NOCASE
               AND finished_at > ?
             LIMIT 1""",
@@ -216,17 +249,28 @@ def enrich_x_accounts(
             if attempts > 1:
                 fallback_requests += 1
             native_post_id = str(post_row["native_post_id"])
+            # The budget is enforced inside the retry loop, not after it:
+            # the fetch may spend at most the remaining attempts, so a
+            # retrying fetch can never overshoot the budget.
+            remaining = max_requests - requests_used
             requests_used += 1
             sleep(minimum_interval_seconds)
             # The run row commits BEFORE the fetch: a crash mid-pass never
             # erases the ledger of completed network calls.
-            run_id = _begin_run(writer, "fetch_post", native_post_id, account_id=account_id)
+            run_id = _begin_run(
+                writer,
+                "fetch_post",
+                native_post_id,
+                account_id=account_id,
+                request_budget=max(1, remaining),
+            )
             connection.commit()
             started = now()
             try:
-                meta = client.fetch(native_post_id)
+                meta = client.fetch(native_post_id, attempts=remaining)
             except ProviderUnavailable as error:
-                requests_used += _transport_overhead(client)
+                fetch_attempts, status_codes = _transport_report(client)
+                requests_used += fetch_attempts - 1
                 _ledger_fetch(
                     writer,
                     run_id,
@@ -237,11 +281,14 @@ def enrich_x_accounts(
                     error.raw,
                     post_id=native_post_id,
                     status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
                 )
                 connection.commit()
                 continue
             except ProviderError as error:
-                requests_used += _transport_overhead(client)
+                fetch_attempts, status_codes = _transport_report(client)
+                requests_used += fetch_attempts - 1
                 author_errored = True
                 outcomes["errors"] += 1
                 _ledger_fetch(
@@ -254,12 +301,15 @@ def enrich_x_accounts(
                     getattr(error, "raw", None),
                     post_id=native_post_id,
                     status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
                 )
                 connection.commit()
                 continue
-            # Transport finished (success or terminal): count any retries
-            # the fetch consumed before the outcome branches run.
-            requests_used += _transport_overhead(client)
+            # Transport finished (success or terminal): the ledger records
+            # what actually happened on the wire, retries included.
+            fetch_attempts, status_codes = _transport_report(client)
+            requests_used += fetch_attempts - 1
             author = meta.account
             if author is None or not author.account_id:
                 author_errored = True
@@ -274,6 +324,8 @@ def enrich_x_accounts(
                     meta.raw,
                     post_id=native_post_id,
                     status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
                 )
                 connection.commit()
                 continue
@@ -292,6 +344,8 @@ def enrich_x_accounts(
                     meta.raw,
                     post_id=native_post_id,
                     status="complete",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
                 )
                 account_done = True
                 break
@@ -308,6 +362,8 @@ def enrich_x_accounts(
                     meta.raw,
                     post_id=native_post_id,
                     status="complete",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
                 )
                 account_done = True
                 break
@@ -321,6 +377,8 @@ def enrich_x_accounts(
                 meta.raw,
                 post_id=native_post_id,
                 status="complete",
+                attempts=fetch_attempts,
+                attempt_status_codes=status_codes,
                 record_count=1,
             )
             writer.upsert_account(record, raw_observation_id=raw_id)
@@ -381,6 +439,7 @@ def resolve_x_profile_claims(
     max_claims: int = _DEFAULT_MAX_CLAIMS,
     minimum_interval_seconds: float = _DEFAULT_MINIMUM_INTERVAL,
     tombstone_cooldown_days: int = 7,
+    refresh: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Resolve retained artist-URL handle claims through profile lookup.
@@ -392,6 +451,14 @@ def resolve_x_profile_claims(
     keeps the claim unilateral — nothing is bound, availability is not
     touched.  No claim resolution binds a platform reference: binding
     stays a reviewed handle-bind decision.
+
+    Resumability: eligibility (tombstone cooldown, and in ordinary
+    acquisition the skip of recently-resolved handles whose current
+    spelling is already known) is computed over the WHOLE population
+    before the claim bound slices it, so repeated bounded batches advance
+    through the population instead of stalling on the same prefix.
+    ``refresh`` re-observes live handles deliberately — the explicit
+    re-acquisition path — and is never required to advance.
     """
     connection = caller_connection(database)
     writer = CatalogWriter(database)
@@ -418,35 +485,79 @@ def resolve_x_profile_claims(
         if key not in order:
             order.append(key)
 
-    bounded = max(0, max_claims)
-    planned = [claims[key] for key in order[:bounded]]
     outcomes = {
         "resolved": 0,
         "reobserved_unchanged": 0,
         "tombstone_404": 0,
         "skipped_recent_tombstones": 0,
+        "skipped_recent_resolutions": 0,
         "errors": 0,
     }
     requests_used = 0
     stopped: str | None = None
     extracted: list[dict[str, Any]] = []
     cutoff = _cooldown_cutoff(tombstone_cooldown_days)
+    live_handle_set = {
+        str(row["handle"]).casefold()
+        for row in connection.execute(
+            """SELECT DISTINCT s.handle FROM account_snapshots s
+                 JOIN accounts a USING(account_id)
+                 JOIN platforms p USING(platform_id)
+                WHERE p.platform_key = 'x' AND s.handle IS NOT NULL"""
+        )
+    }
+
+    # Eligibility runs over the whole population BEFORE the bound slices
+    # it, so a later batch starts where this one ended (the resumability
+    # contract: bounded batches advance, never stall on a prefix).
+    eligible: list[str] = []
+    excluded_tombstones = 0
+    excluded_fresh = 0
+    for key in order:
+        handle = str(claims[key]["handle"])
+        if _recently_tombstoned(connection, "fetch_account", handle, cutoff):
+            # A recent user-not-found stays unprobed: the handle is dead
+            # TODAY, and hammering it changes nothing.
+            excluded_tombstones += 1
+            continue
+        if not refresh and _recently_resolved(connection, "fetch_account", handle, cutoff):
+            # Ordinary acquisition never re-fetches what a recent probe
+            # already answered; only the explicit refresh mode does.
+            excluded_fresh += 1
+            continue
+        eligible.append(key)
+    outcomes["skipped_recent_tombstones"] = excluded_tombstones
+    outcomes["skipped_recent_resolutions"] = excluded_fresh
+
+    bounded = max(0, max_claims)
+    planned = [claims[key] for key in eligible[:bounded]]
     for claim in planned:
         handle = str(claim["handle"])
-        if _recently_tombstoned(connection, "fetch_account", handle, cutoff):
-            # A recent user-not-found stays unprobed across batches: the
-            # handle is dead TODAY, and hammering it changes nothing.
-            outcomes["skipped_recent_tombstones"] += 1
+        if not refresh and handle.casefold() in live_handle_set:
+            # Belt-and-braces: the claim's handle is a live account's
+            # current spelling — nothing to acquire that the catalog does
+            # not already hold under its stable id.
             continue
+        remaining = max_claims - requests_used
+        if remaining <= 0:
+            stopped = "claim request budget reached"
+            break
         requests_used += 1
         sleep(minimum_interval_seconds)
-        run_id = _begin_run(writer, "fetch_account", handle, account_id=None)
+        run_id = _begin_run(
+            writer,
+            "fetch_account",
+            handle,
+            account_id=None,
+            request_budget=max(1, remaining),
+        )
         connection.commit()
         started = now()
         try:
-            profile = client.fetch_profile(handle)
+            profile = client.fetch_profile(handle, attempts=remaining)
         except ProviderUnavailable as error:
-            requests_used += _transport_overhead(client)
+            fetch_attempts, status_codes = _transport_report(client)
+            requests_used += fetch_attempts - 1
             outcomes["tombstone_404"] += 1
             _ledger_fetch(
                 writer,
@@ -457,11 +568,14 @@ def resolve_x_profile_claims(
                 started,
                 error.raw,
                 status="failed",
+                attempts=fetch_attempts,
+                attempt_status_codes=status_codes,
             )
             connection.commit()
             continue
         except ProviderError as error:
-            requests_used += _transport_overhead(client)
+            fetch_attempts, status_codes = _transport_report(client)
+            requests_used += fetch_attempts - 1
             outcomes["errors"] += 1
             _ledger_fetch(
                 writer,
@@ -472,10 +586,13 @@ def resolve_x_profile_claims(
                 started,
                 getattr(error, "raw", None),
                 status="failed",
+                attempts=fetch_attempts,
+                attempt_status_codes=status_codes,
             )
             connection.commit()
             continue
-        requests_used += _transport_overhead(client)
+        fetch_attempts, status_codes = _transport_report(client)
+        requests_used += fetch_attempts - 1
         record = _account_record(profile, observed_at=now())
         raw_id = _ledger_fetch(
             writer,
@@ -487,13 +604,15 @@ def resolve_x_profile_claims(
             profile.raw,
             status="complete",
             record_count=1,
+            attempts=fetch_attempts,
+            attempt_status_codes=status_codes,
         )
         outcomes["resolved"] += 1
         if _profile_state_known(connection, record):
             # The snapshot writer records one row per (profile state, raw
             # observation): a re-fetch of an unchanged state would insert a
             # duplicate state row under a new raw.  The pass pre-checks the
-            # digest instead — the fetch is fully recorded (run, request,
+            # digest instead — the fetch is fully recorded (run, requests,
             # raw) while the profile state row is written once per state.
             outcomes["reobserved_unchanged"] += 1
         else:
@@ -503,24 +622,26 @@ def resolve_x_profile_claims(
             extracted.append(
                 {
                     "handle": handle,
-                    "native_account_id": profile.account_id,
+                    "native_account_id": record.native_id,
                     "links": links,
                     "claiming_entities": sorted(claim["claiming_entities"]),
                 }
             )
         connection.commit()
-    if len(order) > bounded:
+    if stopped is None and len(eligible) > bounded:
         stopped = "claim limit reached"
     connection.commit()
     return {
         "channel": "claims",
         "claims_total": len(order),
+        "eligible_claims": len(eligible),
         "planned_claims": len(planned),
         "outcomes": outcomes,
         "extracted_links": extracted,
         "requests_used": requests_used,
-        "remaining_claims": max(0, len(order) - len(planned)),
+        "remaining_claims": max(0, len(eligible) - bounded),
         "stopped_reason": stopped,
+        "refresh": refresh,
     }
 
 
@@ -528,7 +649,12 @@ def resolve_x_profile_claims(
 
 
 def _begin_run(
-    writer: CatalogWriter, operation: str, target: str, *, account_id: int | None
+    writer: CatalogWriter,
+    operation: str,
+    target: str,
+    *,
+    account_id: int | None,
+    request_budget: int = 1,
 ) -> int:
     origin_reference = (
         digest("x-enrichment", account_id)
@@ -542,7 +668,7 @@ def _begin_run(
             target=target,
             adapter_version=ADAPTER_VERSION,
             schema_version=SCHEMA_VERSION,
-            request_budget=1,
+            request_budget=max(1, request_budget),
             page_budget=1,
             record_budget=1,
             time_budget_seconds=60,
@@ -565,26 +691,44 @@ def _ledger_fetch(
     post_id: str | None = None,
     status: str,
     record_count: int = 0,
+    attempts: int = 1,
+    attempt_status_codes: list[int | None] | None = None,
 ) -> int | None:
-    """Record one completed fetch — request, the response's raw when the
-    client held one, and the run's finish — in the caller's commit.  A
-    persistent provider fault fails the run, matching the remote-sync
-    vocabulary; the payload's raw observation is returned for the caller's
-    account write."""
+    """Record one completed fetch — every HTTP attempt it consumed, the
+    response's raw when the client held one, and the run's finish — in
+    the caller's commit.
+
+    The persistent ledger reflects the wire, not the logical fetch: a
+    transport-retried fetch records one remote_requests row per attempt
+    (earlier attempts carry their retry outcome — rate_limited or
+    transient_provider — and only the final attempt links the raw
+    payload), and the run's request_count is the real attempt count.
+    Stubs without transport telemetry keep the single-row shape.  The
+    payload's raw observation is returned for the caller's account
+    write."""
     finished = now()
-    request_id = writer.record_remote_request(
-        RemoteRequestRecord(
-            remote_run_id=run_id,
-            attempt_number=1,
-            request_identity=f"x:{operation}:{target}",
-            operation=operation,
-            target=target,
-            outcome=outcome,
-            request_started_at=started,
-            response_observed_at=finished,
-            request_finished_at=finished,
+    codes = list(attempt_status_codes or [])
+    attempt_total = max(1, attempts)
+    if len(codes) < attempt_total:
+        codes += [None] * (attempt_total - len(codes))
+    request_id: int | None = None
+    for number in range(1, attempt_total + 1):
+        is_final = number == attempt_total
+        request_id = writer.record_remote_request(
+            RemoteRequestRecord(
+                remote_run_id=run_id,
+                attempt_number=number,
+                request_identity=f"x:{operation}:{target}",
+                operation=operation,
+                target=target,
+                outcome=outcome if is_final else _transport_retry_outcome(codes[number - 1]),
+                status_code=codes[number - 1],
+                request_started_at=started,
+                response_observed_at=finished if is_final else None,
+                request_finished_at=finished if is_final else None,
+            )
         )
-    )
+    final_request_id = request_id
     raw_id: int | None = None
     if payload:
         raw_id = _store_raw(
@@ -593,13 +737,13 @@ def _ledger_fetch(
             "post" if post_id is not None else "account",
             post_id,
             payload,
-            request_id=request_id,
+            request_id=final_request_id,
         )
     writer.finish_remote_run(
         run_id,
         status=status,
         outcome=outcome,
-        request_count=1,
+        request_count=attempt_total,
         page_count=1,
         record_count=record_count,
         finished_at=finished,
