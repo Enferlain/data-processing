@@ -13,6 +13,25 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+
+## [2026-12-06]
+
+### Added
+
+- **Artist identity review change proposal (`add-artist-identity-review`,
+  epic `data-processing-29i`)** — OpenSpec planning artifacts for the
+  prioritized review workflow extended to the browser: a shared read-only
+  review-queue projection (proposition grouping by underlying claim,
+  artist/identity grouping, claim-source classification, conflict/bridge/
+  temporal-uncertainty flags, representative ordering) consumed identically
+  by a `catalog review queue` CLI surface and an artist identity review mode
+  of the existing localhost labeling application (artist-grouped navigation,
+  side-by-side profiles, representative artworks through the existing media
+  routes, identity membership, evidence provenance, dossier access, keyboard
+  shortcuts). All decisions route through the existing `MatchReviewService`
+  contracts with optimistic concurrency; pair labeling stays separate and
+  untouched. No implementation yet — awaiting operator authorization.
+
 ## [2026-12-05]
 
 ### Added
