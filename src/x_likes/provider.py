@@ -100,10 +100,43 @@ class FxTwitterClient:
             self._client.close()
 
     def fetch(self, post_id: str) -> PostMetadata:
+        payload = self._get_json(f"/2/status/{post_id}")
+        return normalize_fxtwitter(payload, expected_post_id=post_id)
+
+    def fetch_profile(self, handle: str) -> AccountMetadata:
+        """Resolve one handle to its live profile (FxTwitter v2
+        ``/2/profile/{handle}``, bead data-processing-57g).
+
+        The profile's numeric ``id`` is the stable account anchor; the
+        handle is only today's spelling of it.  A 404 is a terminal
+        tombstone (renamed, deleted, or suspended): the handle resolves to
+        nothing TODAY, which never means the account is gone.
+        """
+        handle = handle.strip()
+        if not handle:
+            raise ValueError("profile handle must be a non-empty handle string")
+        payload = self._get_json(f"/2/profile/{handle}")
+        code = payload.get("code")
+        if code == 404:
+            message = payload.get("message") or "User not found"
+            raise ProviderUnavailable(message, reason="user_not_found", raw=payload)
+        if code != 200:
+            message = payload.get("message") or "unexpected profile response"
+            raise ProviderError(f"FxTwitter profile error: {message}", raw=payload)
+        user = payload.get("user")
+        if not isinstance(user, dict):
+            raise ProviderError("FxTwitter profile response has no user object", raw=payload)
+        account = _normalize_account(user)
+        if account is None:
+            raise ProviderError("FxTwitter profile has no stable account id", raw=payload)
+        return account
+
+    def _get_json(self, path: str) -> dict[str, Any]:
+        """GET one JSON payload under the shared retry/backoff policy."""
         response: httpx.Response | None = None
         for attempt in range(self._attempts):
             try:
-                response = self._client.get(f"/2/status/{post_id}")
+                response = self._client.get(path)
             except httpx.RequestError as error:
                 if attempt + 1 == self._attempts:
                     raise ProviderError(f"FxTwitter request failed: {error}") from error
@@ -127,12 +160,7 @@ class FxTwitterClient:
             ) from error
         if not isinstance(payload, dict):
             raise ProviderError("FxTwitter returned an unexpected response body")
-        if response.is_error and not isinstance(payload.get("status"), dict):
-            message = payload.get("message") or response.reason_phrase
-            raise ProviderError(
-                f"FxTwitter returned HTTP {response.status_code}: {message}", raw=payload
-            )
-        return normalize_fxtwitter(payload, expected_post_id=post_id)
+        return payload
 
 
 def normalize_fxtwitter(payload: dict[str, Any], *, expected_post_id: str) -> PostMetadata:

@@ -84,6 +84,10 @@ SOURCE_OPERATIONS: dict[str, frozenset[str]] = {
     "sankaku": REMOTE_OPERATIONS,
     "sharkgone": REMOTE_OPERATIONS,
     "pawchive": REMOTE_OPERATIONS,
+    # X runs through the FxTwitter client (bead data-processing-57g): the
+    # two operations its ledger honestly declares.  The shared SQL CHECK
+    # already admits them; the registry bounds what a run may claim.
+    "x": frozenset({"fetch_account", "fetch_post"}),
 }
 REMOTE_RUN_STATUSES = frozenset({"running", "complete", "paused", "failed"})
 REMOTE_OUTCOMES = frozenset(
@@ -104,9 +108,12 @@ BUDGET_BOUNDARIES = frozenset({"request", "page", "record", "time"})
 TAG_CATEGORIES = frozenset({"general", "artist", "copyright", "character", "meta", "unknown"})
 ATTRIBUTION_NAME_KINDS = frozenset({"primary", "alias", "other", "group"})
 # Origin kinds name what created a remote run; reprocess marks offline
-# replays of retained raw under a newer normalizer, and artist lead
-# promotion marks the operator-gated lead-to-entity fetch (yaa).
-LIBRARY_ORIGIN_KINDS = frozenset({"library_expansion", "reprocess", "artist_lead_promotion"})
+# replays of retained raw under a newer normalizer, artist lead promotion
+# marks the operator-gated lead-to-entity fetch (yaa), and X enrichment
+# marks the operator-gated FxTwitter re-enrichment passes (57g).
+LIBRARY_ORIGIN_KINDS = frozenset(
+    {"library_expansion", "reprocess", "artist_lead_promotion", "x_enrichment"}
+)
 _SECRET_IDENTITY_MARKERS = (
     "access_token=",
     "refresh_token=",

@@ -99,7 +99,12 @@ def test_source_operation_registry_covers_the_adapter_vocabulary() -> None:
         "safebooru",
         "sankaku",
         "sharkgone",
+        # X runs through the FxTwitter client (bead data-processing-57g):
+        # bounded to the two operations its ledger honestly declares.
+        "x",
     }
+    # X declares a subset (fetch_account, fetch_post); the union still
+    # covers the adapter vocabulary.
     assert set().union(*SOURCE_OPERATIONS.values()) == {
         operation.value for operation in AdapterOperation
     }

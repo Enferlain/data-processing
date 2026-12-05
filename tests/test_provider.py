@@ -121,3 +121,80 @@ def test_preserves_tombstone_reason():
 
     assert raised.value.reason == "deleted"
     assert raised.value.raw == payload
+
+
+def _profile_client(handler):
+    import httpx
+
+    from x_likes.provider import FxTwitterClient
+
+    return FxTwitterClient(
+        client=httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="https://api.fxtwitter.com"
+        ),
+        attempts=1,
+    )
+
+
+def test_fetch_profile_normalizes_user_object():
+    payload = {
+        "code": 200,
+        "message": "OK",
+        "user": {
+            "id": "1385825855339962369",
+            "screen_name": "d_rex_too",
+            "name": "d-rex",
+            "description": "art things",
+            "url": "https://x.com/d_rex_too",
+            "website": {
+                "url": "https://bsky.app/profile/d-rex.bsky.social",
+                "display_url": "bsky.app/profile/d-rex…",
+            },
+            "followers": 1200,
+            "following": 90,
+            "verification": {"verified": False},
+        },
+    }
+
+    def handler(request: object) -> object:
+        import httpx as _httpx
+
+        assert str(request.url.path) == "/2/profile/d_rex_too"
+        return _httpx.Response(200, json=payload)
+
+    account = _profile_client(handler).fetch_profile("d_rex_too")
+
+    assert account.account_id == "1385825855339962369"
+    assert account.handle == "d_rex_too"
+    assert account.display_name == "d-rex"
+    assert account.website_url == "https://bsky.app/profile/d-rex.bsky.social"
+    assert account.followers == 1200
+    # The complete original response stays retained for reprocessing.
+    assert account.raw == payload["user"]
+
+
+def test_fetch_profile_404_is_a_tombstone_with_raw_retained():
+    import httpx
+
+    def handler(request: object) -> object:
+        return httpx.Response(404, json={"code": 404, "message": "User not found"})
+
+    with pytest.raises(ProviderUnavailable) as error:
+        _profile_client(handler).fetch_profile("D_rex_art")
+    assert error.value.reason == "user_not_found"
+    assert error.value.raw == {"code": 404, "message": "User not found"}
+
+
+def test_fetch_profile_rejects_payloads_without_a_stable_id():
+    import httpx
+
+    def handler(request: object) -> object:
+        return httpx.Response(200, json={"code": 200, "user": {"screen_name": "noid"}})
+
+    with pytest.raises(ProviderError, match="no stable account id"):
+        _profile_client(handler).fetch_profile("noid")
+
+
+def test_fetch_profile_rejects_empty_handles():
+    with pytest.raises(ValueError, match="non-empty"):
+        _profile_client(lambda request: None).fetch_profile("  ")

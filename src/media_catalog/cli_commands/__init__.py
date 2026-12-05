@@ -21,6 +21,7 @@ from media_catalog.cli_commands import (
     metadata,
     relationships,
     tags,
+    x_enrichment,
 )
 
 # Registration order is the help-output order; keep it stable.
@@ -29,6 +30,7 @@ FAMILIES = (
     discovery,
     dossier,
     ingest,
+    x_enrichment,
     media,
     metadata,
     lookup,
@@ -55,4 +57,5 @@ __all__ = [
     "metadata",
     "relationships",
     "tags",
+    "x_enrichment",
 ]

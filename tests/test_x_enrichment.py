@@ -1,0 +1,679 @@
+"""X identity acquisition tests (bead data-processing-57g): bounded
+re-enrichment through the account's own posts, and profile-claim
+resolution with reciprocal-link extraction.
+
+Invariants under test: the live author's stable id is VERIFIED before
+anything is retained; tombstones fall back within the per-author cap and
+never touch availability; budgets gate requests while the plan is fully
+counted; re-runs are no-ops (digest idempotence); a changed handle adds
+exactly one new snapshot row; route-path claims never reach the network;
+resolved claims never bind a platform reference; and a claim 404 keeps the
+claim unilateral.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import inserted_id
+from media_catalog.remote_sync.x_enrichment import (
+    enrich_x_accounts,
+    resolve_x_profile_claims,
+)
+from x_likes.provider import (
+    AccountMetadata,
+    PostMetadata,
+    ProviderError,
+    ProviderUnavailable,
+)
+
+NOW = "2026-01-01T00:00:00Z"
+
+
+class _StubClient:
+    """Duck-typed FxTwitter client: canned statuses and profiles."""
+
+    def __init__(
+        self,
+        statuses: dict[str, PostMetadata | ProviderUnavailable | ProviderError],
+        profiles: dict[str, AccountMetadata | ProviderUnavailable | ProviderError],
+    ) -> None:
+        self._statuses = statuses
+        self._profiles = profiles
+        self.fetched_statuses: list[str] = []
+        self.fetched_profiles: list[str] = []
+
+    def fetch(self, post_id: str) -> PostMetadata:
+        self.fetched_statuses.append(post_id)
+        result = self._statuses[post_id]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def fetch_profile(self, handle: str) -> AccountMetadata:
+        self.fetched_profiles.append(handle)
+        result = self._profiles[handle.casefold()]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def _author(account_id: str, handle: str | None, **overrides: Any) -> AccountMetadata:
+    fields: dict[str, Any] = {
+        "account_id": account_id,
+        "handle": handle,
+        "display_name": "Some Name",
+        "bio": "bio",
+        "profile_url": f"https://x.com/{handle}" if handle else None,
+        "avatar_url": None,
+        "banner_url": None,
+        "location": None,
+        "website_url": None,
+        "followers": 10,
+        "following": 5,
+        "verified": None,
+        "verification_type": None,
+        "raw": {"id": account_id, "screen_name": handle},
+    }
+    fields.update(overrides)
+    return AccountMetadata(**fields)
+
+
+def _status(post_id: str, author: AccountMetadata) -> PostMetadata:
+    return PostMetadata(
+        post_id=post_id,
+        post_url=f"https://x.com/i/status/{post_id}",
+        text=None,
+        account=author,
+        created_at=None,
+        images=(),
+        raw={"status": {"id": post_id}},
+    )
+
+
+def _platform_id(connection: sqlite3.Connection) -> int:
+    return int(
+        connection.execute("SELECT platform_id FROM platforms WHERE platform_key = 'x'").fetchone()[
+            0
+        ]
+    )
+
+
+def _seed_account(connection: sqlite3.Connection, native_id: str) -> int:
+    cursor = connection.execute(
+        """INSERT INTO accounts (platform_id, native_account_id, first_seen_at,
+                                  last_seen_at)
+           VALUES (?, ?, ?, ?)""",
+        (_platform_id(connection), native_id, NOW, NOW),
+    )
+    return inserted_id(cursor)
+
+
+def _seed_post(connection: sqlite3.Connection, native_id: str, account_id: int) -> int:
+    cursor = connection.execute(
+        """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?)""",
+        (_platform_id(connection), native_id, NOW, NOW),
+    )
+    post_id = inserted_id(cursor)
+    connection.execute(
+        "INSERT INTO post_participants (post_id, account_id, role, review_state)"
+        " VALUES (?, ?, 'author', 'observed')",
+        (post_id, account_id),
+    )
+    return post_id
+
+
+def _seed_claim(connection: sqlite3.Connection, url: str, entity_id: int = 1) -> None:
+    connection.execute(
+        """INSERT OR IGNORE INTO attribution_entities
+               (platform_id, provider_attribution_id, adapter_version,
+                availability, first_seen_at, last_seen_at)
+           VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
+                   ?, 'adapter-v1', 'available', ?, ?)""",
+        (f"e:{entity_id}", NOW, NOW),
+    )
+    # The URL references the catalog entity id (a fresh catalog assigns 1..N
+    # in insertion order, so the requested ids are the real ones).
+    connection.execute(
+        "INSERT INTO attribution_urls (attribution_entity_id, url, observed_at) VALUES (?, ?, ?)",
+        (entity_id, url, NOW),
+    )
+
+
+def _catalog(tmp_path: Path) -> Path:
+    path = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(path):
+        pass
+    return path
+
+
+def _snapshots(connection: sqlite3.Connection, account_id: int) -> list[sqlite3.Row]:
+    return connection.execute(
+        "SELECT handle, observed_at FROM account_snapshots WHERE account_id = ?"
+        " ORDER BY account_snapshot_id",
+        (account_id,),
+    ).fetchall()
+
+
+def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+def test_enrichment_binds_current_handle_by_verified_stable_id(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={"500": _status("500", _author("1001", "current_handle"))},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert report["planned_accounts"] == 1
+        assert report["outcomes"]["enriched"] == 1
+        assert report["unique_accounts_enriched"] == 1
+        assert report["requests_used"] == 1
+        assert report["stopped_reason"] is None
+        rows = _snapshots(connection, account_id)
+        assert len(rows) == 1
+        assert rows[0]["handle"] == "current_handle"
+        # The run + request + raw ledgers recorded the fetch.
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM remote_runs WHERE origin_kind = 'x_enrichment'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert connection.execute("SELECT COUNT(*) FROM remote_requests").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM raw_observations").fetchone()[0] == 1
+
+
+def test_stable_id_mismatch_retains_nothing_against_the_account(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            # The live author is a DIFFERENT account: never written here.
+            statuses={"500": _status("500", _author("9999", "someone_else"))},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["stable_id_mismatch"] == 1
+        assert _snapshots(connection, account_id) == []
+        # The anomaly raw is retained as evidence, nothing else.
+        assert connection.execute("SELECT COUNT(*) FROM raw_observations").fetchone()[0] == 1
+
+
+def test_tombstone_falls_back_within_the_per_author_cap(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        # Snowflake DESC order: the newer post is fetched first.
+        _seed_post(connection, "600", account_id)
+        _seed_post(connection, "500", account_id)
+        _seed_post(connection, "400", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={
+                "600": ProviderUnavailable("Post is deleted", reason="deleted", raw={}),
+                "500": _status("500", _author("1001", "current_handle")),
+            },
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert client.fetched_statuses == ["600", "500"]
+        assert report["outcomes"]["enriched"] == 1
+        assert report["fallback_requests"] == 1
+        assert _snapshots(connection, account_id)[0]["handle"] == "current_handle"
+
+
+def test_tombstone_exhaustion_is_counted_and_availability_untouched(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={"500": ProviderUnavailable("Post is deleted", reason="deleted", raw={})},
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["tombstone_exhausted"] == 1
+        assert _snapshots(connection, account_id) == []
+        availability = str(
+            connection.execute(
+                "SELECT availability FROM accounts WHERE account_id = ?", (account_id,)
+            ).fetchone()[0]
+        )
+        assert availability == "available"  # tombstones never touch it
+
+
+def test_request_budget_stops_with_the_plan_fully_counted(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        for index in range(5):
+            account_id = _seed_account(connection, str(1000 + index))
+            _seed_post(connection, str(500 + index), account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={
+                str(500 + index): _status(str(500 + index), _author(str(1000 + index), f"h{index}"))
+                for index in range(5)
+            },
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, max_requests=2, sleep=_no_sleep)
+
+        assert report["planned_accounts"] == 5  # the FULL plan is measured
+        assert report["requests_used"] == 2
+        assert report["stopped_reason"] == "request budget reached"
+        assert report["remaining_accounts"] == 3
+        assert report["outcomes"]["enriched"] == 2
+
+
+def test_rerun_is_a_no_op_for_unchanged_profiles(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={"500": _status("500", _author("1001", "current_handle"))},
+            profiles={},
+        )
+        first = enrich_x_accounts(database, client, sleep=_no_sleep)
+        second = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert first["outcomes"]["enriched"] == 1
+        # The handled author leaves the plan entirely: no redundant request.
+        assert second["planned_accounts"] == 0
+        assert second["requests_used"] == 0
+        assert len(_snapshots(connection, account_id)) == 1
+
+
+def test_claim_resolution_materializes_and_extracts_reciprocal_links(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/d_rex_too", entity_id=1)
+        # Route paths never reach the network; a second claim of the same
+        # handle dedupes case-insensitively.
+        _seed_claim(connection, "https://x.com/i/user/123", entity_id=1)
+        _seed_claim(connection, "https://twitter.com/D_REX_TOO", entity_id=1)
+        connection.commit()
+
+        profile = _author(
+            "1385825855339962369",
+            "d_rex_too",
+            website_url="https://bsky.app/profile/d-rex.bsky.social",
+            raw={
+                "id": "1385825855339962369",
+                "screen_name": "d_rex_too",
+                "raw_description": {
+                    "text": "https://t.co/xyz",
+                    "facets": [
+                        {
+                            "type": "url",
+                            "original": "https://t.co/xyz",
+                            "replacement": "https://drex.example.com",
+                        }
+                    ],
+                },
+            },
+        )
+        client = _StubClient(statuses={}, profiles={"d_rex_too": profile})
+        report = resolve_x_profile_claims(database, client, sleep=_no_sleep)
+
+        assert client.fetched_profiles == ["d_rex_too"]  # deduped once
+        assert report["claims_total"] == 1
+        assert report["outcomes"]["resolved"] == 1
+        # The account materialized under its stable id with today's handle.
+        row = connection.execute(
+            "SELECT a.account_id, s.handle FROM accounts a"
+            " JOIN account_snapshots s USING(account_id)"
+            " JOIN platforms p ON p.platform_id = a.platform_id"
+            " WHERE p.platform_key = 'x' AND a.native_account_id = ?",
+            ("1385825855339962369",),
+        ).fetchone()
+        assert row is not None
+        assert row["handle"] == "d_rex_too"
+        # Both reciprocal links extracted with the claiming entity named.
+        assert report["extracted_links"][0]["links"] == [
+            "https://bsky.app/profile/d-rex.bsky.social",
+            "https://drex.example.com",
+        ]
+        assert report["extracted_links"][0]["claiming_entities"] == [1]
+        # Resolution binds NOTHING: no platform reference moved.
+        assert connection.execute("SELECT COUNT(*) FROM platform_references").fetchone()[0] == 0
+
+
+def test_claim_404_stays_unilateral(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/D_rex_art", entity_id=1)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={},
+            profiles={
+                "d_rex_art": ProviderUnavailable("User not found", reason="user_not_found", raw={})
+            },
+        )
+        report = resolve_x_profile_claims(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["tombstone_404"] == 1
+        # No account materialized, nothing bound, nothing extracted.
+        assert connection.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM platform_references").fetchone()[0] == 0
+        assert report["extracted_links"] == []
+
+
+def test_changed_handle_accumulates_exactly_one_new_snapshot(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/renamed_person", entity_id=1)
+        connection.commit()
+
+        before = _StubClient(
+            statuses={},
+            profiles={"renamed_person": _author("777", "old_handle")},
+        )
+        resolve_x_profile_claims(database, before, sleep=_no_sleep)
+
+        # The handle changed since the first observation: a NEW profile
+        # state, recorded as a new snapshot — history accumulates, it is
+        # never rewritten.
+        after = _StubClient(
+            statuses={},
+            profiles={"renamed_person": _author("777", "new_handle")},
+        )
+        report = resolve_x_profile_claims(database, after, sleep=_no_sleep)
+
+        assert report["outcomes"]["reobserved_unchanged"] == 0
+        account_id = int(
+            connection.execute(
+                "SELECT account_id FROM accounts WHERE native_account_id = '777'"
+            ).fetchone()[0]
+        )
+        rows = _snapshots(connection, account_id)
+        assert [row["handle"] for row in rows] == ["old_handle", "new_handle"]
+        # An unchanged re-observation stays a no-op.
+        again = resolve_x_profile_claims(database, after, sleep=_no_sleep)
+        assert again["outcomes"]["reobserved_unchanged"] == 1
+        assert len(_snapshots(connection, account_id)) == 2
+
+
+def test_claims_respect_the_claim_bound_with_full_totals(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        for index in range(3):
+            _seed_claim(connection, f"https://x.com/handle{index}", entity_id=index + 1)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={},
+            profiles={
+                f"handle{index}": _author(str(700 + index), f"handle{index}") for index in range(3)
+            },
+        )
+        report = resolve_x_profile_claims(database, client, max_claims=2, sleep=_no_sleep)
+
+        assert report["claims_total"] == 3  # full population counted
+        assert report["planned_claims"] == 2
+        assert report["remaining_claims"] == 1
+        assert report["stopped_reason"] == "claim limit reached"
+
+
+# ── reviewer-driven regressions (XEnrichmentReviewer, 2026-12-04) ───────
+
+
+def _seed_handle_reference(connection: sqlite3.Connection, handle: str) -> int:
+    """An unresolved handle-kind platform reference: the real-world shape
+    of a historical claim (d-rex's two live rows look exactly like this)."""
+    cursor = connection.execute(
+        """INSERT INTO platform_references
+               (platform_id, instance_host, object_kind, identifier_kind,
+                native_identifier, canonical_target_url, recognizer_name,
+                recognizer_version)
+           VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'x'),
+                   '', 'account', 'handle', ?, ?, 'x-account',
+                   'platform-recognizers-v1')""",
+        (handle.casefold(), f"https://x.com/{handle}"),
+    )
+    return inserted_id(cursor)
+
+
+def test_resolution_never_binds_an_unresolved_handle_reference(
+    tmp_path: Path,
+) -> None:
+    """The inviolable constraint, pinned non-tautologically: a REAL
+    unresolved handle reference exists, the claim resolves to a live
+    account today, and the reference's resolved_account_id stays NULL —
+    binding is a reviewed handle-bind decision, never a resolution side
+    effect."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/d_rex_too", entity_id=1)
+        reference_id = _seed_handle_reference(connection, "D_rex_too")
+        connection.commit()
+
+        profile = _author("1385825855339962369", "d_rex_too")
+        client = _StubClient(statuses={}, profiles={"d_rex_too": profile})
+        report = resolve_x_profile_claims(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["resolved"] == 1
+        bound = connection.execute(
+            "SELECT resolved_account_id FROM platform_references WHERE platform_reference_id = ?",
+            (reference_id,),
+        ).fetchone()
+        assert bound is not None
+        assert bound["resolved_account_id"] is None  # never silently bound
+
+
+def test_tombstone_fetches_record_run_request_and_raw(tmp_path: Path) -> None:
+    """Ledger honesty on the dead path (reviewer T4): a tombstoned fetch
+    still records its run, its request, AND its response raw — the reason
+    text a later reprocess or re-classification would need."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "1001")
+        _seed_post(connection, "500", account_id)
+        connection.commit()
+
+        client = _StubClient(
+            statuses={
+                "500": ProviderUnavailable(
+                    "Post is protected",
+                    reason="protected",
+                    raw={"code": 404, "message": "Post is protected"},
+                )
+            },
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["tombstone_exhausted"] == 1
+        # One run, one request, one raw — for a fetch that returned a
+        # tombstone payload.
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM remote_runs WHERE origin_kind = 'x_enrichment'"
+            ).fetchone()[0]
+            == 1
+        )
+        request = connection.execute("SELECT outcome FROM remote_requests").fetchone()
+        assert request["outcome"] == "unavailable"
+        raw_count = connection.execute("SELECT COUNT(*) FROM raw_observations").fetchone()[0]
+        assert raw_count == 1
+
+
+def test_transient_and_malformed_fetches_fail_their_runs(tmp_path: Path) -> None:
+    """The error paths (reviewer T2): transient provider failures and
+    author-less responses count as errors, fail their runs, and record
+    their payloads; a fully error-exhausted author stays in the residual
+    plan (it learned nothing — unlike tombstone exhaustion)."""
+    from x_likes.provider import PostMetadata as _PostMetadata
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        transient_account = _seed_account(connection, "2001")
+        _seed_post(connection, "700", transient_account)
+        malformed_account = _seed_account(connection, "2002")
+        _seed_post(connection, "800", malformed_account)
+        connection.commit()
+
+        malformed_status = _PostMetadata(
+            post_id="800",
+            post_url="https://x.com/i/status/800",
+            text=None,
+            account=None,  # author-less: malformed for the pass
+            created_at=None,
+            images=(),
+            raw={"code": 200, "status": {"id": "800"}},
+        )
+        client = _StubClient(
+            statuses={
+                "700": ProviderError("FxTwitter returned HTTP 503", raw={"code": 503}),
+                "800": malformed_status,
+            },
+            profiles={},
+        )
+        report = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["errors"] == 2
+        assert report["outcomes"]["errors_exhausted"] == 2
+        # Error-exhausted authors learned nothing: they stay residual.
+        assert report["remaining_accounts"] == 2
+        # Both runs failed honestly with their payloads retained.
+        statuses = [
+            str(row["status"]) for row in connection.execute("SELECT status FROM remote_runs")
+        ]
+        assert statuses == ["failed", "failed"]
+        assert connection.execute("SELECT COUNT(*) FROM raw_observations").fetchone()[0] == 2
+
+
+def test_verified_author_without_a_handle_never_fabricates_urls(
+    tmp_path: Path,
+) -> None:
+    """A profile with a stable id but no handle (reviewer finding 5): no
+    fabricated canonical_url, no duplicate state rows on re-runs."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        account_id = _seed_account(connection, "3001")
+        _seed_post(connection, "900", account_id)
+        connection.commit()
+
+        handleless = _author("3001", None)
+        client = _StubClient(statuses={"900": _status("900", handleless)}, profiles={})
+        first = enrich_x_accounts(database, client, sleep=_no_sleep)
+        second = enrich_x_accounts(database, client, sleep=_no_sleep)
+
+        assert first["outcomes"]["verified_no_handle"] == 1
+        assert first["outcomes"]["enriched"] == 0
+        # The account stays in the plan (a handle may appear later)...
+        assert second["planned_accounts"] == 1
+        # ...but re-observation of the same state adds no duplicate rows.
+        snapshots = connection.execute(
+            "SELECT COUNT(*) FROM account_snapshots WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()[0]
+        assert snapshots == 1
+        canonical = connection.execute(
+            "SELECT canonical_url FROM accounts WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()[0]
+        assert canonical is None  # never a fabricated URL
+
+
+def test_cli_dispatch_wires_budgets_to_the_right_pass(monkeypatch, tmp_path: Path) -> None:
+    """The CLI's explicit network authorization dispatches to the right
+    pass with its bound (reviewer T3): posts → max_requests, claims →
+    max_claims, both against a real catalog and the real client class."""
+    import argparse
+
+    import media_catalog.remote_sync.x_enrichment as service_module
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_posts(database, client, *, max_requests):
+        calls.append(("posts", {"max_requests": max_requests}))
+        return {"channel": "posts", "stopped_reason": None}
+
+    def fake_claims(database, client, *, max_claims):
+        calls.append(("claims", {"max_claims": max_claims}))
+        return {"channel": "claims", "stopped_reason": None}
+
+    # execute() lazy-imports the names, so patch the SOURCE module the
+    # import resolves from.
+    monkeypatch.setattr(service_module, "enrich_x_accounts", fake_posts)
+    monkeypatch.setattr(service_module, "resolve_x_profile_claims", fake_claims)
+
+    catalog = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(catalog):
+        pass
+
+    from media_catalog.cli_commands.x_enrichment import execute
+
+    posts_result = execute(
+        argparse.Namespace(
+            command="x-enrich",
+            x_enrich_command="posts",
+            catalog=catalog,
+            max_requests=7,
+            json=True,
+        )
+    )
+    assert posts_result["channel"] == "posts"
+
+    claims_result = execute(
+        argparse.Namespace(
+            command="x-enrich",
+            x_enrich_command="claims",
+            catalog=catalog,
+            max_claims=9,
+            json=True,
+        )
+    )
+    assert claims_result["channel"] == "claims"
+    assert calls == [
+        ("posts", {"max_requests": 7}),
+        ("claims", {"max_claims": 9}),
+    ]

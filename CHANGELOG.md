@@ -13,6 +13,62 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-05]
+
+### Added
+
+- **X identity acquisition through FxTwitter, unblocked from the legacy
+  archive (bead `data-processing-57g`, change `x-identity-acquisition`)**
+  — two operator-gated bounded passes, each invocation the explicit
+  network authorization, every fetch recorded under the new
+  `x_enrichment` remote-run origin (migration `0049`, the 0014 trigger
+  pattern; platform `x` registered in the operation registry for the two
+  operations it honestly declares): `catalog x-enrich posts` re-enrichs
+  existing X posts' authors through `/2/status` — the run row commits
+  before each network call, the live author's stable id is VERIFIED
+  against the account before anything is retained, tombstones fall back
+  within a per-author cap and never touch availability, and unchanged
+  re-observations write no duplicate state; `catalog x-enrich claims`
+  resolves the retained artist-URL handle claims through
+  `/2/profile/{handle}` — route paths never reach the network, 404s keep
+  claims unilateral, resolved profiles materialize the claimed account by
+  stable id and extract reciprocal links (website + description facets) as
+  cross-platform discovery evidence. Temporal semantics hold structurally:
+  every write is a today-observed snapshot bound by stable id, never by
+  handle; a reviewer pass over the full diff found two ledger-honesty
+  defects (raws dropped on failure paths; single-transaction crash risk)
+  and both were fixed with regression tests — failure fetches now retain
+  their payloads and fail their runs honestly, and each fetch commits its
+  run before the network and its request/raw/finish after. LIVE bounded
+  batch (198 requests total, public API, no credentials): the posts pass
+  enriched **94 accounts in 100 requests** (zero stable-id mismatches,
+  zero fabricated data, 1,746 remaining of 1,841 planned); the claims pass
+  resolved **43 of 98 distinct handle claims** with 55 honest 404
+  tombstones and zero errors — `d_rex_too` resolved to its stable id
+  carrying bsky/discord reciprocal links claimed by both d-rex entities,
+  `D_rex_art` correctly stays unilateral (renamed/deleted). 137 X accounts
+  now carry handles (was zero); the handle-resolution report classifies
+  the d_rex_too claim **historical** — the claim predates the first
+  observation, so current ownership corroborates nothing — and re-running
+  lexical matching produced **35 new entity-account candidates**, 41
+  pending total, including `attribution:13` (the d-rex entity ↔ its
+  recovered X account, exact-rung agreement between the retained danbooru
+  alias `d_rex_too` and the recovered handle). Account-seeded artist
+  discovery probes the artist indexes offline from the recovered profile
+  URLs. Nothing auto-confirmed; corpus-scale enrichment is gated on
+  operator review of this batch.
+
+### Removed
+
+- **`data-processing-ddw` closed (reconciled)** — the incremental
+  integration suite grew alongside each vertical slice as directed; the
+  final composed workflow test (`tests/test_artist_workflow_integration.py`)
+  runs the real service stack end-to-end (retention → lexical →
+  work-graph → reviewed confirmation → reversal → dossier) with
+  three-entry-point convergence and all seven scenario classes covered
+  across the workflow tests; the class-to-test mapping is recorded on the
+  bead.
+
 ## [2026-12-04]
 
 ### Added
