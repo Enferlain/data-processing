@@ -30,7 +30,42 @@ Rules:
   routes, identity membership, evidence provenance, dossier access, keyboard
   shortcuts). All decisions route through the existing `MatchReviewService`
   contracts with optimistic concurrency; pair labeling stays separate and
-  untouched. No implementation yet — awaiting operator authorization.
+  untouched. Authorized and applied the same day (below).
+- **Artist identity review shipped (change `add-artist-identity-review`,
+  epic `data-processing-29i`)** — the shared review-queue projection
+  (`media_catalog/projections/review_queue.py`, report-only): pending
+  attribution candidates grouped into underlying propositions (consolidated
+  candidate rows with their decision-path concurrency tokens), propositions
+  grouped by artist (keyed on confirmed identity when a member), evidence
+  classified by claim source and independence (directory claim vs account
+  self-claim vs lexical vs portfolio overlap, restatements counted), risk
+  flags (same-platform competition, cross-platform bridge, confirmed-identity
+  merge conflict, handle temporal uncertainty from targeted per-handle
+  corroboration), and representative ordering — `catalog review queue`
+  renders it as JSON with `--artist`/`--limit`/`--state` filters that
+  never re-sort. `catalog review ui` serves the browser review mode of the
+  localhost app: artist-grouped navigation with position indicator,
+  side-by-side subject/target panels (names, aliases, account handle/bio/
+  website, or claimed-handle corroboration), evidence provenance with
+  observation times, flag badges, representative artworks through the
+  shared read-only media routes, server-rendered artist dossier, and
+  keyboard shortcuts (j/k navigation, c/x/d decisions, o dossier);
+  confirm/reject/defer go through the existing `MatchReviewService`
+  contracts per consolidated row with the loaded generation/revision (a
+  stale row fails by name, the ledger stays per-row truthful), pair
+  labeling is untouched, and the media routes were extracted to one
+  shared read-only server function. LIVE against the catalog (818
+  propositions, 245 artist groups, 14 bridges, 751 temporal-uncertainty
+  flags): the queue renders, keyboard navigation and the dossier work
+  end-to-end in the browser. A live-session browser hang exposed a
+  single-threaded-server defect: a speculative preconnect socket with no
+  request data blocked the request readline forever; the identity-mode
+  handler now sets a socket timeout so stalled connections drop (the
+  latent identical pattern in the pair-labeling server was noted, not
+  changed). The single-threaded server also serializes remote-media
+  fetches behind page renders (the pair app's established behavior,
+  amplified by 8 artwork panes per page) — media-heavy propositions load
+  slowly; bounded per request.
 
 ## [2026-12-05]
 

@@ -20,6 +20,7 @@ from media_catalog.cli_commands import (
     media,
     metadata,
     relationships,
+    review,
     tags,
     x_enrichment,
 )
@@ -37,6 +38,7 @@ FAMILIES = (
     crosscheck,
     export,
     relationships,
+    review,
     tags,
     maintenance,
     library,
@@ -56,6 +58,7 @@ __all__ = [
     "media",
     "metadata",
     "relationships",
+    "review",
     "tags",
     "x_enrichment",
 ]
