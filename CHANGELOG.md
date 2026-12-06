@@ -65,7 +65,10 @@ Rules:
   changed). The single-threaded server also serializes remote-media
   fetches behind page renders (the pair app's established behavior,
   amplified by 8 artwork panes per page) — media-heavy propositions load
-  slowly; bounded per request.
+  slowly; bounded per request. The change is archived
+  (`2026-12-06-add-artist-identity-review`) with both capability specs
+  synced to the main specs (`artist-identity-review-queue` 7
+  requirements, `artist-identity-review-ui` 9 requirements).
 
 ## [2026-12-05]
 
