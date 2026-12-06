@@ -255,13 +255,23 @@ _STYLE = """
  .art-title { padding: 8px 16px 0 16px; font-size: 13px; color: #8ab4f8; }
  .shared-line { padding: 4px 16px; font-size: 13px; color: #ccc; }
  .dossier h2 { font-size: 15px; color: #8ab4f8; margin: 16px 16px 4px 16px; }
- .dossier .section { padding: 4px 16px 8px 16px; font-size: 13px; color: #ccc; }
+ .statement { padding: 8px 16px 0 16px; font-size: 13px; color: #eee; }
+ .statement .row b { font-size: 14px; }
+ .legend { padding: 4px 16px; font-size: 12px; color: #9aa4b2; }
+ .reason { margin: 8px 16px; padding: 8px 12px; background: #3a2a12; color: #fde68a;
+           border: 1px solid #a16207; border-radius: 6px; font-size: 13px; }
 """
 
 _KEY_HANDLER = """
 <script>
 function decide(decision) {{
   var bar = document.getElementById('status-bar');
+  if (decision === 'confirm' && !CONFIRMABLE) {{
+    bar.textContent = CONFIRM_REASON;
+    bar.className = 'status-bar error';
+    bar.style.display = 'block';
+    return;
+  }}
   var note = document.getElementById('note');
   var body = JSON.stringify({{
     proposition: PROPOSITION_INDEX,
@@ -274,7 +284,7 @@ function decide(decision) {{
     if (response.ok) {{
       window.location.href = decision === 'defer' ? '/next' : '/';
     }} else {{
-      bar.textContent = 'decision rejected: ' + (await response.text());
+      bar.textContent = await response.text();
       bar.className = 'status-bar error';
       bar.style.display = 'block';
     }}
@@ -320,7 +330,7 @@ def _identity_line(identity_ids: list[int]) -> str:
 
 def _subject_panel(proposition: dict[str, Any]) -> str:
     subject = proposition["subject"]
-    alias_line = ", ".join(subject["aliases"]) if subject["aliases"] else "—"
+    alias_line = _alias_line(subject)
     return (
         '<div class="panel"><h3>subject artist</h3>'
         f'<div class="row"><b>{_esc(subject["primary_name"])}</b>'
@@ -400,8 +410,108 @@ def _esc(value: str) -> str:
     return html.escape(str(value), quote=True)
 
 
+def _dedupe(names: list[str]) -> list[str]:
+    """Order-preserving case-insensitive dedupe — provider re-fetches retain
+    the same alias rows twice; the display shows each name once."""
+    seen: set[str] = set()
+    unique: list[str] = []
+    for name in names:
+        key = name.strip().casefold()
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(name)
+    return unique
+
+
 def _alias_line(target: dict[str, Any]) -> str:
-    return ", ".join(target["aliases"]) if target["aliases"] else "—"
+    aliases = _dedupe(target.get("aliases") or [])
+    return ", ".join(aliases) if aliases else "—"
+
+
+def _proposition_statement(proposition: dict[str, Any]) -> str:
+    """The proposition in one plain sentence, with what confirm would do —
+    the operator should never have to reconstruct the question from raw
+    field values."""
+    subject = proposition["subject"]["label"]
+    target = proposition["target"]
+    if target["kind"] == "account":
+        lead = (
+            f"{_esc(subject)} is claimed to be the {_esc(target['platform'])} account"
+            f" <b>{_esc(target['handle'] or '?')}</b>"
+            f" (account {target['account_id']})."
+        )
+        meaning = (
+            "Confirm records: this account IS this artist — it joins the identity"
+            " exactly like catalog match-review."
+        )
+    elif target["kind"] == "handle":
+        lead = (
+            f"{_esc(subject)} is claimed to own the {_esc(target.get('platform', '?'))}"
+            f" handle <b>{_esc(target.get('claimed_handle', '?'))}</b>"
+            f" (reference {target['reference_id']})."
+        )
+        meaning = (
+            "Confirm records the claim as reviewed — but a bare handle has no stable"
+            " account id, so it must be bound first (see the note below)."
+        )
+    else:
+        lead = f"{_esc(subject)} and {_esc(target['label'])} are claimed to be the same artist."
+        meaning = "Confirm records: both entries are one artist — it joins the identities."
+    return f'<div class="row"><b>{lead}</b></div><div class="row">{_esc(meaning)}</div>'
+
+
+def _flag_legend(proposition: dict[str, Any]) -> str:
+    flags = proposition["flags"]
+    parts = []
+    if flags["merge_conflict"]:
+        parts.append("merge conflict — both sides already belong to different confirmed identities")
+    if flags["same_platform_competition"]:
+        parts.append(
+            "same-platform competition — multiple artists on one platform claim this"
+            " target (a genuine conflict)"
+        )
+    if flags["cross_platform_bridge"]:
+        parts.append(
+            "cross-platform bridge — the same artist's pages on multiple platforms"
+            " claim this target (corroboration, not conflict)"
+        )
+    if flags["temporal_uncertainty"]:
+        parts.append(
+            "temporal uncertainty — no account is provably bound to this handle under"
+            " the claim's timeline (see corroboration)"
+        )
+    if not parts:
+        return ""
+    return f'<div class="legend">{" · ".join(_esc(part) for part in parts)}</div>'
+
+
+def _confirm_reason(proposition: dict[str, Any]) -> str:
+    """Why confirm cannot land on this proposition yet, and the reviewed
+    path that unblocks it (binding is a separate decision — never done
+    here)."""
+    target = proposition["target"]
+    if target.get("kind") != "handle":
+        return ""
+    account_id = target.get("corroborating_account_id")
+    reference_id = target["reference_id"]
+    if account_id is None:
+        return (
+            "No catalog account was ever observed holding this handle, so it cannot"
+            " be confirmed — reject it as a false claim, or defer it until evidence"
+            " appears."
+        )
+    reason = (
+        "Confirm requires a stable account: bind the handle first"
+        f" (catalog handle-bind {reference_id} --account {account_id} — a reviewed"
+        " decision backed by the temporal handle evidence), re-run discover-links,"
+        " then confirm. Reject and defer work now."
+    )
+    if target.get("classification") == "historical":
+        reason += (
+            " Note: the account acquired this handle only AFTER the claim was"
+            " observed (handle-reuse risk) — binding is your reviewed call."
+        )
+    return reason
 
 
 def _shared_works_line(shared_work_ids: list[int]) -> str:
@@ -429,14 +539,21 @@ def render_identity_page(
     match_refs = [row["match_ref"] for row in proposition["candidate_rows"]]
     import json
 
+    reason = _confirm_reason(proposition)
     keys = (
         _KEY_HANDLER.replace("PROPOSITION_INDEX", str(pos - 1))
         .replace("MATCH_REFS_JSON", json.dumps(match_refs))
+        .replace("CONFIRMABLE", "true" if proposition.get("confirmable", True) else "false")
+        .replace("CONFIRM_REASON", json.dumps(reason or ""))
         .replace("{{", "{")
         .replace("}}", "}")
     )
     shared = proposition["representative_posts"]["shared_work_ids"]
     shared_line = _shared_works_line(shared)
+    disabled = "" if proposition.get("confirmable", True) else " disabled"
+    restated_tail = (
+        f" · {proposition['restated_rows']} restated row(s)" if proposition["restated_rows"] else ""
+    )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>artist identity review</title>
 <style>{_STYLE}</style></head>
@@ -447,15 +564,17 @@ def render_identity_page(
 </header>
 <div class="group-line">artist group: {_esc(group_label)} — {group_count} proposition(s);
   candidate rows: {len(match_refs)}</div>
+<div class="statement">{_proposition_statement(proposition)}</div>
 {_flag_badges(proposition)}
+{_flag_legend(proposition)}
+{f'<div class="reason">{_esc(reason)}</div>' if reason else ""}
 <div class="panels">
 {_subject_panel(proposition)}
 {_target_panel(proposition)}
 </div>
 <div class="evidence">
 <h3>evidence provenance — {proposition["independent_directions"]} independent claim direction(s),
-  {proposition["distinct_sources"]} distinct source(s)
-  {f", {proposition['restated_rows']} restated row(s)" if proposition["restated_rows"] else ""}</h3>
+  {proposition["distinct_sources"]} distinct source(s){restated_tail}</h3>
 <table>{_evidence_rows(proposition)}</table>
 </div>
 <h3 class="art-title">representative artworks</h3>
@@ -468,7 +587,8 @@ def render_identity_page(
   <button onclick="navigate(-1)">prev <span class="key">k</span></button>
   <button onclick="navigate(1)">next <span class="key">j</span></button>
   <input type="text" id="note" placeholder="decision note (optional)">
-  <button class="hot" onclick="decide('confirm')">confirm <span class="key">c</span></button>
+  <button class="hot"{disabled} onclick="decide('confirm')" title="{_esc(reason)}">
+    confirm <span class="key">c</span></button>
   <button class="hot" onclick="decide('reject')">reject <span class="key">x</span></button>
   <button onclick="decide('defer')">defer <span class="key">d</span></button>
 </div>

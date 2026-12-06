@@ -391,6 +391,7 @@ def test_restating_rows_consolidate_into_one_proposition(tmp_path: Path) -> None
             assert row["review_revision"] == 0
         assert proposition["target"]["kind"] == "account"
         assert proposition["target"]["account_id"] == account
+        assert proposition["confirmable"] is True
 
 
 def test_identity_members_group_under_one_artist(tmp_path: Path) -> None:
@@ -471,6 +472,7 @@ def test_directory_claim_and_account_self_claim_are_independent_directions(tmp_p
         assert set(proposition["claim_sources"]) == {"directory_claim", "account_self_claim"}
         assert proposition["independent_directions"] == 2
         assert proposition["target"]["kind"] == "account"
+        assert proposition["confirmable"] is True
         assert proposition["target"]["handle"] == "artist_one"
         assert proposition["target"]["bio"] == "commissions open"
         assert proposition["subject"]["aliases"] == ["artist_alias"]
@@ -577,6 +579,7 @@ def test_merge_conflict_between_confirmed_identities_is_flagged(tmp_path: Path) 
         queue = build_review_queue(connection)
         proposition = queue["propositions"][0]
         assert proposition["target"]["kind"] == "entity"
+        assert proposition["confirmable"] is True
         assert proposition["flags"]["merge_conflict"] is True
 
 
@@ -615,6 +618,11 @@ def test_historical_handle_corroboration_flags_temporal_uncertainty(tmp_path: Pa
         assert proposition["target"]["kind"] == "handle"
         assert proposition["target"]["classification"] == "historical"
         assert proposition["flags"]["temporal_uncertainty"] is True
+        # A bare handle target cannot take the confirm decision (the service
+        # fail-closed rule), and the corroborating account is surfaced as
+        # the bind hint.
+        assert proposition["confirmable"] is False
+        assert proposition["target"]["corroborating_account_id"] == account
 
 
 def test_unilateral_handle_stays_flagged_as_uncertainty(tmp_path: Path) -> None:
@@ -630,6 +638,8 @@ def test_unilateral_handle_stays_flagged_as_uncertainty(tmp_path: Path) -> None:
         proposition = queue["propositions"][0]
         assert proposition["target"]["classification"] == "unilateral"
         assert proposition["flags"]["temporal_uncertainty"] is True
+        assert proposition["confirmable"] is False
+        assert proposition["target"]["corroborating_account_id"] is None
 
 
 # ── 1.4 ordering and read-only behavior ────────────────────────────────

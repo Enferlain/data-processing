@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 from test_review_queue import (
+    LATER,
     NOW,
     _catalog,
     _reference_observation,
@@ -175,6 +176,10 @@ def test_rendered_page_carries_flags_shortcuts_and_media_routes(tmp_path: Path) 
         assert page is not None
         # The conflict badge renders for the flagged head.
         assert "merge conflict" in page
+        # The plain-sentence proposition statement and the flag legend
+        # explain what is being decided and what each flag means.
+        assert "are claimed to be the same artist" in page
+        assert "both sides already belong to different confirmed identities" in page
         # Keyboard shortcuts are documented on the page.
         for key, action in (
             ("c", "confirm"),
@@ -196,6 +201,10 @@ def test_rendered_page_carries_flags_shortcuts_and_media_routes(tmp_path: Path) 
         assert "{{" not in page and "}}" not in page
         assert "function decide(" in page
         assert "attribution:" in page
+        # An entity-target proposition CAN take the confirm decision: the
+        # button is enabled and the JS guard is permissive.
+        assert 'class="hot" onclick="decide(\'confirm\')"' in page
+        assert "!true" in page
 
 
 def test_artwork_panes_reference_the_shared_media_routes(tmp_path: Path) -> None:
@@ -206,6 +215,77 @@ def test_artwork_panes_reference_the_shared_media_routes(tmp_path: Path) -> None
         page = state.page()
         assert page is not None
         assert "/remote-media/" in page
+
+
+def test_handle_target_disables_confirm_with_bind_hint(tmp_path: Path) -> None:
+    """A proposition claiming a handle that an account demonstrably holds
+    (historical corroboration): confirm cannot land on a bare handle — the
+    button is disabled and the reason names the reviewed unblock path
+    (bind, re-scan, then confirm) instead of inviting a rejected POST."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        run_id = _seed_discovery_run(connection)
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=LATER, handle="reused_handle")
+        reference = _seed_handle_reference(connection, "reused_handle")
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/reused_handle",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        obs = _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(
+            connection, subject, target_reference_id=reference, evidence_observations=[(obs, link)]
+        )
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        page = state.page()
+        assert page is not None
+        # The plain statement says what is claimed.
+        assert "is claimed to own the x handle" in page
+        # Confirm is disabled with the reviewed unblock path named.
+        assert 'class="hot" disabled onclick="decide(\'confirm\')"' in page
+        assert "catalog handle-bind" in page
+        assert f"--account {account}" in page
+        assert "re-run discover-links" in page
+        # The temporal legend explains the flag, and the JS guard is
+        # non-permissive for this target shape.
+        assert "no account is provably bound to this handle" in page
+        assert "!false" in page
+
+
+def test_dead_handle_disables_confirm_without_bind_hint(tmp_path: Path) -> None:
+    """A claim on a handle no account was ever observed holding: nothing to
+    bind, so the reason says reject or defer — never a silent confirm."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        reference = _seed_handle_reference(connection, "dead_handle")
+        _seed_candidate(connection, subject, target_reference_id=reference)
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        page = state.page()
+        assert page is not None
+        assert 'class="hot" disabled onclick="decide(\'confirm\')"' in page
+        assert "No catalog account was ever observed holding this handle" in page
+        assert "catalog handle-bind" not in page
+        assert "!false" in page
 
 
 # ── 3.3 server routes ──────────────────────────────────────────────────

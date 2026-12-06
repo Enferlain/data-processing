@@ -138,7 +138,11 @@ class _EntityIndex:
             if row["name_kind"] == "primary":
                 self._primary_names.setdefault(entity, name)
             else:
-                self._aliases.setdefault(entity, []).append(name)
+                aliases = self._aliases.setdefault(entity, [])
+                # Provider re-fetches retain the same alias row twice; the
+                # review surfaces show each name once (order preserved).
+                if name.casefold() not in {a.casefold() for a in aliases}:
+                    aliases.append(name)
         self._platforms: dict[int, str] = {
             int(row["attribution_entity_id"]): str(row["platform_key"])
             for row in connection.execute(
@@ -201,7 +205,8 @@ class _HandleCorroboration:
         if cached is not None:
             return cached
         reference = self.connection.execute(
-            """SELECT pr.platform_id, pr.native_identifier, p.platform_key
+            """SELECT pr.platform_id, pr.native_identifier, p.platform_key,
+                      pr.identifier_kind
                  FROM platform_references pr JOIN platforms p USING(platform_id)
                 WHERE pr.platform_reference_id = ?""",
             (platform_reference_id,),
@@ -211,17 +216,22 @@ class _HandleCorroboration:
                 "classification": "unknown",
                 "first_observed_at": None,
                 "claim_observed_at": None,
+                "corroborating_account_id": None,
+                "identifier_kind": None,
             }
         else:
-            first = self.connection.execute(
-                """SELECT MIN(s.observed_at)
+            first_snapshot = self.connection.execute(
+                """SELECT s.account_id, s.observed_at
                      FROM account_snapshots s
                      JOIN accounts a USING(account_id)
                     WHERE a.platform_id = ?
                       AND s.handle IS NOT NULL
-                      AND lower(s.handle) = lower(?)""",
+                      AND lower(s.handle) = lower(?)
+                    ORDER BY s.observed_at ASC, s.account_snapshot_id ASC
+                    LIMIT 1""",
                 (int(reference["platform_id"]), str(reference["native_identifier"])),
-            ).fetchone()[0]
+            ).fetchone()
+            first = first_snapshot["observed_at"] if first_snapshot is not None else None
             claim = self.connection.execute(
                 """SELECT MIN(lo.observed_at)
                      FROM link_observations lo
@@ -233,8 +243,12 @@ class _HandleCorroboration:
             result = {
                 "claimed_handle": str(reference["native_identifier"]),
                 "platform": str(reference["platform_key"]),
+                "identifier_kind": str(reference["identifier_kind"]),
                 "first_observed_at": first,
                 "claim_observed_at": claim,
+                "corroborating_account_id": (
+                    int(first_snapshot["account_id"]) if first_snapshot is not None else None
+                ),
                 "classification": _classify_corroboration(first, claim),
             }
         self._cache[int(platform_reference_id)] = result
@@ -250,6 +264,20 @@ def _classify_corroboration(first_observed: str | None, claim_observed: str | No
     if claim_observed is None or first_observed > claim_observed:
         return "historical"
     return "temporal"
+
+
+def _confirmable(target: dict[str, Any]) -> bool:
+    """Whether the reviewed confirm decision can land on a proposition of
+    this target shape under the existing candidate review contracts:
+    entity and account targets anchor a stable identity member directly,
+    and a stable-id reference is materialized into its account at confirm
+    time.  A bare HANDLE reference is not confirmable — identity membership
+    requires a stable account id, and binding a handle to one is the
+    separate reviewed handle-bind decision (after which a link re-scan
+    upgrades the candidate to its account target)."""
+    if target.get("kind") in {"account", "entity"}:
+        return True
+    return target.get("identifier_kind") == "stable_id"
 
 
 def _build_proposition(
@@ -313,6 +341,7 @@ def _build_proposition(
         "lexical": "lexical_name" in evidence_kinds,
         "portfolio_overlap": "artist_pair_lineage" in evidence_kinds,
         "name_match": name_match,
+        "confirmable": _confirmable(target),
         "flags": {
             "merge_conflict": bool(
                 subject_identities and target_identities and subject_identities != target_identities

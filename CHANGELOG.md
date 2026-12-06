@@ -70,6 +70,32 @@ Rules:
   synced to the main specs (`artist-identity-review-queue` 7
   requirements, `artist-identity-review-ui` 9 requirements).
 
+### Fixed
+
+- **Review UI operator-session fixes (first live use of the artist
+  identity review mode)** — confirming a proposition whose target is a
+  bare handle reference was always going to fail closed (identity
+  membership requires a stable account id), but the page still offered
+  the button; the projection now computes a `confirmable` field per
+  proposition (handle-reference targets are not confirmable; account,
+  entity, and stable-id-reference targets are) and the page disables
+  confirm with the reviewed unblock path named: for a handle an account
+  demonstrably holds, the exact `catalog handle-bind <ref> --account
+  <id>` command with the corroborating account id (plus the
+  handle-reuse caveat when the corroboration is historical); for a dead
+  handle, "reject or defer" — the keyboard guard shows the same reason
+  without a POST. The page also now opens with a plain-sentence
+  proposition statement and a one-line legend explaining each flag
+  (bridge = corroboration, not conflict), alias lists are deduplicated
+  (provider re-fetches retained the same names twice — also fixed in the
+  CLI JSON), the restated-rows separator no longer renders a stray comma,
+  and decision-rejection errors are shown verbatim instead of with a
+  doubled prefix. Verified live against the catalog on the d-rex group:
+  the dead `D_rex_art` page shows the reject/defer reason, the
+  `d_rex_too` page shows `handle-bind 3205 --account 4147` with the
+  reuse note, keyboard `c` surfaces the reason with zero requests and
+  zero ledger writes.
+
 ## [2026-12-05]
 
 ### Added
