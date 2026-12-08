@@ -12,6 +12,9 @@ from pathlib import Path
 import httpx
 import pytest
 from test_review_queue import (
+    AUG,
+    JAN,
+    JUN,
     LATER,
     NOW,
     _catalog,
@@ -23,6 +26,7 @@ from test_review_queue import (
     _seed_handle_reference,
     _seed_identity,
     _seed_link_observation,
+    _seed_post,
     _seed_snapshot,
 )
 
@@ -920,3 +924,174 @@ def test_stable_id_reference_renders_ready_to_confirm_without_bind_panel(
         assert "unresolvable today" not in page
         assert "BIND_REFERENCE_ID" not in page  # substitutions intact
         assert "'b' && false" in page  # the bind shortcut is gated off
+
+
+# ── operator follow-up round 3: circularity, bind impact, deferral ───
+
+
+def _historical_two_claim_catalog(tmp_path: Path) -> tuple[Path, int, int]:
+    """Two artist entities claim one x handle; account 900 held it in
+    January and renamed away in June, and the directory claim was observed
+    in August — HISTORICAL corroboration, the exact shape the bind panel
+    must not overstate.  Returns (catalog, reference_id, account_id)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        first = _seed_entity(connection, "danbooru", "d:1", "hist_first", [])
+        second = _seed_entity(connection, "e621", "e:1", "hist_second", [])
+        run_id = _seed_discovery_run(connection)
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=JAN, handle="histhandle")
+        _seed_snapshot(connection, account, observed_at=JUN, handle="renamed_now")
+        reference = _seed_handle_reference(connection, "histhandle")
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/histhandle",
+            observed_at=AUG,
+            subject_attribution_id=first,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=AUG,
+            subject_attribution_id=first,
+        )
+        _seed_candidate(
+            connection, first, target_reference_id=reference, evidence_observations=[(obs, link)]
+        )
+        _seed_candidate(connection, second, target_reference_id=reference)
+        connection.commit()
+    return catalog, reference, account
+
+
+def test_bind_panel_discloses_historical_honesty_and_reference_wide_impact(
+    tmp_path: Path,
+) -> None:
+    """Round 3, finding 2: the bind panel shows the OTHER pending claim the
+    bind retargets (the decision is reference-wide) and states that
+    historical agreement is not proven ownership at claim time — the same
+    window policy the binding service enforces."""
+    catalog, _reference, _account = _historical_two_claim_catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        page = state.page()
+        assert page is not None
+        assert "bind approval" in page
+        assert "historical agreement is not proven ownership at claim time" in page
+        assert "this bind also retargets the other pending claim(s)" in page
+        assert "hist_second@e621" in page  # the other claiming artist
+        # The evidence table shows the rename the window policy derived.
+        assert "renamed" in page or "(now: renamed_now)" in page
+
+
+def test_bound_handle_artwork_renders_as_inferred_not_confirmed(tmp_path: Path) -> None:
+    """Round 3, finding 1: the subject's grid shows only confirmed
+    attribution; artwork from an account the subject's claimed handle
+    resolved to renders in a clearly labeled INFERRED section and never
+    leaks into the subject's confirmed count or shared works."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "inferred_artist", [])
+        proposed = _seed_account(connection, "x", "901")
+        bound = _seed_account(connection, "x", "900")
+        _seed_post(connection, "x", "p-bound", bound)
+        _seed_post(connection, "x", "p-proposed", proposed)
+        reference = _seed_handle_reference(connection, "inferred_handle", resolved_account_id=bound)
+        run_id = _seed_discovery_run(connection)
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/inferred_handle",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(
+            connection,
+            subject,
+            target_account_id=proposed,
+            target_reference_id=reference,
+            evidence_observations=[(obs, link)],
+        )
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        page = state.page()
+        assert page is not None
+        assert "subject works — 0 post(s) attributed" in page
+        assert "no known artwork through confirmed attribution" in page
+        assert "inferred through bound handles — not confirmed membership: 1 post(s)" in page
+        # The proposed target stays the target side; no shared works.
+        assert "target works — 1 post(s) attributed" in page
+        assert "no shared works found" in page
+
+
+def test_deferred_proposition_leaves_the_default_view_until_revisited(tmp_path: Path) -> None:
+    """Round 3, finding 4: after a defer, the proposition leaves ordinary
+    review (default and lane views) and returns through the deferred
+    view; the queue-empty page points the operator there; materially new
+    evidence (generation advanced) re-admits it to ordinary review."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        keep = _seed_entity(connection, "danbooru", "d:1", "keep_artist", [])
+        keep_reference = _seed_handle_reference(connection, "keep_handle")
+        gone_reference = _seed_handle_reference(connection, "gone_handle")
+        _seed_candidate(connection, keep, target_reference_id=keep_reference)
+        gone_candidate = _seed_candidate(connection, keep, target_reference_id=gone_reference)
+        connection.commit()
+
+        MatchReviewService(database).review(f"attribution:{gone_candidate}", "pending")
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        page = state.page()
+        assert page is not None
+        assert "keep_artist" in page
+        assert "gone_handle" not in page  # not even as a related-proposition link
+        assert "also pending" not in page
+        assert "1 / 1 visible" in page
+
+        # An empty lane view points to the deferred propositions.
+        state.set_view("confirmable", deferred_only=False)
+        page = state.page()
+        assert page is not None
+        assert "1 proposition(s) you deferred are waiting in the deferred view" in page
+
+        # Lane views hide it too — not even as a related-proposition link.
+        state.set_view("unresolved", deferred_only=False)
+        page = state.page()
+        assert page is not None
+        assert "gone_handle" not in page
+
+        # The deferred view is the way back.
+        state.set_view(None, deferred_only=True)
+        page = state.page()
+        assert page is not None
+        assert "gone_handle" in page
+        assert "previously deferred" in page
+
+        # Materially new evidence re-admits it to ordinary review.
+        state.set_view(None, deferred_only=False)
+        connection.execute(
+            "UPDATE attribution_match_candidates SET evidence_generation = 2"
+            " WHERE attribution_candidate_id = ?",
+            (gone_candidate,),
+        )
+        connection.commit()
+        state.refresh()
+        assert state.queue["totals"]["deferred"] == 0
+        assert state.queue["totals"]["by_lane"]["unresolved"] == 2

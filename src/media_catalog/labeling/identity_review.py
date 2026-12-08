@@ -112,7 +112,16 @@ class IdentityReviewState:
         for index, proposition in enumerate(propositions):
             if self.lane is not None and proposition["lane"] != self.lane:
                 continue
-            if self.deferred_only and not proposition["deferred"]:
+            if self.deferred_only:
+                # The deferred view: only previously deferred propositions.
+                if not proposition["deferred"]:
+                    continue
+            elif proposition["deferred"]:
+                # Ordinary active review hides deferred propositions
+                # (operator follow-up round 3, finding 4): a defer is a
+                # revisit-later — the proposition returns only through
+                # this view or when materially new evidence (its
+                # generation advanced) clears the deferral.
                 continue
             visible.append((index, proposition))
         return visible
@@ -190,13 +199,16 @@ class IdentityReviewState:
     def related_in_group(self, proposition: dict[str, Any]) -> list[dict[str, Any]]:
         """Other propositions of the same artist group (bounded) — the
         operator sees what else this artist is claimed against without
-        leaving the page."""
+        leaving the page.  Deferred propositions left ordinary review
+        (round 3, finding 4): they return through the deferred view, so
+        the ordinary context line lists only active siblings; from a
+        deferred page the links still point back into active review."""
         group = self.group_of(proposition)
         if group is None:
             return []
         related = []
         for index, other in enumerate(self.queue["propositions"]):
-            if index == self.cursor:
+            if index == self.cursor or other["deferred"]:
                 continue
             if tuple(group["key"]) == (
                 ("identity", *other["subject"]["identity_ids"])
@@ -225,14 +237,17 @@ class IdentityReviewState:
             return render_identity_queue_empty(
                 self.queue["totals"], self.lane, deferred_only=self.deferred_only
             )
+        posts = proposition["representative_posts"]
         pos, visible_total = self._visible_position()
         return render_identity_page(
             proposition,
             queue=self.queue,
             lane=self.lane,
             deferred_only=self.deferred_only,
-            subject_art=self._artwork_views(proposition["representative_posts"]["subject"]),
-            target_art=self._artwork_views(proposition["representative_posts"]["target"]),
+            subject_art=self._artwork_views(posts["subject"]),
+            target_art=self._artwork_views(posts["target"]),
+            subject_inferred_art=self._artwork_views(posts.get("subject_inferred") or []),
+            target_inferred_art=self._artwork_views(posts.get("target_inferred") or []),
             pos=pos,
             visible_total=visible_total,
             queue_index=self.cursor,
@@ -754,6 +769,40 @@ def _bind_panel(proposition: dict[str, Any]) -> str:
             f"<td>{_esc(window)}{rename}</td>"
             "</tr>"
         )
+    # Pre-bind disclosure (operator follow-up round 3, finding 2): the
+    # retargeting is reference-wide — list every other pending claim on
+    # this reference the bind will also retarget.
+    impact_rows = []
+    for entry in proposition.get("bind_impact") or []:
+        impact_rows.append(
+            f"<tr><td>{_esc(entry['label'])}</td><td>{_esc(entry['lane'])}</td></tr>"
+        )
+    impact_html = ""
+    if impact_rows:
+        impact_html = (
+            "<div><b>this bind also retargets the other pending claim(s) on"
+            " reference "
+            f"{target['reference_id']}:</b></div>"
+            "<table>"
+            "<tr><td>claiming artist</td><td>lane</td></tr>" + "".join(impact_rows) + "</table>"
+        )
+    # Historical honesty (operator follow-up round 3, finding 2): the
+    # binding service and the review projection share the canonical
+    # windows, but a window OUTSIDE the claim proves the account held the
+    # handle at another time — never proven ownership at claim time.
+    historical = any(
+        candidate.get("corroboration") == "historical"
+        for candidate in (target.get("candidates") or [])
+    )
+    temporal_note = (
+        "<div><b>historical agreement is not proven ownership at claim"
+        " time</b> — this account held the handle outside the claim's"
+        " observation window (renamed away, or acquired later).  The bind"
+        " records the reviewed judgment that the handle IS this account,"
+        " not that it was this account when the claim was made.</div>"
+        if historical
+        else ""
+    )
     return (
         '<div class="bind">'
         "<b>bind approval — temporal evidence</b>"
@@ -761,7 +810,9 @@ def _bind_panel(proposition: dict[str, Any]) -> str:
         "<tr><td>candidate</td><td>corroboration</td><td>handle window on the account</td></tr>"
         + "".join(rows)
         + "</table>"
-        "<div>Binding records: the claimed handle IS this account — the reference"
+        + temporal_note
+        + impact_html
+        + "<div>Binding records: the claimed handle IS this account — the reference"
         f" resolves and its pending candidates retarget to account {account_id}."
         " Binding is a separate reviewed decision; the identity confirmation"
         " still needs your confirm afterwards.</div>"
@@ -848,10 +899,22 @@ def _evidence_rows(proposition: dict[str, Any]) -> str:
     return header + "".join(rows)
 
 
-def _art_pane(views: list[dict[str, str]], side: str, total: int) -> str:
-    """One side's artwork grid.  The honest distinction (finding 1):
-    no known artwork (total 0) versus artwork whose media cannot be
-    displayed here (total > 0, no displayable views)."""
+def _art_pane(
+    views: list[dict[str, str]],
+    side: str,
+    total: int,
+    *,
+    inferred_views: list[dict[str, str]] | None = None,
+    inferred_total: int = 0,
+) -> str:
+    """One side's artwork grid, split by attribution provenance (operator
+    follow-up round 3, finding 1): the main grid shows CONFIRMED
+    attribution (artist tag links, confirmed candidates and identity
+    members); a labeled sub-section shows INFERRED attribution —
+    accounts resolved from claimed handles through bindings, membership
+    not confirmed — never presented as independent membership evidence.
+    The honest zero-case distinction stays: no known artwork versus
+    artwork whose media cannot be displayed here."""
     title = f'<div class="art-title">{side} works — {total} post(s) attributed</div>'
     if not views:
         if total:
@@ -859,28 +922,60 @@ def _art_pane(views: list[dict[str, str]], side: str, total: int) -> str:
                 f"{total} post(s) attributed; none displayable here (no local or fetchable media)"
             )
         else:
-            note = "no known artwork through tag or account attribution"
-        return title + f'<div class="art-note">{_esc(note)}</div>'
-    panes = []
-    for view in views:
-        panes.append(
-            f'<div class="thumb">{view["media_html"]}'
-            f'<div class="meta">{_esc(view["name"])}</div></div>'
+            note = "no known artwork through confirmed attribution (tags, confirmed"
+            " candidates, identity members)"
+        main_grid = f'<div class="art-note">{_esc(note)}</div>'
+    else:
+        panes = []
+        for view in views:
+            panes.append(
+                f'<div class="thumb">{view["media_html"]}'
+                f'<div class="meta">{_esc(view["name"])}</div></div>'
+            )
+        main_grid = f'<div class="art">{"".join(panes)}</div>'
+    inferred_grid = ""
+    if inferred_views or inferred_total:
+        if inferred_views:
+            panes = []
+            for view in inferred_views:
+                panes.append(
+                    f'<div class="thumb">{view["media_html"]}'
+                    f'<div class="meta">{_esc(view["name"])}</div></div>'
+                )
+            body = f'<div class="art">{"".join(panes)}</div>'
+        else:
+            body = (
+                f'<div class="art-note">{inferred_total} post(s) through bound handles;'
+                " none displayable here</div>"
+            )
+        inferred_grid = (
+            '<div class="art-title">inferred through bound handles — not confirmed'
+            f" membership: {inferred_total} post(s)</div>{body}"
         )
-    return title + f'<div class="art">{"".join(panes)}</div>'
+    return title + main_grid + inferred_grid
 
 
 def _shared_works_line(proposition: dict[str, Any]) -> str:
-    shared = proposition["representative_posts"]["shared_work_ids"]
-    overlap = proposition.get("portfolio_overlap_count", 0)
+    """Distinct shared-work counts (operator follow-up round 3, finding
+    3): the work-graph lineage measurement (complete per pair), the exact
+    overlap over the scanned attribution windows, and a clearly labeled
+    bounded sample — never the count of lineage evidence rows."""
+    posts = proposition["representative_posts"]
     parts = []
-    if shared:
-        names = ", ".join(f"work {work_id}" for work_id in shared)
-        parts.append(f"shared works: {names}")
-    else:
+    lineage = proposition.get("portfolio_overlap_count", 0)
+    if lineage:
+        parts.append(f"work-graph: {lineage} distinct shared work(s)")
+    scan_total = posts.get("shared_works_total", 0)
+    sample = posts.get("shared_work_ids") or []
+    if scan_total:
+        shown = ", ".join(f"work {work_id}" for work_id in sample)
+        sample_note = f" (sample: {shown})" if shown else ""
+        parts.append(
+            f"{scan_total} shared work(s) across both sides' attributed posts"
+            f" (bounded scan of recent attribution){sample_note}"
+        )
+    if not parts:
         parts.append("no shared works found")
-    if overlap:
-        parts.append(f"portfolio-overlap evidence rows: {overlap}")
     return " · ".join(parts)
 
 
@@ -912,6 +1007,8 @@ def render_identity_page(
     deferred_only: bool,
     subject_art: list[dict[str, str]],
     target_art: list[dict[str, str]],
+    subject_inferred_art: list[dict[str, str]],
+    target_inferred_art: list[dict[str, str]],
     pos: int,
     visible_total: int,
     queue_index: int,
@@ -983,8 +1080,24 @@ def render_identity_page(
   {proposition["distinct_sources"]} distinct source(s){restated_tail}</h3>
 <table>{_evidence_rows(proposition)}</table>
 </div>
-{_art_pane(subject_art, "subject", proposition["representative_posts"]["subject_total"])}
-{_art_pane(target_art, "target", proposition["representative_posts"]["target_total"])}
+{
+        _art_pane(
+            subject_art,
+            "subject",
+            proposition["representative_posts"]["subject_total"],
+            inferred_views=subject_inferred_art,
+            inferred_total=proposition["representative_posts"].get("subject_inferred_total", 0),
+        )
+    }
+{
+        _art_pane(
+            target_art,
+            "target",
+            proposition["representative_posts"]["target_total"],
+            inferred_views=target_inferred_art,
+            inferred_total=proposition["representative_posts"].get("target_inferred_total", 0),
+        )
+    }
 <div class="shared-line">{_esc(_shared_works_line(proposition))}</div>
 <div id="status-bar" class="status-bar" style="display:none;"></div>
 <div class="bar">
@@ -1005,12 +1118,17 @@ def render_identity_queue_empty(
     totals: dict[str, Any], lane: str | None = None, *, deferred_only: bool = False
 ) -> str:
     scope = f" in lane '{lane}'" if lane else (" in the deferred view" if deferred_only else "")
+    deferred_tail = ""
+    if not deferred_only and int(totals.get("deferred") or 0):
+        deferred_tail = (
+            f"  {totals['deferred']} proposition(s) you deferred are waiting in the deferred view."
+        )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>artist identity review</title>
 <style>{_STYLE}</style></head>
 <body>
 <header><b>artist identity review</b><span class="pos">queue empty</span></header>
-<div class="group-line">No pending propositions remain{scope}
+<div class="group-line">No pending propositions remain{scope}{deferred_tail}
  ({totals["candidates"]} candidate rows reviewed into {totals["propositions"]} propositions,
  {totals["flagged"]} flagged).  Nothing was auto-confirmed: every decision went through
  the reviewed candidate contracts.</div>

@@ -5,6 +5,7 @@ read-only behavior."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -1246,3 +1247,331 @@ def test_stable_id_reference_is_confirmable_without_temporal_uncertainty(tmp_pat
         assert proposition["lane"] == "confirmable"
         assert proposition["confirmable"] is True
         assert proposition["flags"]["temporal_uncertainty"] is False
+
+
+# ── operator follow-up round 3: circularity, bind impact, counts ──────
+
+
+def _seed_lineage_evidence(
+    connection: sqlite3.Connection, candidate_id: int, distinct_works: int
+) -> None:
+    """Attach a work-graph lineage evidence row carrying its own
+    distinct-work measurement to a candidate."""
+    cursor = connection.execute(
+        """INSERT INTO match_evidence
+               (evidence_digest, stance, evidence_kind, direction, strength, detector,
+                detector_version, observed_at, explanation, components_json)
+           VALUES (?, 'supports', 'artist_pair_lineage', 'symmetric', 'moderate',
+                   'work-graph', 'jmo-v1', ?, 'pair lineage', ?)""",
+        (
+            digest("lineage", candidate_id, distinct_works),
+            NOW,
+            json.dumps({"distinct_works": distinct_works}),
+        ),
+    )
+    connection.execute(
+        "INSERT INTO attribution_candidate_evidence (attribution_candidate_id, evidence_id)"
+        " VALUES (?, ?)",
+        (candidate_id, inserted_id(cursor)),
+    )
+
+
+def test_bound_handle_artwork_is_inferred_never_confirmed_evidence(tmp_path: Path) -> None:
+    """Round 3, finding 1: artwork from an account resolved through a
+    reviewed handle binding — identity membership NOT confirmed — must be
+    reported as inferred attribution, never as confirmed subject-side
+    evidence, and must not corroborate the proposal through shared
+    works."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "circartist", [])
+        target = _seed_entity(connection, "e621", "e:1", "otherartist", [])
+        confirmed_account = _seed_account(connection, "x", "901")
+        bound_account = _seed_account(connection, "x", "900")
+        confirmed_post = _seed_post(connection, "x", "p-confirmed", confirmed_account)
+        bound_post = _seed_post(connection, "x", "p-bound", bound_account)
+        _seed_candidate(connection, subject, target_account_id=confirmed_account, state="confirmed")
+        # The reviewed binding: the subject's claimed handle resolves to
+        # bound_account — but no confirmed membership anywhere.
+        reference = _seed_handle_reference(
+            connection, "circclaimed", resolved_account_id=bound_account
+        )
+        run_id = _seed_discovery_run(connection)
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/circclaimed",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(connection, subject, target_attribution_id=target)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        posts = proposition["representative_posts"]
+        assert posts["subject"] == [confirmed_post]
+        assert posts["subject_total"] == 1
+        assert posts["subject_inferred"] == [bound_post]
+        assert posts["subject_inferred_total"] == 1
+        # The bound account's artwork never corroborates the proposal.
+        assert posts["shared_work_ids"] == []
+        assert posts["shared_works_total"] == 0
+        assert posts["target"] == []
+        assert posts["target_total"] == 0
+
+
+def test_proposed_target_account_never_feeds_the_subject_side(tmp_path: Path) -> None:
+    """Round 3, finding 1, the circular case: the proposed target account
+    also resolves from the subject's claimed reference — its artwork is
+    the TARGET side of this very proposition and must never leak back
+    into the subject side (not even as inferred attribution)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "circartist", [])
+        account = _seed_account(connection, "x", "900")
+        account_post = _seed_post(connection, "x", "p-target", account)
+        reference = _seed_handle_reference(connection, "circclaimed", resolved_account_id=account)
+        run_id = _seed_discovery_run(connection)
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/circclaimed",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(
+            connection,
+            subject,
+            target_account_id=account,
+            target_reference_id=reference,
+            evidence_observations=[(obs, link)],
+        )
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["target"]["kind"] == "account"
+        assert proposition["target"]["account_id"] == account
+        posts = proposition["representative_posts"]
+        assert posts["subject"] == []
+        assert posts["subject_total"] == 0
+        assert posts["subject_inferred"] == []
+        assert posts["subject_inferred_total"] == 0
+        assert posts["target"] == [account_post]
+        assert posts["target_total"] == 1
+
+
+def test_confirmed_member_target_never_self_corroborates(tmp_path: Path) -> None:
+    """Round 3, finding 1, the settled-membership case: the proposed
+    target account is ALREADY a confirmed identity member of the
+    subject's identity with attributed artwork.  Its posts are the
+    PROPOSED attribution — they stay on the target pane and never enter
+    the subject side or shared works, so an account never corroborates a
+    proposal of itself (subject tags overlapping the target still
+    would)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "member_artist", [])
+        identity = _seed_identity(connection, [subject])
+        account = _seed_account(connection, "x", "900")
+        account_post = _seed_post(connection, "x", "p-member", account)
+        connection.execute(
+            "INSERT INTO identity_accounts (identity_id, account_id, added_at) VALUES (?, ?, ?)",
+            (identity, account, NOW),
+        )
+        _seed_candidate(connection, subject, target_account_id=account)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["target"]["kind"] == "account"
+        assert proposition["target"]["account_id"] == account
+        assert proposition["target"]["identity_ids"] == [identity]
+        posts = proposition["representative_posts"]
+        # The account's artwork lives ONLY on the target side.
+        assert posts["subject"] == []
+        assert posts["subject_total"] == 0
+        assert posts["subject_inferred"] == []
+        assert posts["subject_inferred_total"] == 0
+        assert posts["target"] == [account_post]
+        assert posts["target_total"] == 1
+        assert posts["shared_works_total"] == 0
+        assert posts["shared_work_ids"] == []
+
+
+def test_bind_impact_discloses_every_other_claim_on_the_reference(tmp_path: Path) -> None:
+    """Round 3, finding 2: a handle binding retargets reference-wide —
+    each proposition claiming the reference lists the OTHER pending
+    claims its bind would also retarget, so the operator approves with
+    the full impact in view."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        danbooru_claimer = _seed_entity(connection, "danbooru", "d:1", "claimera", [])
+        e621_claimer = _seed_entity(connection, "e621", "e:1", "claimerb", [])
+        run_id = _seed_discovery_run(connection)
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=NOW, handle="twin_handle")
+        _seed_snapshot(connection, account, observed_at=LATER, handle="twin_handle")
+        reference = _seed_handle_reference(connection, "twin_handle")
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/twin_handle",
+            observed_at=MAR,
+            subject_attribution_id=danbooru_claimer,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=MAR,
+            subject_attribution_id=danbooru_claimer,
+        )
+        _seed_candidate(
+            connection,
+            danbooru_claimer,
+            target_reference_id=reference,
+            evidence_observations=[(obs, link)],
+        )
+        _seed_candidate(connection, e621_claimer, target_reference_id=reference)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        by_label = {p["subject"]["label"]: p for p in queue["propositions"]}
+        assert len(by_label) == 2
+        first, second = by_label["claimera@danbooru"], by_label["claimerb@e621"]
+        assert first["bind_impact"] == [{"label": "claimerb@e621", "lane": second["lane"]}]
+        assert second["bind_impact"] == [{"label": "claimera@danbooru", "lane": first["lane"]}]
+
+
+def test_portfolio_overlap_count_reports_distinct_works_not_evidence_rows(
+    tmp_path: Path,
+) -> None:
+    """Round 3, finding 3: the overlap count comes from the work-graph
+    lineage evidence's own distinct-work measurement — two rows claiming
+    5 and 3 shared works report 5 (the strongest pair), never 2 (the
+    number of evidence rows)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "overlap_artist", [])
+        target = _seed_entity(connection, "e621", "e:1", "overlap_peer", [])
+        candidate = _seed_candidate(connection, subject, target_attribution_id=target)
+        _seed_lineage_evidence(connection, candidate, distinct_works=5)
+        _seed_lineage_evidence(connection, candidate, distinct_works=3)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["portfolio_overlap"] is True
+        assert proposition["portfolio_overlap_count"] == 5
+        lineage_rows = [
+            row for row in proposition["evidence"] if row["evidence_kind"] == "artist_pair_lineage"
+        ]
+        assert sorted(row["distinct_works"] for row in lineage_rows) == [3, 5]
+
+
+def test_shared_works_total_is_exact_with_a_bounded_sample(tmp_path: Path) -> None:
+    """Round 3, finding 3: the shared-work overlap over the attributed
+    posts reports an EXACT distinct count with a bounded display sample —
+    six shared works report 6, and the sample list stays at the
+    representative bound of 4."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "shared_artist", [])
+        target = _seed_entity(connection, "e621", "e:1", "shared_peer", [])
+        subject_account = _seed_account(connection, "x", "900")
+        target_account = _seed_account(connection, "x", "901")
+        _seed_candidate(connection, subject, target_account_id=subject_account, state="confirmed")
+        _seed_candidate(connection, target, target_account_id=target_account, state="confirmed")
+        for index in range(6):
+            subject_post = _seed_post(connection, "x", f"s{index}", subject_account)
+            target_post = _seed_post(connection, "x", f"t{index}", target_account)
+            cursor = connection.execute(
+                "INSERT INTO works (origin_post_id, work_kind, created_at) VALUES (?, 'single', ?)",
+                (subject_post, NOW),
+            )
+            work_id = inserted_id(cursor)
+            cursor = connection.execute(
+                """INSERT INTO media_occurrences
+                       (post_id, source_key, media_index, media_type, declared_md5, observed_at)
+                   VALUES (?, ?, 0, 'image/png', ?, ?)""",
+                (target_post, f"x:t{index}:0", f"md5-{index}", NOW),
+            )
+            occurrence_id = inserted_id(cursor)
+            connection.execute(
+                "INSERT INTO work_representations (work_id, media_occurrence_id, added_at)"
+                " VALUES (?, ?, ?)",
+                (work_id, occurrence_id, NOW),
+            )
+        _seed_candidate(connection, subject, target_attribution_id=target)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        posts = proposition["representative_posts"]
+        assert posts["shared_works_total"] == 6
+        assert len(posts["shared_work_ids"]) == 4
+
+
+def test_deferred_leaves_lane_counts_until_new_generation_arrives(tmp_path: Path) -> None:
+    """Round 3, finding 4: a defer hides the proposition from ordinary
+    lane counts (revisit through the deferred view only); when materially
+    new evidence advances the generation past the recorded deferral, the
+    proposition re-enters ordinary review."""
+    from media_catalog.discovery.review import MatchReviewService
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "def_artist", [])
+        reference = _seed_handle_reference(connection, "dead_handle")
+        candidate = _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+
+        MatchReviewService(database).review(f"attribution:{candidate}", "pending")
+        queue = build_review_queue(connection)
+        assert queue["totals"]["deferred"] == 1
+        assert queue["totals"]["by_lane"]["unresolved"] == 0
+        assert queue["propositions"][0]["deferred"] is True
+
+        # Materially new evidence: the pipeline advances the generation.
+        connection.execute(
+            "UPDATE attribution_match_candidates SET evidence_generation = 2"
+            " WHERE attribution_candidate_id = ?",
+            (candidate,),
+        )
+        connection.commit()
+        queue = build_review_queue(connection)
+        assert queue["totals"]["deferred"] == 0
+        assert queue["totals"]["by_lane"]["unresolved"] == 1
+        assert queue["propositions"][0]["deferred"] is False

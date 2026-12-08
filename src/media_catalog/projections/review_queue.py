@@ -17,6 +17,7 @@ the browser review interface consume this one projection.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -96,6 +97,7 @@ def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending"
     _flag_competition_and_bridges(propositions)
     for proposition in propositions:
         proposition["lane"] = _lane(proposition)
+    _annotate_bind_impact(propositions)
 
     propositions.sort(key=_ordering_key)
     artists = _artist_groups(propositions)
@@ -115,8 +117,14 @@ def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending"
             "artists": len(artists),
             "deferred": sum(1 for p in propositions if p["deferred"]),
             "flagged": sum(1 for p in propositions if _flagged(p)),
+            # Lane counts cover ACTIVE review only (operator follow-up
+            # round 3, finding 4): a deferred proposition leaves the
+            # ordinary flow until the deferred view or materially new
+            # evidence (its generation advanced past the deferral) brings
+            # it back, so it must not sit in a lane count the operator
+            # works through.
             "by_lane": {
-                lane: sum(1 for p in propositions if p["lane"] == lane)
+                lane: sum(1 for p in propositions if p["lane"] == lane and not p["deferred"])
                 for lane in sorted(_LANE_ORDER)
             },
             "by_flag": {
@@ -319,21 +327,59 @@ def _build_proposition(
         )
     )
 
-    # Representative artworks (finding 1): the dossier's own attribution
-    # traversal per side — posts tagged with the side's linked artist tags
-    # (post_tags joined to attribution_tag_links) UNION posts authored by the side's
-    # attributed accounts (confirmed identity members included), so booru
-    # tag-based attribution appears even when no account is linked.  Totals
-    # separate "no known artwork" from artwork whose media cannot display.
+    # Representative artworks (operator follow-up round 3, circularity):
+    # the dossier's own attribution traversal per side, split by
+    # provenance.  CONFIRMED attribution — artist tag links, accounts of
+    # confirmed candidates, confirmed identity members — is independent
+    # evidence.  INFERRED attribution — accounts resolved from claimed
+    # references through reviewed handle bindings, identity membership NOT
+    # confirmed — is reported separately and never feeds the comparison
+    # metrics.  The proposed target account is excluded from the subject
+    # side entirely: its artwork is the TARGET side of this very
+    # proposition, and letting it back would make the proposal its own
+    # evidence (finding 1).
     subject_entities = _identity_entities(connection, entity_index, subject_id)
-    subject_accounts = _subject_accounts(connection, entity_index, subject_id)
+    proposed_account_id = int(target["account_id"]) if target["kind"] == "account" else None
+    subject_split = _subject_accounts(
+        connection, entity_index, subject_id, exclude_account_id=proposed_account_id
+    )
+    # Confirmed MINUS the proposed target: for this proposition the
+    # target's own artwork is the PROPOSED attribution — it lives in the
+    # target pane, never as subject-side evidence, even when its
+    # membership is already confirmed (an account never corroborates a
+    # proposal of itself; tag-attributed subject posts still overlap the
+    # target genuinely).
+    subject_accounts = [a for a in subject_split["confirmed"] if a != proposed_account_id]
     subject_posts = _artist_posts(
         connection, subject_entities, subject_accounts, limit=_REPRESENTATIVE_POSTS
     )
     subject_total = _artist_post_total(connection, subject_entities, subject_accounts)
+    subject_inferred_accounts = subject_split["inferred"]
+    subject_inferred_posts = (
+        _artist_posts(connection, [], subject_inferred_accounts, limit=_REPRESENTATIVE_POSTS)
+        if subject_inferred_accounts
+        else []
+    )
+    subject_inferred_total = (
+        _artist_post_total(connection, [], subject_inferred_accounts)
+        if subject_inferred_accounts
+        else 0
+    )
     if target["kind"] == "entity":
         target_entities = _identity_entities(connection, entity_index, int(target["entity_id"]))
-        target_accounts = _subject_accounts(connection, entity_index, int(target["entity_id"]))
+        target_split = _subject_accounts(connection, entity_index, int(target["entity_id"]))
+        target_accounts = target_split["confirmed"]
+        target_inferred_accounts = target_split["inferred"]
+        target_inferred_posts = (
+            _artist_posts(connection, [], target_inferred_accounts, limit=_REPRESENTATIVE_POSTS)
+            if target_inferred_accounts
+            else []
+        )
+        target_inferred_total = (
+            _artist_post_total(connection, [], target_inferred_accounts)
+            if target_inferred_accounts
+            else 0
+        )
         target_posts = _artist_posts(
             connection, target_entities, target_accounts, limit=_REPRESENTATIVE_POSTS
         )
@@ -348,21 +394,31 @@ def _build_proposition(
                 if co_member != int(target["account_id"])
             ),
         ]
+        target_inferred_accounts: list[int] = []
+        target_inferred_posts: list[int] = []
+        target_inferred_total = 0
         target_posts = _artist_posts(connection, [], target_accounts, limit=_REPRESENTATIVE_POSTS)
         target_total = _artist_post_total(connection, [], target_accounts)
     else:
         target_accounts = []
-        target_posts: list[int] = []
+        target_inferred_accounts = []
+        target_inferred_posts = []
+        target_inferred_total = 0
+        target_posts = []
         target_total = 0
 
-    shared_work_ids = _shared_works(
+    # Shared works compare CONFIRMED attribution only (inferred
+    # bound-handle artwork must not corroborate its own proposal), within
+    # the bounded recent-post scan; the distinct count is exact over the
+    # scanned windows and the id list is a bounded sample of it.  The
+    # subject-side window already excludes the proposed target account,
+    # so an account never overlaps with itself.
+    shared_works_total, shared_work_ids = _shared_works(
         connection,
         _artist_posts(connection, subject_entities, subject_accounts, limit=_SHARED_SCAN),
         _artist_posts(
             connection,
-            _identity_entities(connection, entity_index, int(target["entity_id"]))
-            if target["kind"] == "entity"
-            else [],
+            target_entities if target["kind"] == "entity" else [],
             target_accounts,
             limit=_SHARED_SCAN,
         ),
@@ -390,8 +446,19 @@ def _build_proposition(
         "restated_rows": _restated_rows(evidence),
         "lexical": "lexical_name" in evidence_kinds,
         "portfolio_overlap": "artist_pair_lineage" in evidence_kinds,
-        "portfolio_overlap_count": sum(
-            1 for row in evidence if row["evidence_kind"] == "artist_pair_lineage"
+        # Distinct shared WORKS from the work-graph lineage evidence —
+        # its own complete per-artist-pair measurement — not the number
+        # of lineage evidence rows (operator follow-up round 3, finding
+        # 3).  Several pairs may claim overlapping works; the strongest
+        # single pair count is the honest aggregate without double
+        # counting.
+        "portfolio_overlap_count": max(
+            (
+                int(row.get("distinct_works") or 0)
+                for row in evidence
+                if row["evidence_kind"] == "artist_pair_lineage"
+            ),
+            default=0,
         ),
         "name_match": name_match,
         "confirmable": _confirmable(target),
@@ -420,9 +487,18 @@ def _build_proposition(
         "representative_posts": {
             "subject": subject_posts,
             "subject_total": subject_total,
+            "subject_inferred": subject_inferred_posts,
+            "subject_inferred_total": subject_inferred_total,
             "target": target_posts,
             "target_total": target_total,
+            "target_inferred": target_inferred_posts,
+            "target_inferred_total": target_inferred_total,
+            # The id list is a bounded sample; shared_works_total is the
+            # exact overlap count over the scanned attributed-post
+            # windows (labeled bounded in the UI, distinct from the
+            # complete work-graph lineage measurement above).
             "shared_work_ids": shared_work_ids,
+            "shared_works_total": shared_works_total,
         },
     }
 
@@ -435,6 +511,7 @@ def _proposition_evidence(
         for row in connection.execute(
             """SELECT me.evidence_kind, me.strength, me.observed_at,
                       me.link_observation_id, me.platform_reference_id,
+                      me.components_json,
                       lo.source_context, lo.external_link_id, lo.original_url
                  FROM attribution_candidate_evidence ace
                  JOIN match_evidence me USING(evidence_id)
@@ -449,18 +526,27 @@ def _proposition_evidence(
                 claim_source = "directory_claim"
             elif context in _ACCOUNT_CONTEXTS:
                 claim_source = "account_self_claim"
-            rows.append(
-                {
-                    "evidence_kind": str(row["evidence_kind"]),
-                    "strength": str(row["strength"]),
-                    "observed_at": row["observed_at"],
-                    "claim_source": claim_source,
-                    "source_context": context,
-                    "external_link_id": row["external_link_id"],
-                    "original_url": row["original_url"],
-                    "platform_reference_id": row["platform_reference_id"],
-                }
-            )
+            entry: dict[str, Any] = {
+                "evidence_kind": str(row["evidence_kind"]),
+                "strength": str(row["strength"]),
+                "observed_at": row["observed_at"],
+                "claim_source": claim_source,
+                "source_context": context,
+                "external_link_id": row["external_link_id"],
+                "original_url": row["original_url"],
+                "platform_reference_id": row["platform_reference_id"],
+            }
+            if entry["evidence_kind"] == "artist_pair_lineage":
+                # The work-graph lineage measurement carries its own
+                # distinct-work count; surface it so the queue reports
+                # DISTINCT SHARED WORKS, never the count of evidence rows
+                # (operator follow-up round 3, finding 3).
+                try:
+                    components = json.loads(row["components_json"] or "{}")
+                except (TypeError, ValueError):
+                    components = {}
+                entry["distinct_works"] = int(components.get("distinct_works") or 0)
+            rows.append(entry)
     return rows
 
 
@@ -570,15 +656,33 @@ def _identity_account_members(connection: sqlite3.Connection, identity_id: int) 
 
 
 def _subject_accounts(
-    connection: sqlite3.Connection, entity_index: _EntityIndex, subject_id: int
-) -> list[int]:
-    """Accounts attributed to the subject entity: accounts of confirmed
-    candidates, accounts resolved from the entity's claimed references,
-    confirmed identity ACCOUNT members, and the same for its confirmed
-    identity co-members (one level, bounded)."""
+    connection: sqlite3.Connection,
+    entity_index: _EntityIndex,
+    subject_id: int,
+    *,
+    exclude_account_id: int | None = None,
+) -> dict[str, list[int]]:
+    """Accounts attributed to the subject entity, split by attribution
+    provenance (operator follow-up round 3, circularity):
+
+    - ``confirmed``: accounts of CONFIRMED candidates and confirmed
+      identity ACCOUNT members (identity_accounts) — independent of any
+      pending proposal.
+    - ``inferred``: accounts resolved from the entity's claimed references
+      (reviewed handle bindings) that are NOT confirmed members and NOT
+      ``exclude_account_id`` — a binding reviews the handle→account fact,
+      never identity membership, so their artwork must not pass as
+      independent membership evidence.
+
+    ``exclude_account_id`` is the proposition's proposed target account:
+    its artwork is the TARGET side of this very comparison — letting it
+    back into the subject side would make the proposal its own evidence.
+    The same exclusion applies to accounts resolved from the reference
+    under review, which the retargeting service already keeps distinct.
+    """
     entities = _identity_entities(connection, entity_index, subject_id)
     identities = entity_index.identities(subject_id)
-    accounts: set[int] = set()
+    confirmed: set[int] = set()
     marks = ",".join("?" * len(entities))
     for (account_id,) in connection.execute(
         f"""SELECT DISTINCT target_account_id FROM attribution_match_candidates
@@ -587,7 +691,16 @@ def _subject_accounts(
                AND current_state = 'confirmed'""",
         tuple(entities),
     ):
-        accounts.add(int(account_id))
+        confirmed.add(int(account_id))
+    if identities:
+        id_marks = ",".join("?" * len(identities))
+        for (account_id,) in connection.execute(
+            f"""SELECT account_id FROM identity_accounts
+                 WHERE identity_id IN ({id_marks})""",
+            tuple(identities),
+        ):
+            confirmed.add(int(account_id))
+    inferred: set[int] = set()
     for (account_id,) in connection.execute(
         f"""SELECT DISTINCT pr.resolved_account_id
               FROM link_observations lo
@@ -599,16 +712,11 @@ def _subject_accounts(
                AND pr.resolved_account_id IS NOT NULL""",
         tuple(entities),
     ):
-        accounts.add(int(account_id))
-    if identities:
-        id_marks = ",".join("?" * len(identities))
-        for (account_id,) in connection.execute(
-            f"""SELECT account_id FROM identity_accounts
-                 WHERE identity_id IN ({id_marks})""",
-            tuple(identities),
-        ):
-            accounts.add(int(account_id))
-    return sorted(accounts)
+        account = int(account_id)
+        if account in confirmed or account == exclude_account_id:
+            continue
+        inferred.add(account)
+    return {"confirmed": sorted(confirmed), "inferred": sorted(inferred)}
 
 
 def _artist_posts(
@@ -684,37 +792,49 @@ def _artist_post_total(
 
 def _shared_works(
     connection: sqlite3.Connection, subject_posts: list[int], target_posts: list[int]
-) -> list[int]:
-    """Works reaching both sides of a proposition: the origin post belongs
-    to one side's attributed posts and a work representation reaches a post
-    of the other side (either direction, deduplicated, bounded)."""
+) -> tuple[int, list[int]]:
+    """Works reaching both sides of a proposition through the work graph:
+    the origin post belongs to one side's attributed posts and a work
+    representation reaches a post of the other side (either direction).
+
+    Returns ``(total, sample)``: the exact distinct-work count over the
+    scanned attributed-post windows, and a bounded representative sample
+    for display.  The sample is never presented as the complete overlap;
+    the work-graph lineage evidence carries the pipeline's own complete
+    per-pair measurement (operator follow-up round 3, finding 3).
+    """
     if not subject_posts or not target_posts:
-        return []
-    work_ids: list[int] = []
-    seen: set[int] = set()
-    for origin_posts, member_posts in (
-        (subject_posts, target_posts),
-        (target_posts, subject_posts),
-    ):
-        origin_marks = ",".join("?" * len(origin_posts))
-        member_marks = ",".join("?" * len(member_posts))
-        for (work_id,) in connection.execute(
-            f"""SELECT DISTINCT w.work_id
-                  FROM works w
-                 WHERE w.origin_post_id IN ({origin_marks})
-                   AND EXISTS (
-                       SELECT 1 FROM work_representations wr
-                         JOIN media_occurrences mo
-                           ON mo.media_occurrence_id = wr.media_occurrence_id
-                        WHERE wr.work_id = w.work_id
-                          AND mo.post_id IN ({member_marks}))
-                 LIMIT ?""",
-            (*origin_posts, *member_posts, _SHARED_WORKS),
-        ):
-            if work_id not in seen:
-                seen.add(work_id)
-                work_ids.append(int(work_id))
-    return work_ids
+        return 0, []
+    subject_marks = ",".join("?" * len(subject_posts))
+    target_marks = ",".join("?" * len(target_posts))
+    both_directions = f"""SELECT w.work_id FROM works w
+         WHERE (w.origin_post_id IN ({subject_marks})
+                AND EXISTS (SELECT 1 FROM work_representations wr
+                              JOIN media_occurrences mo
+                                ON mo.media_occurrence_id = wr.media_occurrence_id
+                             WHERE wr.work_id = w.work_id
+                               AND mo.post_id IN ({target_marks})))
+            OR (w.origin_post_id IN ({target_marks})
+                AND EXISTS (SELECT 1 FROM work_representations wr
+                              JOIN media_occurrences mo
+                                ON mo.media_occurrence_id = wr.media_occurrence_id
+                             WHERE wr.work_id = w.work_id
+                               AND mo.post_id IN ({subject_marks})))"""
+    params = (*subject_posts, *target_posts, *target_posts, *subject_posts)
+    total = int(
+        connection.execute(
+            f"SELECT COUNT(DISTINCT work_id) FROM ({both_directions})",
+            params,
+        ).fetchone()[0]
+    )
+    sample = [
+        int(row[0])
+        for row in connection.execute(
+            f"SELECT DISTINCT work_id FROM ({both_directions}) LIMIT ?",
+            (*params, _SHARED_WORKS),
+        )
+    ]
+    return total, sample
 
 
 def _name_agreement(handle: str, names: list[str]) -> bool:
@@ -725,18 +845,25 @@ def _name_agreement(handle: str, names: list[str]) -> bool:
 
 
 def _deferred(connection: sqlite3.Connection, candidates: list[dict[str, Any]]) -> bool:
-    """Whether the operator already deferred this proposition: any of its
-    candidate rows carries a recorded `pending` decision in the append-only
-    ledger.  Deferred propositions stay reviewable in their own lane so a
-    defer is a revisit-later, never a discard."""
+    """Whether the operator already deferred this proposition AND no
+    materially new evidence arrived since: a candidate row carries a
+    recorded `pending` decision whose evidence_generation still matches
+    the row's current generation.  A defer is a revisit-later, never a
+    discard — the deferred view keeps the proposition; but once the
+    pipeline advances the evidence generation, the deferral is stale and
+    the proposition re-enters ordinary review (operator follow-up round
+    3, finding 4)."""
     for candidate in candidates:
         row = connection.execute(
-            """SELECT 1 FROM attribution_candidate_decisions
+            """SELECT evidence_generation FROM attribution_candidate_decisions
                 WHERE attribution_candidate_id = ? AND decision = 'pending'
+                ORDER BY attribution_decision_id DESC
                 LIMIT 1""",
             (candidate["candidate_id"],),
         ).fetchone()
-        if row is not None:
+        if row is not None and int(row["evidence_generation"]) == int(
+            candidate["evidence_generation"]
+        ):
             return True
     return False
 
@@ -797,6 +924,33 @@ def _flag_competition_and_bridges(propositions: list[dict[str, Any]]) -> None:
         else:
             for proposition in propositions_on_target:
                 proposition["flags"]["same_platform_competition"] = True
+
+
+def _annotate_bind_impact(propositions: list[dict[str, Any]]) -> None:
+    """Pre-bind disclosure (operator follow-up round 3, finding 2): a
+    handle binding retargets EVERY pending claim on the reference — the
+    reviewed decision is reference-wide, not proposition-local.  Each
+    handle proposition lists the other propositions its bind would
+    retarget (subject label and lane), so the operator approves with the
+    full impact in view."""
+    by_reference: dict[int, list[dict[str, Any]]] = {}
+    for proposition in propositions:
+        target = proposition["target"]
+        if target.get("kind") == "handle" and target.get("reference_id") is not None:
+            by_reference.setdefault(int(target["reference_id"]), []).append(proposition)
+    for claiming in by_reference.values():
+        for proposition in claiming:
+            proposition["bind_impact"] = sorted(
+                (
+                    {
+                        "label": other["subject"]["label"],
+                        "lane": other["lane"],
+                    }
+                    for other in claiming
+                    if other is not proposition
+                ),
+                key=lambda entry: str(entry["label"]),
+            )
 
 
 _LANE_ORDER = {"confirmable": 0, "needs_binding": 1, "conflict": 2, "unresolved": 3}

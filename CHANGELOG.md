@@ -14,6 +14,47 @@ Rules:
 - Be concise and mention all changes without necessarily detailing each one
 
 
+## [2026-12-08]
+
+### Fixed
+
+- **Identity review UI: circular artwork, bind disclosure, honest counts,
+  deferral (operator follow-up round 3, bead `data-processing-29i`)** —
+  review comparisons now distinguish confirmed, inferred, and proposed
+  attribution (finding 1): the subject side's artwork traversal splits
+  accounts of confirmed candidates and confirmed identity members
+  (independent evidence) from accounts resolved from claimed references
+  through reviewed handle bindings (inferred — reported in a clearly
+  labeled "inferred through bound handles" section, never feeding
+  comparison metrics), and the proposed target account is excluded from
+  the subject side entirely — its artwork lives in the target pane, so an
+  account never corroborates a proposal of itself even when its identity
+  membership is already confirmed. Handle binding now discloses its full
+  impact before approval (finding 2): the bind panel lists every other
+  pending claim on the reference the retargeting will also retarget, and
+  historical corroboration renders an explicit caveat that agreement
+  outside the claim's observation window is not proven ownership at claim
+  time — the same canonical window policy the binding service enforces.
+  Shared-work counts report distinct works (finding 3): the
+  portfolio-overlap count reads the work-graph lineage evidence's own
+  `distinct_works` measurement (strongest pair, never the number of
+  evidence rows), the per-proposition overlap reports an exact distinct
+  count over the scanned attribution windows, and the displayed id list
+  is labeled a bounded sample of it. Deferred propositions leave ordinary
+  active review (finding 4): default and lane views, lane counts, and
+  same-group related links all hide them until the deferred view revisits
+  them or materially new evidence (an advanced evidence generation past
+  the recorded deferral) re-admits them; empty views point at the
+  deferred queue. Verified live against the catalog: the butterchalk
+  `merrowlover` bind panel shows the reference-wide impact table and the
+  historical caveat, the alphonse page reports "1 shared work(s) ...
+  (bounded scan) (sample: work 7029)", and deferring the haku89
+  `mak0hita7_haku` claim (ledger-verified) dropped it from the default
+  view, the unresolved lane count, and the group's related links while
+  the deferred view shows it with a previously-deferred badge. 63 focused
+  pins across the review suites; full suite, ruff, and ty green.
+
+
 ## [2026-12-06]
 
 ### Added
