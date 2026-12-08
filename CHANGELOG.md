@@ -72,6 +72,54 @@ Rules:
 
 ### Fixed
 
+- **Second operator review round on the identity review UI (8 findings,
+  bead `data-processing-29i`)** — the queue now reuses the canonical
+  handle-resolution policy: `reference_corroboration()` extracted into
+  `handle_resolution.py` (all candidate accounts, first/last observation
+  windows, rename detection, per-candidate temporal classification,
+  ambiguity, reuse) serves the report, the queue, and the bind panel —
+  one policy, not three. Review lanes (finding 7): confirmable →
+  needs_binding → conflict → unresolved ordering with counts, chips, and
+  a deferred revisit view; ambiguous handles go to conflict, dead-handle
+  claims to unresolved with the explicit "unresolvable today, not proven
+  false" reason, and stable-id references stay confirmable (the service
+  materializes them at confirm time — they carry no handle-window
+  uncertainty). In-review handle binding (finding 2): a bind panel with
+  the canonical temporal evidence, an explicit approval button / `b`
+  shortcut, and binding recorded through the existing
+  `bind_handle_reference` (fail-closed on temporal evidence); the
+  retargeted proposition re-presents as a confirmable account target and
+  the cursor follows it across the re-sorted queue — binding stays a
+  separate decision from confirmation. Merge conflicts (finding 4) now
+  check account targets against `identity_accounts` too; competition and
+  bridge flags (finding 5) read actual identity membership — claims from
+  one confirmed identity's members are one artist agreeing
+  (`same_artist_claims`), not competition or bridge. Flagged totals
+  (finding 6) count flag values, not nonempty dicts. Artwork (finding 1)
+  traverses the dossier's own attribution path (artist tags, identity
+  co-members, account participants) with per-side totals distinguishing
+  "none known" from "known but not displayable", plus shared-works and
+  portfolio-overlap counts. Presentation (finding 8): clickable profile
+  and website URLs, avatars with dead-link removal, per-decision
+  meaning statements, identity membership on both sides, related
+  propositions in the artist group with lane names, and `/goto` links.
+  Two defects the live session caught are fixed and pinned: after a bind
+  the cursor stayed at its numeric position instead of following the
+  retargeted proposition (two-subject claims made this visibly wrong),
+  and stable-id (numeric) platform claims were rendered with a
+  contradictory unresolvable reason and a spurious temporal-uncertainty
+  badge (281 propositions queue-wide). Also: `?lane=all` is honored as
+  the unfiltered view, the deferred empty view names its scope, and an
+  explicit `/goto` clears an active lane filter instead of snapping to
+  the nearest visible proposition. Verified live against the catalog
+  (816 pending propositions): d-rex `d_rex_too` bound from the browser
+  (`b`) and confirmed (`c`) into identity 1 through the existing
+  services — decision rows and `identity_accounts` membership verified
+  in the ledger; `D_rex_art` shows the unresolvable reason; butterchalk
+  members claim as one artist; tam_u shows genuine same-platform
+  competition; lane chips, deferred view, and related-proposition links
+  navigate correctly.
+
 - **Review UI operator-session fixes (first live use of the artist
   identity review mode)** — confirming a proposition whose target is a
   bare handle reference was always going to fail closed (identity

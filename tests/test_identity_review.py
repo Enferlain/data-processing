@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 
 import httpx
+import pytest
 from test_review_queue import (
     LATER,
     NOW,
@@ -133,33 +134,48 @@ def test_navigation_follows_projection_order(tmp_path: Path) -> None:
     with CatalogDatabase(catalog) as database:
         state = IdentityReviewState(database, _media_root(tmp_path))
         assert state.queue["totals"]["propositions"] == 2
-        # The flagged (merge-conflict) proposition orders first.
-        current = state.current()
-        assert current is not None
-        assert current["flags"]["merge_conflict"] is True
+        # Lane ordering (finding 7): the immediately confirmable head
+        # leads; the merge-conflict proposition trails in its lane.
+        head = state.current()
+        assert head is not None
+        assert head["lane"] == "confirmable"
+        assert head["flags"]["merge_conflict"] is False
         state.advance(1)
-        clean = state.current()
-        assert clean is not None
-        assert clean["flags"]["merge_conflict"] is False
+        second = state.current()
+        assert second is not None
+        assert second["lane"] == "conflict"
+        assert second["flags"]["merge_conflict"] is True
+        # The cursor clamps at both ends of the visible slice.
         state.advance(5)
         assert state.current() is not None
         state.advance(-10)
         first = state.current()
-        assert first is not None and first["flags"]["merge_conflict"] is True
+        assert first is not None and first["lane"] == "confirmable"
+
+        # A lane view narrows navigation to that lane's slice only: within
+        # the conflict lane, the conflict proposition is both first and
+        # last, and advancing never leaves the lane.
+        state.set_view("conflict", deferred_only=False)
+        pos, visible_total = state._visible_position()
+        assert (pos, visible_total) == (1, 1)
+        state.advance(1)
+        current = state.current()
+        assert current is not None and current["lane"] == "conflict"
 
 
 def test_page_data_names_both_sides(tmp_path: Path) -> None:
     catalog = _review_catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         state = IdentityReviewState(database, _media_root(tmp_path))
-        state.advance(1)  # to the clean proposition
+        # The actionable head is the clean account-target proposition.
         page = state.page()
         assert page is not None
         # Subject side: primary name, alias, platform.
         assert "cleanartist" in page
         assert "artist_alias" in page
         assert "danbooru" in page
-        # Target side: handle, display name, bio, website.
+        # Target side: handle, display name, bio, website — as clickable
+        # links where present.
         assert "Clean Artist" in page
         assert "commissions open" in page
         assert "https://cleanartist.example" in page
@@ -174,12 +190,14 @@ def test_rendered_page_carries_flags_shortcuts_and_media_routes(tmp_path: Path) 
         state = IdentityReviewState(database, _media_root(tmp_path))
         page = state.page()
         assert page is not None
-        # The conflict badge renders for the flagged head.
-        assert "merge conflict" in page
-        # The plain-sentence proposition statement and the flag legend
-        # explain what is being decided and what each flag means.
-        assert "are claimed to be the same artist" in page
-        assert "both sides already belong to different confirmed identities" in page
+        # The actionable head: the lane badge says the proposition is
+        # ready to confirm, the plain statement names both sides, and the
+        # lane chips offer the queue slices.
+        assert "ready to confirm" in page
+        assert "is claimed to be the x account" in page
+        assert "<b>cleanartist</b>" in page
+        assert "/?lane=" in page
+        assert "deferred (" in page
         # Keyboard shortcuts are documented on the page.
         for key, action in (
             ("c", "confirm"),
@@ -201,20 +219,34 @@ def test_rendered_page_carries_flags_shortcuts_and_media_routes(tmp_path: Path) 
         assert "{{" not in page and "}}" not in page
         assert "function decide(" in page
         assert "attribution:" in page
-        # An entity-target proposition CAN take the confirm decision: the
+        # An account-target proposition CAN take the confirm decision: the
         # button is enabled and the JS guard is permissive.
-        assert 'class="hot" onclick="decide(\'confirm\')"' in page
+        assert (
+            "onclick=\"decide('confirm')\"" in page
+            and " disabled" not in page.split("decide('confirm')")[0][-30:]
+        )
         assert "!true" in page
+
+        # The conflict proposition is one advance away (its lane trails the
+        # actionable head): its badge and legend explain the merge conflict.
+        state.advance(1)
+        conflict_page = state.page()
+        assert conflict_page is not None
+        assert "merge conflict" in conflict_page
+        assert "both sides already belong to different confirmed identities" in conflict_page
 
 
 def test_artwork_panes_reference_the_shared_media_routes(tmp_path: Path) -> None:
     catalog = _review_catalog(tmp_path, with_media=True)
     with CatalogDatabase(catalog) as database:
         state = IdentityReviewState(database, _media_root(tmp_path))
-        state.advance(1)  # clean proposition: its account authored the media post
+        # The actionable head IS the clean media proposition (its target
+        # account authored the media post) — no navigation needed.
         page = state.page()
         assert page is not None
         assert "/remote-media/" in page
+        # The artwork grid states its attribution totals honestly.
+        assert "target works — 1 post(s) attributed" in page
 
 
 def test_handle_target_disables_confirm_with_bind_hint(tmp_path: Path) -> None:
@@ -257,15 +289,24 @@ def test_handle_target_disables_confirm_with_bind_hint(tmp_path: Path) -> None:
         assert page is not None
         # The plain statement says what is claimed.
         assert "is claimed to own the x handle" in page
-        # Confirm is disabled with the reviewed unblock path named.
+        # Confirm is disabled; the in-review bind panel presents the
+        # temporal evidence and an explicit approval button.
         assert 'class="hot" disabled onclick="decide(\'confirm\')"' in page
-        assert "catalog handle-bind" in page
-        assert f"--account {account}" in page
-        assert "re-run discover-links" in page
-        # The temporal legend explains the flag, and the JS guard is
-        # non-permissive for this target shape.
-        assert "no account is provably bound to this handle" in page
+        assert "bind approval — temporal evidence" in page
+        assert f"bind handle to account {account}" in page
+        assert f"retarget to account {account}" in page
+        assert "Binding is a separate reviewed decision" in page
+        # The candidate account's window and classification are shown.
+        assert f"<td>account {account}</td>" in page
+        assert "historical" in page
+        # The temporal legend explains the reuse shape explicitly.
+        assert "historically plausible, not provable at claim time" in page
+        # The JS guard is non-permissive for this target shape, the bind
+        # handler is wired with the reference and account ids, and the
+        # bind shortcut is armed.
         assert "!false" in page
+        assert "&& true)" in page  # BINDABLE substituted for this bindable handle
+        assert "function doBind(" in page
 
 
 def test_dead_handle_disables_confirm_without_bind_hint(tmp_path: Path) -> None:
@@ -379,8 +420,8 @@ def test_browser_confirm_lands_exactly_as_the_cli_path(tmp_path: Path) -> None:
 
     with CatalogDatabase(browser_catalog) as database:
         state = IdentityReviewState(database, _media_root(tmp_path / "browser"))
-        subject, _account, match_refs = _clean_refs(state)
-        result = state.record(1, "confirm", "browser decision", expected_match_refs=match_refs)
+        index, subject, _account, match_refs = _clean_refs(state)
+        result = state.record(index, "confirm", "browser decision", expected_match_refs=match_refs)
         assert all(row["ok"] for row in result["results"])
         assert result["results"][0]["identity_id"] is not None
         browser_end = _confirmed_end_state(database.connection)
@@ -402,13 +443,20 @@ def test_browser_confirm_lands_exactly_as_the_cli_path(tmp_path: Path) -> None:
     del _account
 
 
-def _clean_refs(state: IdentityReviewState) -> tuple[int, int, list[str]]:
-    """The clean proposition's (subject, account, match_refs) by position 1
-    in the ordering (flagged orders first)."""
-    proposition = state.queue["propositions"][1]
-    subject = proposition["subject"]["entity_id"]
-    account = proposition["target"].get("account_id")
-    return subject, account, [row["match_ref"] for row in proposition["candidate_rows"]]
+def _clean_refs(state: IdentityReviewState) -> tuple[int, int, int, list[str]]:
+    """The clean proposition located by its subject label (never by
+    position — lane ordering puts confirmable propositions first, so the
+    clean artist leads the queue): returns (queue_index, subject, account,
+    match_refs)."""
+    for index, proposition in enumerate(state.queue["propositions"]):
+        if proposition["subject"]["label"] == "cleanartist@danbooru":
+            return (
+                index,
+                proposition["subject"]["entity_id"],
+                proposition["target"].get("account_id"),
+                [row["match_ref"] for row in proposition["candidate_rows"]],
+            )
+    raise AssertionError("clean proposition not found in queue")
 
 
 def _candidate_id_of(connection: sqlite3.Connection, subject_id: int) -> int:
@@ -426,7 +474,7 @@ def test_stale_decision_is_rejected_and_records_nothing(tmp_path: Path) -> None:
     with CatalogDatabase(catalog) as database:
         connection = database.connection
         state = IdentityReviewState(database, _media_root(tmp_path))
-        subject, _account, match_refs = _clean_refs(state)
+        index, subject, _account, match_refs = _clean_refs(state)
         candidate_id = _candidate_id_of(connection, subject)
         # The candidate changed after the page loaded.
         connection.execute(
@@ -436,7 +484,7 @@ def test_stale_decision_is_rejected_and_records_nothing(tmp_path: Path) -> None:
         )
         connection.commit()
 
-        result = state.record(1, "confirm", None, expected_match_refs=match_refs)
+        result = state.record(index, "confirm", None, expected_match_refs=match_refs)
         failures = [row for row in result["results"] if not row["ok"]]
         assert len(failures) == 1
         assert "stale" in failures[0]["error"]
@@ -459,7 +507,7 @@ def test_two_row_proposition_partial_failure_names_the_row(tmp_path: Path) -> No
         # A second claimed spelling of the same URL family resolving to the
         # same account: a second candidate row on the SAME proposition.
         state = IdentityReviewState(database, _media_root(tmp_path))
-        subject, account, _first_refs = _clean_refs(state)
+        _index, subject, account, _first_refs = _clean_refs(state)
         run_id = _seed_discovery_run(connection)
         second_reference = _seed_handle_reference(
             connection, "cleanartist_", resolved_account_id=account
@@ -488,8 +536,7 @@ def test_two_row_proposition_partial_failure_names_the_row(tmp_path: Path) -> No
         )
         connection.commit()
         state.refresh()
-        proposition = state.queue["propositions"][1]
-        match_refs = [row["match_ref"] for row in proposition["candidate_rows"]]
+        index, _subject, _account, match_refs = _clean_refs(state)
         assert len(match_refs) == 2
 
         # The second-sorted row changed after the page loaded.
@@ -502,7 +549,7 @@ def test_two_row_proposition_partial_failure_names_the_row(tmp_path: Path) -> No
         )
         connection.commit()
 
-        result = state.record(1, "confirm", None, expected_match_refs=match_refs)
+        result = state.record(index, "confirm", None, expected_match_refs=match_refs)
         ok_rows = [row for row in result["results"] if row["ok"]]
         failed_rows = [row for row in result["results"] if not row["ok"]]
         assert len(ok_rows) == 1
@@ -627,3 +674,249 @@ def test_speculative_preconnect_does_not_block_requests(tmp_path: Path) -> None:
             server.server_close()
     finally:
         database.close()
+
+
+# ── operator follow-up round 2: bind flow, lanes, goto, deferred ──────
+
+
+MID = "2026-03-01T00:00:00Z"
+
+
+def _bindable_catalog(tmp_path: Path) -> tuple[Path, int, int]:
+    """Two propositions: `cleanartist@danbooru` is an immediately
+    confirmable resolved-account claim (lane confirmable, no name match),
+    and `bindme@danbooru` is a needs_binding claim — the artist's
+    directory claims the X handle `bindme`, which account 900 demonstrably
+    holds with the claim inside the observation window.  After a bind the
+    retargeted `bindme` proposition name-matches its account and sorts
+    AHEAD of cleanartist, so a cursor that stayed put would land on the
+    WRONG proposition — the regression the live catalog caught.  Returns
+    (catalog, reference_id, account_id)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        # The confirmable proposition that outranks the handle claim today.
+        clean_entity = _seed_entity(connection, "danbooru", "d:2", "cleanartist", [])
+        clean_account = _seed_account(connection, "x", "901")
+        _seed_snapshot(connection, clean_account, observed_at=NOW, handle="unrelated")
+        _seed_candidate(connection, clean_entity, target_account_id=clean_account)
+        # The needs_binding proposition.
+        subject = _seed_entity(connection, "danbooru", "d:1", "bindme", [])
+        run_id = _seed_discovery_run(connection)
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=NOW, handle="bindme")
+        _seed_snapshot(connection, account, observed_at=LATER, handle="bindme")
+        reference = _seed_handle_reference(connection, "bindme")
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/bindme",
+            observed_at=MID,
+            subject_attribution_id=subject,
+        )
+        obs = _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=MID,
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(
+            connection, subject, target_reference_id=reference, evidence_observations=[(obs, link)]
+        )
+        connection.commit()
+    return catalog, reference, account
+
+
+def test_bind_retargets_refreshes_and_stays_on_the_proposition(tmp_path: Path) -> None:
+    """Finding 2: the in-review bind goes through the existing binding
+    service, resolves the reference, retargets the pending candidate to
+    its account, refreshes the queue, and the cursor FOLLOWS the
+    retargeted proposition — which re-sorts ahead of the confirmable
+    candidate that outranked it before — ready for the separate confirm
+    decision."""
+    catalog, reference, account = _bindable_catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        # cleanartist (confirmable, index 0) outranks the handle claim
+        # (needs_binding, index 1) before the bind.
+        assert state.current()["subject"]["label"] == "cleanartist@danbooru"
+        state.goto(1)
+        proposition = state.current()
+        assert proposition is not None
+        assert proposition["lane"] == "needs_binding"
+        assert proposition["confirmable"] is False
+
+        result = state.bind(reference, account, "browser bind")
+        assert result["bound"] is True
+        assert result["candidates_retargeted"] == 1
+
+        # The service's own effects: binding decision recorded, reference
+        # resolved, candidate retargeted — never a silent frontend write.
+        assert (
+            connection.execute(
+                "SELECT resolved_account_id FROM platform_references"
+                " WHERE platform_reference_id = ?",
+                (reference,),
+            ).fetchone()[0]
+            == account
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM handle_binding_decisions"
+                " WHERE platform_reference_id = ? AND decision = 'bound'",
+                (reference,),
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            connection.execute(
+                "SELECT target_account_id FROM attribution_match_candidates"
+                " WHERE target_reference_id = ?",
+                (reference,),
+            ).fetchone()[0]
+            == account
+        )
+
+        # Refreshed and located: the same proposition, now confirmable.
+        current = state.current()
+        assert current is not None
+        assert current["target"]["kind"] == "account"
+        assert current["target"]["account_id"] == account
+        assert current["lane"] == "confirmable"
+        assert current["confirmable"] is True
+
+
+def test_bind_fails_closed_without_temporal_evidence(tmp_path: Path) -> None:
+    """The binding service's fail-closed rule rides through the browser:
+    binding to an account whose history never showed the handle records
+    nothing and the proposition stays needs_binding."""
+    catalog, reference, _account = _bindable_catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        stranger = _seed_account(connection, "x", "902")
+        _seed_snapshot(connection, stranger, observed_at=NOW, handle="someone_else")
+        connection.commit()
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        with pytest.raises(ValueError, match="temporal evidence"):
+            state.bind(reference, stranger, None)
+        assert (
+            connection.execute(
+                "SELECT resolved_account_id FROM platform_references"
+                " WHERE platform_reference_id = ?",
+                (reference,),
+            ).fetchone()[0]
+            is None
+        )
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM handle_binding_decisions WHERE platform_reference_id = ?",
+                (reference,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_server_bind_goto_and_deferred_routes(tmp_path: Path) -> None:
+    """HTTP-level: POST /bind runs the reviewed bind, /goto jumps to a
+    related proposition, and the lane/deferred query params select the
+    visible slice."""
+    catalog, reference, account = _bindable_catalog(tmp_path)
+    media_root = _media_root(tmp_path)
+    holder: list = []
+    ready = threading.Event()
+
+    def run_worker() -> None:
+        server, database, state = create_identity_review_server(catalog, media_root, port=0)
+        holder.extend((server, database, state))
+        ready.set()
+        try:
+            server.serve_forever()
+        finally:
+            server.server_close()
+            database.close()
+
+    thread = threading.Thread(target=run_worker, daemon=True)
+    thread.start()
+    assert ready.wait(timeout=10)
+    server, _database, _state = holder
+    port = server.server_address[1]
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10) as client:
+            # The needs_binding page (index 1; cleanartist is at 0)
+            # offers the bind panel.
+            page = client.get("/goto?i=1")
+            assert "bind approval" in page.text
+            assert "bindme" in page.text
+
+            # The reviewed bind lands through the server.
+            bound = client.post("/bind", json={"reference_id": reference, "account_id": account})
+            assert bound.status_code == 200
+            payload = json.loads(bound.text)
+            assert payload["candidates_retargeted"] == 1
+
+            # After the bind, the page re-renders the same proposition as a
+            # confirmable account target.
+            page = client.get("/")
+            assert "ready to confirm" in page.text
+            assert "onclick=\"decide('confirm')\"" in page.text
+
+            # Bad binds fail closed through the route.
+            failed = client.post("/bind", json={"reference_id": reference, "account_id": 99999})
+            assert failed.status_code in (400, 500)
+
+            # Lane chips and goto navigation work.
+            lane_view = client.get("/?lane=needs_binding")
+            assert "No pending propositions remain in lane 'needs_binding'" in lane_view.text
+            goto = client.get("/goto?i=0")
+            assert goto.status_code == 200
+            # The explicit jump clears the lane view: it lands on the
+            # requested proposition (index 0 = the retargeted bindme),
+            # not a snap back into the (empty) lane slice.
+            assert "bindme" in goto.text
+            assert "ready to confirm" in goto.text
+            bad_goto = client.get("/goto?i=abc")
+            assert bad_goto.status_code == 400
+
+            # The deferred view names its scope (nothing deferred yet).
+            deferred_view = client.get("/?deferred=1")
+            assert "queue empty" in deferred_view.text
+            assert "in the deferred view" in deferred_view.text
+
+            # The chips' own vocabulary: ?lane=all is the unfiltered view.
+            all_view = client.get("/?lane=all")
+            assert "ready to confirm" in all_view.text
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_stable_id_reference_renders_ready_to_confirm_without_bind_panel(
+    tmp_path: Path,
+) -> None:
+    """The live haku89 case: a stable-id (numeric pixiv id) claim is
+    confirmable through the service's own materialization, and the page
+    must say so — no contradictory unresolvable reason, no bind panel, no
+    bind shortcut."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "stable_artist", [])
+        reference = _seed_handle_reference(connection, "9153585", identifier_kind="stable_id")
+        _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        page = state.page()
+        assert page is not None
+        assert "stable id" in page
+        assert "confirm materializes it" in page
+        assert "ready to confirm" in page  # CSS uppercases it on display
+        assert "onclick=\"decide('confirm')\"" in page
+        assert "bind approval" not in page
+        assert "unresolvable today" not in page
+        assert "BIND_REFERENCE_ID" not in page  # substitutions intact
+        assert "'b' && false" in page  # the bind shortcut is gated off

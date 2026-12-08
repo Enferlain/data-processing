@@ -136,6 +136,91 @@ _POST_CLAIMS_SQL = """
 """
 
 
+def reference_corroboration(connection: sqlite3.Connection, reference_id: int) -> dict[str, Any]:
+    """Canonical temporal corroboration for one handle-kind account
+    reference — the ONE policy the handle-resolution report, the
+    review-queue projection, and the bind-approval evidence share.
+
+    Returns every candidate account whose platform history shows the
+    claimed handle (never a LIMIT-1 pick), each with its observation
+    window and the window-based classification: temporal when the
+    claimed handle's window on that account CONTAINS the claim
+    observation, historical when the account shows the handle but the
+    window does not contain the claim (acquired after — reuse risk —
+    renamed away before the claim, or times unknown).  The
+    reference-level classification is temporal when any candidate is
+    temporal, historical when candidates exist but none is, unilateral
+    when no account shows the handle.  ``ambiguous`` marks the
+    handle-reuse shape where more than one account's history shows it.
+    """
+    row = connection.execute(
+        """SELECT pr.platform_id, pr.native_identifier, p.platform_key,
+                  pr.identifier_kind, pr.canonical_target_url
+             FROM platform_references pr JOIN platforms p USING(platform_id)
+            WHERE pr.platform_reference_id = ?""",
+        (reference_id,),
+    ).fetchone()
+    if row is None:
+        return {
+            "classification": "unknown",
+            "candidates": [],
+            "ambiguous": False,
+            "claimed_handle": None,
+            "platform": None,
+            "claimed_url": None,
+            "identifier_kind": None,
+            "claim_observed_at": None,
+        }
+    claimed = str(row["native_identifier"])
+    claim_observed_at = connection.execute(
+        _CLAIM_TIME_SQL, {"reference_id": reference_id}
+    ).fetchone()["claim_observed_at"]
+    matched = connection.execute(
+        _CANDIDATE_SQL,
+        {"claimed": claimed, "platform_id": int(row["platform_id"])},
+    ).fetchall()
+    candidates: list[dict[str, Any]] = []
+    for account in matched:
+        first = account["first_observed_at"]
+        handle_last = account["claimed_handle_last_observed_at"]
+        temporal = (
+            claim_observed_at is not None
+            and first is not None
+            and handle_last is not None
+            and str(first) <= str(claim_observed_at)
+            and str(claim_observed_at) <= str(handle_last)
+        )
+        candidates.append(
+            {
+                "account_id": int(account["account_id"]),
+                "native_account_id": str(account["native_account_id"]),
+                "first_observed_at": first,
+                "last_observed_at": handle_last,
+                "latest_handle": account["latest_handle"],
+                "latest_handle_observed_at": account["latest_handle_observed_at"],
+                "renamed": str(account["latest_handle"]).lower() != claimed.lower(),
+                "distinct_handle_count": int(account["distinct_handle_count"]),
+                "corroboration": "temporal" if temporal else "historical",
+            }
+        )
+    if not candidates:
+        classification = "unilateral"
+    elif any(candidate["corroboration"] == "temporal" for candidate in candidates):
+        classification = "temporal"
+    else:
+        classification = "historical"
+    return {
+        "classification": classification,
+        "candidates": candidates,
+        "ambiguous": len(candidates) > 1,
+        "claimed_handle": claimed,
+        "platform": str(row["platform_key"]),
+        "claimed_url": str(row["canonical_target_url"]),
+        "identifier_kind": str(row["identifier_kind"]),
+        "claim_observed_at": claim_observed_at,
+    }
+
+
 def build(
     connection: sqlite3.Connection, *, limit: int, platform: str | None = None
 ) -> ProjectionResult:
@@ -147,25 +232,21 @@ def build(
             exclusions["platform_filtered"] = exclusions.get("platform_filtered", 0) + 1
             continue
         reference_id = int(row["platform_reference_id"])
-        claimed = str(row["native_identifier"])
+        # One canonical policy: the per-reference corroboration shared with
+        # the review queue and the bind-approval evidence.
+        corroboration = reference_corroboration(connection, reference_id)
         claims = _claims(connection, reference_id)
-        claim_observed_at = connection.execute(
-            _CLAIM_TIME_SQL, {"reference_id": reference_id}
-        ).fetchone()["claim_observed_at"]
-        matched = connection.execute(
-            _CANDIDATE_SQL,
-            {"claimed": claimed, "platform_id": int(row["platform_id"])},
-        ).fetchall()
+        matched = corroboration["candidates"]
         if not matched:
             candidates.append(
                 enforce_allowlist(
                     {
                         "platform_reference_id": reference_id,
-                        "platform": str(row["platform_key"]),
-                        "claimed_handle": claimed,
-                        "claimed_url": str(row["canonical_target_url"]),
+                        "platform": corroboration["platform"],
+                        "claimed_handle": corroboration["claimed_handle"],
+                        "claimed_url": corroboration["claimed_url"],
                         "corroboration": "unilateral",
-                        "claim_observed_at": claim_observed_at,
+                        "claim_observed_at": corroboration["claim_observed_at"],
                         "candidate_account_id": None,
                         "candidate_native_id": None,
                         "first_observed_at": None,
@@ -181,45 +262,25 @@ def build(
                 )
             )
             continue
-        ambiguous = len(matched) > 1
+        ambiguous = corroboration["ambiguous"]
         for account in matched:
-            latest_handle = account["latest_handle"]
-            first_observed_at = account["first_observed_at"]
-            # Temporal (operator review round 2, finding 2): the claimed
-            # handle's observation window on the account CONTAINS the claim
-            # — first observation at or before the claim, the handle's own
-            # last observation at or after it.  Historical covers both
-            # sides: the account acquired the handle only after the claim
-            # (reuse risk), renamed away before the claim was observed
-            # (the directory listing lags), or the times are unknown —
-            # agreement without ownership at claim time.
-            handle_last = account["claimed_handle_last_observed_at"]
-            temporal = (
-                claim_observed_at is not None
-                and first_observed_at is not None
-                and handle_last is not None
-                and str(first_observed_at) <= str(claim_observed_at)
-                and str(claim_observed_at) <= str(handle_last)
-            )
             candidates.append(
                 enforce_allowlist(
                     {
                         "platform_reference_id": reference_id,
-                        "platform": str(row["platform_key"]),
-                        "claimed_handle": claimed,
-                        "claimed_url": str(row["canonical_target_url"]),
-                        "corroboration": "temporal" if temporal else "historical",
-                        "claim_observed_at": claim_observed_at,
-                        "candidate_account_id": int(account["account_id"]),
-                        "candidate_native_id": str(account["native_account_id"]),
-                        "first_observed_at": first_observed_at,
-                        "claimed_handle_last_observed_at": account[
-                            "claimed_handle_last_observed_at"
-                        ],
-                        "latest_handle": latest_handle,
+                        "platform": corroboration["platform"],
+                        "claimed_handle": corroboration["claimed_handle"],
+                        "claimed_url": corroboration["claimed_url"],
+                        "corroboration": account["corroboration"],
+                        "claim_observed_at": corroboration["claim_observed_at"],
+                        "candidate_account_id": account["account_id"],
+                        "candidate_native_id": account["native_account_id"],
+                        "first_observed_at": account["first_observed_at"],
+                        "claimed_handle_last_observed_at": account["last_observed_at"],
+                        "latest_handle": account["latest_handle"],
                         "latest_handle_observed_at": account["latest_handle_observed_at"],
-                        "distinct_handle_count": int(account["distinct_handle_count"]),
-                        "renamed": str(latest_handle).lower() != claimed.lower(),
+                        "distinct_handle_count": account["distinct_handle_count"],
+                        "renamed": account["renamed"],
                         "ambiguous": ambiguous,
                         "claims": claims,
                     },

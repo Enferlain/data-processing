@@ -46,14 +46,30 @@ class IdentityReviewState:
         self.sankaku_media = SankakuDisplayResolver()
         self.queue = build_review_queue(self.connection, state="pending")
         self.cursor = 0
+        self.lane: str | None = None
+        self.deferred_only = False
+        self._located_reference_id: int | None = None
+        self._located_subject_id: int | None = None
 
     # ── navigation ─────────────────────────────────────────────────────
 
     def refresh(self) -> None:
-        """Rebuild the queue from candidate state (after decisions); the
-        cursor stays, so it now points at the next undecided proposition
-        (confirmed/rejected rows have left the pending queue)."""
+        """Rebuild the queue from candidate state (after decisions/binds).
+        The cursor stays put — it now points at the proposition that took
+        the decided one's place — is clamped to the queue, and a located
+        target (a just-bound reference) keeps the operator on the same
+        proposition, preferring the same subject when two propositions
+        claim the bound reference; an active lane or deferred view
+        re-snaps the cursor into the visible slice."""
+        located = self._located_reference_id
+        located_subject = self._located_subject_id
         self.queue = build_review_queue(self.connection, state="pending")
+        self._located_reference_id = None
+        self._located_subject_id = None
+        self.cursor = max(0, min(self.cursor, len(self.queue["propositions"]) - 1))
+        if located is not None:
+            self._locate_reference(located, preferred_subject=located_subject)
+        self._snap_into_view()
 
     def current(self) -> dict[str, Any] | None:
         propositions = self.queue["propositions"]
@@ -64,9 +80,99 @@ class IdentityReviewState:
     def _valid_cursor(self) -> bool:
         return 0 <= self.cursor < len(self.queue["propositions"])
 
-    def advance(self, delta: int) -> None:
+    # Lane and deferred filters select the VISIBLE slice of the ordered
+    # queue (finding 7): the default view is the full lane-ordered queue —
+    # actionable candidates first — and lane chips / the deferred view let
+    # the operator work one slice at a time.
+    def set_view(self, lane: str | None, deferred_only: bool) -> None:
+        # The chips call the unfiltered view "all" (the all chip links to
+        # bare "/"): honor `?lane=all` the same way rather than filtering
+        # for a nonexistent lane and rendering an empty page.
+        self.lane = None if lane in (None, "all") else lane
+        self.deferred_only = deferred_only
+        self._snap_into_view()
+
+    def _snap_into_view(self) -> None:
+        """Keep the cursor inside the visible slice: switching to a lane or
+        deferred view (or a refresh that decided the current proposition)
+        moves the cursor to the nearest visible proposition instead of
+        rendering a hidden one at position 0."""
+        visible = self._visible()
+        if not visible:
+            return
+        indexes = [index for index, _proposition in visible]
+        if self.cursor in indexes:
+            return
+        after = [index for index in indexes if index > self.cursor]
+        self.cursor = min(after) if after else indexes[-1]
+
+    def _visible(self) -> list[tuple[int, dict[str, Any]]]:
         propositions = self.queue["propositions"]
-        self.cursor = max(0, min(len(propositions) - 1, self.cursor + delta))
+        visible = []
+        for index, proposition in enumerate(propositions):
+            if self.lane is not None and proposition["lane"] != self.lane:
+                continue
+            if self.deferred_only and not proposition["deferred"]:
+                continue
+            visible.append((index, proposition))
+        return visible
+
+    def _visible_position(self) -> tuple[int, int]:
+        """(1-based visible position, visible total) for the cursor."""
+        visible = self._visible()
+        for order, (index, _proposition) in enumerate(visible):
+            if index == self.cursor:
+                return order + 1, len(visible)
+        return 0, len(visible)
+
+    def advance(self, delta: int) -> None:
+        visible = self._visible()
+        if not visible:
+            return
+        positions = [index for index, _ in visible]
+        try:
+            spot = positions.index(self.cursor)
+        except ValueError:
+            spot = 0
+        spot = max(0, min(len(visible) - 1, spot + delta))
+        self.cursor = visible[spot][0]
+
+    def goto(self, index: int) -> None:
+        if 0 <= index < len(self.queue["propositions"]):
+            self.cursor = index
+
+    def locate_reference(self, reference_id: int) -> bool:
+        """Move the cursor to the proposition claiming this reference."""
+        return self._locate_reference(reference_id)
+
+    def _locate_reference(self, reference_id: int, *, preferred_subject: int | None = None) -> bool:
+        """Move the cursor to the proposition claiming this reference —
+        a bare handle target (reference_id) or an account the reference
+        retargeted into (reference_ids).  When several propositions claim
+        it (two artist entries citing the same handle), prefer the one
+        for ``preferred_subject`` so a bind keeps the operator on the
+        proposition they bound from, falling back to the first match."""
+        wanted = int(reference_id)
+        fallback: int | None = None
+        for index, proposition in enumerate(self.queue["propositions"]):
+            target = proposition["target"]
+            claims_reference = target.get("reference_id") == wanted or wanted in (
+                target.get("reference_ids") or []
+            )
+            if not claims_reference:
+                continue
+            if (
+                preferred_subject is None
+                or proposition["subject"]["entity_id"] == preferred_subject
+            ):
+                self.cursor = index
+                return True
+            if fallback is None:
+                fallback = index
+        if fallback is not None:
+            self.cursor = fallback
+            return True
+        return False
 
     def group_of(self, proposition: dict[str, Any]) -> dict[str, Any] | None:
         """The artist group (identity- or entity-keyed) the proposition's
@@ -81,19 +187,57 @@ class IdentityReviewState:
                 return group
         return None
 
+    def related_in_group(self, proposition: dict[str, Any]) -> list[dict[str, Any]]:
+        """Other propositions of the same artist group (bounded) — the
+        operator sees what else this artist is claimed against without
+        leaving the page."""
+        group = self.group_of(proposition)
+        if group is None:
+            return []
+        related = []
+        for index, other in enumerate(self.queue["propositions"]):
+            if index == self.cursor:
+                continue
+            if tuple(group["key"]) == (
+                ("identity", *other["subject"]["identity_ids"])
+                if other["subject"]["identity_ids"]
+                else ("entity", other["subject"]["entity_id"])
+            ):
+                related.append({"queue_index": index, "proposition": other})
+                if len(related) >= 6:
+                    break
+        return related
+
     # ── page assembly ──────────────────────────────────────────────────
 
     def page(self) -> str | None:
+        # An active lane or deferred view selects the visible slice: an
+        # EMPTY slice renders the queue-empty page (never a hidden
+        # proposition at position 0), and a cursor left outside the slice
+        # snaps back into it.
+        self._snap_into_view()
+        if not self._visible():
+            return render_identity_queue_empty(
+                self.queue["totals"], self.lane, deferred_only=self.deferred_only
+            )
         proposition = self.current()
         if proposition is None:
-            return render_identity_queue_empty(self.queue["totals"])
+            return render_identity_queue_empty(
+                self.queue["totals"], self.lane, deferred_only=self.deferred_only
+            )
+        pos, visible_total = self._visible_position()
         return render_identity_page(
             proposition,
+            queue=self.queue,
+            lane=self.lane,
+            deferred_only=self.deferred_only,
             subject_art=self._artwork_views(proposition["representative_posts"]["subject"]),
             target_art=self._artwork_views(proposition["representative_posts"]["target"]),
-            pos=self.cursor + 1,
-            total=self.queue["totals"]["propositions"],
+            pos=pos,
+            visible_total=visible_total,
+            queue_index=self.cursor,
             group=self.group_of(proposition),
+            related=self.related_in_group(proposition),
         )
 
     def dossier_page(self) -> str | None:
@@ -180,6 +324,31 @@ class IdentityReviewState:
             self.refresh()
         return {"decision": decision, "results": results}
 
+    def bind(self, reference_id: int, account_id: int, note: str | None) -> dict[str, Any]:
+        """Record a reviewed handle binding through the EXISTING binding
+        service (fail-closed on temporal evidence), then refresh and stay
+        on the same proposition: the service resolves the reference and
+        retargets its pending candidates, so the proposition re-presents as
+        a confirmable account target.  Binding is its own decision — the
+        identity confirmation still goes through the candidate review.
+        """
+        from media_catalog.discovery.review import MatchReviewService
+
+        viewed = self.current()
+        viewed_subject = int(viewed["subject"]["entity_id"]) if viewed is not None else None
+        service = MatchReviewService(self.database)
+        outcome = service.bind_handle_reference(int(reference_id), int(account_id), note=note)
+        self._located_reference_id = int(reference_id)
+        self._located_subject_id = viewed_subject
+        self.refresh()
+        return {
+            "bound": True,
+            "platform_reference_id": int(reference_id),
+            "account_id": int(account_id),
+            "candidates_retargeted": outcome["candidates_retargeted"],
+            "decision_id": outcome["decision_id"],
+        }
+
 
 def _find_matching_managed_roots(connection: sqlite3.Connection, media_root: Path) -> set[int]:
     """Managed roots matching the media root by strict dev:ino identity —
@@ -208,21 +377,29 @@ def _find_matching_managed_roots(connection: sqlite3.Connection, media_root: Pat
 _STYLE = """
  body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; }
  header { padding: 10px 16px; background: #1d1d1d; display: flex; gap: 16px;
-          align-items: baseline; justify-content: space-between; }
+          align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
  header b { font-size: 15px; }
  header .pos { color: #8ab4f8; }
+ .lanes { padding: 6px 16px; background: #171717; border-bottom: 1px solid #262626;
+          display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+ .lanes a { color: #8ab4f8; text-decoration: none; padding: 3px 10px; border-radius: 10px;
+            background: #242424; }
+ .lanes a.active { background: #1f4d8f; color: #fff; }
+ .lanes a.dimmed { color: #777; }
  .group-line { padding: 6px 16px; color: #fdd663; font-size: 13px; background: #191919;
                border-bottom: 1px solid #282828; }
- .panels { display: flex; gap: 8px; padding: 8px; box-sizing: border-box; }
- .panel { flex: 1; background: #181818; border-radius: 6px; padding: 10px 12px; min-width: 0; }
- .panel h3 { margin: 0 0 6px 0; font-size: 14px; color: #8ab4f8; }
- .panel .row { font-size: 13px; color: #ccc; padding: 2px 0; overflow-wrap: anywhere; }
- .panel .row b { color: #eee; }
- .evidence { padding: 8px 16px; font-size: 13px; }
- .evidence h3 { margin: 0 0 4px 0; font-size: 13px; color: #8ab4f8; }
- .evidence table { border-collapse: collapse; width: 100%; }
- .evidence td { border-top: 1px solid #282828; padding: 4px 8px 4px 0; color: #ccc;
-                vertical-align: top; }
+ .related { padding: 4px 16px 8px 16px; font-size: 12px; color: #9aa4b2; }
+ .related a { color: #8ab4f8; text-decoration: none; }
+ .statement { padding: 8px 16px 0 16px; font-size: 13px; color: #eee; }
+ .statement .row b { font-size: 14px; }
+ .statement a, .panel a, .reason a { color: #8ab4f8; }
+ .legend { padding: 4px 16px; font-size: 12px; color: #9aa4b2; }
+ .reason { margin: 8px 16px; padding: 8px 12px; background: #3a2a12; color: #fde68a;
+           border: 1px solid #a16207; border-radius: 6px; font-size: 13px; }
+ .bind { margin: 8px 16px; padding: 10px 12px; background: #12283a; color: #bfdbfe;
+         border: 1px solid #1e4d8f; border-radius: 6px; font-size: 13px; }
+ .bind table { border-collapse: collapse; margin: 6px 0; }
+ .bind td { padding: 3px 12px 3px 0; color: #bfdbfe; font-size: 12px; }
  .badge { display: inline-block; font-size: 11px; font-weight: bold; padding: 3px 8px;
           border-radius: 4px; margin: 6px 16px 0 16px; text-transform: uppercase;
           letter-spacing: .5px; }
@@ -230,15 +407,31 @@ _STYLE = """
  .badge.competition { background: #7c2d12; color: #fed7aa; }
  .badge.bridge { background: #1e3a8a; color: #bfdbfe; }
  .badge.temporal { background: #713f12; color: #fde68a; }
- .art { padding: 8px 16px; display: flex; gap: 8px; }
- .art .thumb { flex: 1; background: #202020; border-radius: 6px; overflow: hidden;
-               display: flex; flex-direction: column; max-width: 25%; }
+ .badge.same-artist { background: #14532d; color: #bbf7d0; }
+ .panels { display: flex; gap: 8px; padding: 8px; box-sizing: border-box; }
+ .panel { flex: 1; background: #181818; border-radius: 6px; padding: 10px 12px; min-width: 0; }
+ .panel h3 { margin: 0 0 6px 0; font-size: 14px; color: #8ab4f8; }
+ .panel .row { font-size: 13px; color: #ccc; padding: 2px 0; overflow-wrap: anywhere; }
+ .panel .row b { color: #eee; }
+ .panel img.avatar { width: 48px; height: 48px; border-radius: 6px; float: right;
+                     margin-left: 10px; background: #222; }
+ .evidence { padding: 8px 16px; font-size: 13px; }
+ .evidence h3 { margin: 0 0 4px 0; font-size: 13px; color: #8ab4f8; }
+ .evidence table { border-collapse: collapse; width: 100%; }
+ .evidence td { border-top: 1px solid #282828; padding: 4px 8px 4px 0; color: #ccc;
+                vertical-align: top; }
+ .art-title { padding: 8px 16px 0 16px; font-size: 13px; color: #8ab4f8; }
+ .art { padding: 4px 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+ .art .thumb { background: #202020; border-radius: 6px; overflow: hidden;
+               display: flex; flex-direction: column; max-width: 23%; }
  .art .thumb .media-elem { width: 100%; height: 140px; object-fit: contain; background: #000; }
  .art .thumb video.media-elem { height: 140px; }
  .art .thumb .meta { font-size: 11px; color: #aaa; padding: 4px 6px; overflow: hidden;
                      text-overflow: ellipsis; white-space: nowrap; }
+ .art-note { padding: 2px 16px; font-size: 12px; color: #9aa4b2; }
+ .shared-line { padding: 4px 16px; font-size: 13px; color: #ccc; }
  .status-bar { position: fixed; bottom: 64px; left: 16px; right: 16px; padding: 8px 16px;
-               font-size: 13px; border-radius: 4px; z-index: 100; }
+              font-size: 13px; border-radius: 4px; z-index: 100; }
  .status-bar.error { background: #5c1d1d; color: #ffcdd2; border: 1px solid #ef5350; }
  .status-bar.success { background: #1b4d2e; color: #c8e6c9; border: 1px solid #4caf50; }
  .bar { position: fixed; bottom: 0; left: 0; right: 0; background: #1d1d1d; padding: 10px 16px;
@@ -248,18 +441,13 @@ _STYLE = """
  button:disabled { opacity: 0.5; cursor: not-allowed; }
  button.hot { background: #1f4d8f; border-color: #2b6cb0; }
  button.hot:hover:not(:disabled) { background: #2762b3; }
+ button.bindhot { background: #166534; border-color: #15803d; }
  input[type=text] { flex: 1; font-size: 15px; padding: 10px; border-radius: 6px;
-                    border: 1px solid #444; background: #2a2a2a; color: #eee; }
+                    border: 1px solid #444; background: #2a2a2a; color: #eee; min-width: 100px; }
  .key { opacity: .6; font-size: 11px; display: block; }
  a.back { color: #8ab4f8; text-decoration: underline; }
- .art-title { padding: 8px 16px 0 16px; font-size: 13px; color: #8ab4f8; }
- .shared-line { padding: 4px 16px; font-size: 13px; color: #ccc; }
  .dossier h2 { font-size: 15px; color: #8ab4f8; margin: 16px 16px 4px 16px; }
- .statement { padding: 8px 16px 0 16px; font-size: 13px; color: #eee; }
- .statement .row b { font-size: 14px; }
- .legend { padding: 4px 16px; font-size: 12px; color: #9aa4b2; }
- .reason { margin: 8px 16px; padding: 8px 12px; background: #3a2a12; color: #fde68a;
-           border: 1px solid #a16207; border-radius: 6px; font-size: 13px; }
+ .dossier .section { padding: 4px 16px 8px 16px; font-size: 13px; color: #ccc; }
 """
 
 _KEY_HANDLER = """
@@ -294,6 +482,29 @@ function decide(decision) {{
     bar.style.display = 'block';
   }});
 }}
+function doBind() {{
+  var bar = document.getElementById('status-bar');
+  var note = document.getElementById('note');
+  var body = JSON.stringify({{
+    reference_id: BIND_REFERENCE_ID,
+    account_id: BIND_ACCOUNT_ID,
+    note: note ? note.value : null,
+  }});
+  fetch('/bind', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+        body: body}}).then(async function (response) {{
+    if (response.ok) {{
+      window.location.href = '/';
+    }} else {{
+      bar.textContent = await response.text();
+      bar.className = 'status-bar error';
+      bar.style.display = 'block';
+    }}
+  }}).catch(function (error) {{
+    bar.textContent = 'request failed: ' + error;
+    bar.className = 'status-bar error';
+    bar.style.display = 'block';
+  }});
+}}
 function navigate(delta) {{ window.location.href = delta > 0 ? '/next' : '/prev'; }}
 document.addEventListener('keydown', function (event) {{
   if (event.target && event.target.tagName === 'INPUT') return;
@@ -302,106 +513,11 @@ document.addEventListener('keydown', function (event) {{
   else if (event.key === 'c') decide('confirm');
   else if (event.key === 'x') decide('reject');
   else if (event.key === 'd') decide('defer');
+  else if (event.key === 'b' && BINDABLE) doBind();
   else if (event.key === 'o') window.location.href = '/dossier';
 }});
 </script>
 """
-
-
-def _flag_badges(proposition: dict[str, Any]) -> str:
-    flags = proposition["flags"]
-    badges = []
-    if flags["merge_conflict"]:
-        badges.append('<span class="badge merge">merge conflict</span>')
-    if flags["same_platform_competition"]:
-        badges.append('<span class="badge competition">same-platform competition</span>')
-    if flags["cross_platform_bridge"]:
-        badges.append('<span class="badge bridge">cross-platform bridge</span>')
-    if flags["temporal_uncertainty"]:
-        badges.append('<span class="badge temporal">handle temporal uncertainty</span>')
-    return "".join(badges)
-
-
-def _identity_line(identity_ids: list[int]) -> str:
-    if not identity_ids:
-        return "no confirmed identity"
-    return ", ".join(f"identity {identity}" for identity in identity_ids)
-
-
-def _subject_panel(proposition: dict[str, Any]) -> str:
-    subject = proposition["subject"]
-    alias_line = _alias_line(subject)
-    return (
-        '<div class="panel"><h3>subject artist</h3>'
-        f'<div class="row"><b>{_esc(subject["primary_name"])}</b>'
-        f" · {_esc(subject['platform'])} · entity {subject['entity_id']}</div>"
-        f'<div class="row">aliases: {_esc(alias_line)}</div>'
-        f'<div class="row">confirmed identity: {_identity_line(subject["identity_ids"])}</div>'
-        "</div>"
-    )
-
-
-def _target_panel(proposition: dict[str, Any]) -> str:
-    target = proposition["target"]
-    if target["kind"] == "account":
-        rows = [
-            f'<div class="row"><b>{_esc(target["handle"] or "?")}</b> · {_esc(target["platform"])}'
-            f" · account {target['account_id']}</div>",
-            f'<div class="row">display name: {_esc(target["display_name"] or "—")}</div>',
-            f'<div class="row">bio: {_esc(target["bio"] or "—")}</div>',
-            f'<div class="row">website: {_esc(target["website_url"] or "—")}</div>',
-            f'<div class="row">last observed: {_esc(target["observed_at"] or "—")}</div>',
-        ]
-    elif target["kind"] == "handle":
-        corroboration = _esc(target.get("classification", "?"))
-        claim_observed = _esc(target.get("claim_observed_at") or "—")
-        first_observed = _esc(target.get("first_observed_at") or "—")
-        rows = [
-            f'<div class="row"><b>handle {_esc(target.get("claimed_handle", "?"))}</b>'
-            f" · {_esc(target.get('platform', '?'))} · reference {target['reference_id']}</div>",
-            f'<div class="row">claim observed: {claim_observed}</div>',
-            f'<div class="row">first account observation: {first_observed}</div>',
-            f'<div class="row">corroboration: {corroboration}</div>',
-        ]
-    else:
-        rows = [
-            f'<div class="row"><b>{_esc(target["primary_name"] or "?")}</b>'
-            f" · {_esc(target['platform'])} · entity {target['entity_id']}</div>",
-            f'<div class="row">aliases: {_esc(_alias_line(target))}</div>',
-            f'<div class="row">confirmed identity: {_identity_line(target["identity_ids"])}</div>',
-        ]
-    return '<div class="panel"><h3>target</h3>' + "".join(rows) + "</div>"
-
-
-def _evidence_rows(proposition: dict[str, Any]) -> str:
-    rows = []
-    for row in proposition["evidence"]:
-        claim_source = row["claim_source"] or "—"
-        url = row["original_url"] or ""
-        rows.append(
-            "<tr>"
-            f"<td>{_esc(row['evidence_kind'])} · {_esc(row['strength'])}</td>"
-            f"<td>{_esc(claim_source)}</td>"
-            f"<td>{_esc(row['observed_at'] or '—')}</td>"
-            f"<td>{_esc(str(url)[:100])}</td>"
-            "</tr>"
-        )
-    if not rows:
-        rows.append('<tr><td colspan="4">no attached evidence rows</td></tr>')
-    header = "<tr><td>kind · strength</td><td>claim source</td><td>observed</td><td>url</td></tr>"
-    return header + "".join(rows)
-
-
-def _art_pane(views: list[dict[str, str]], empty_note: str) -> str:
-    if not views:
-        return f'<div class="row" style="padding: 4px 16px;">{empty_note}</div>'
-    panes = []
-    for view in views:
-        panes.append(
-            f'<div class="thumb">{view["media_html"]}'
-            f'<div class="meta">{_esc(view["name"])}</div></div>'
-        )
-    return f'<div class="art">{"".join(panes)}</div>'
 
 
 def _esc(value: str) -> str:
@@ -428,10 +544,110 @@ def _alias_line(target: dict[str, Any]) -> str:
     return ", ".join(aliases) if aliases else "—"
 
 
+def _link(url: str | None, text: str | None = None) -> str:
+    """Clickable external URL (opened in a new tab), or an em dash."""
+    if not url:
+        return "—"
+    label = _esc(text or url)
+    return f'<a href="{_esc(url)}" target="_blank" rel="noopener">{label}</a>'
+
+
+def _identity_line(identity_ids: list[int]) -> str:
+    if not identity_ids:
+        return "no confirmed identity"
+    return ", ".join(f"identity {identity}" for identity in identity_ids)
+
+
+def _flag_badges(proposition: dict[str, Any]) -> str:
+    flags = proposition["flags"]
+    badges = []
+    lane_badge = {
+        "confirmable": "ready to confirm",
+        "needs_binding": "needs handle binding",
+        "conflict": "conflicting claims",
+        "unresolved": "unresolved claim",
+    }
+    badges.append(f'<span class="badge bridge">{lane_badge[proposition["lane"]]}</span>')
+    if flags["merge_conflict"]:
+        badges.append('<span class="badge merge">merge conflict</span>')
+    if flags["same_platform_competition"]:
+        badges.append('<span class="badge competition">same-platform competition</span>')
+    if flags["cross_platform_bridge"]:
+        badges.append('<span class="badge bridge">cross-platform bridge</span>')
+    if flags["same_artist_claims"]:
+        badges.append('<span class="badge same-artist">same artist, multiple claims</span>')
+    if flags["temporal_uncertainty"]:
+        badges.append('<span class="badge temporal">handle temporal uncertainty</span>')
+    return "".join(badges)
+
+
+def _flag_legend(proposition: dict[str, Any]) -> str:
+    flags = proposition["flags"]
+    target = proposition["target"]
+    parts = []
+    if flags["merge_conflict"]:
+        parts.append("merge conflict — both sides already belong to different confirmed identities")
+    if flags["same_platform_competition"]:
+        parts.append(
+            "same-platform competition — artists on one platform not confirmed to be"
+            " one identity claim this target (a genuine conflict)"
+        )
+    if flags["cross_platform_bridge"]:
+        parts.append(
+            "cross-platform bridge — artists on different platforms claim this target"
+            " (the reviewable identity-1 pattern)"
+        )
+    if flags["same_artist_claims"]:
+        parts.append(
+            "same artist — every claiming entry is a confirmed member of one identity;"
+            " these are one artist's own representations agreeing, not competing artists"
+        )
+    if flags["temporal_uncertainty"]:
+        classification = target.get("classification")
+        if target.get("ambiguous"):
+            parts.append(
+                "temporal uncertainty — more than one account's history shows this"
+                " handle (possible reuse): binding would be ambiguous"
+            )
+        elif classification == "historical":
+            parts.append(
+                "temporal uncertainty — an account shows this handle but OUTSIDE the"
+                " claim's window (acquired after or renamed away): historically"
+                " plausible, not provable at claim time"
+            )
+        else:
+            parts.append(
+                "temporal uncertainty — no account is provably bound to this handle"
+                " (see corroboration): an unresolvable claim is NOT a false claim"
+            )
+    if not parts:
+        return ""
+    return f'<div class="legend">{" · ".join(_esc(part) for part in parts)}</div>'
+
+
+def _lane_chips(queue: dict[str, Any], lane: str | None, deferred_only: bool) -> str:
+    """Lane and deferred navigation chips (finding 7): the default view is
+    the full lane-ordered queue; each chip narrows the visible slice."""
+    by_lane = queue["totals"]["by_lane"]
+    deferred_count = queue["totals"]["deferred"]
+    if lane is None and not deferred_only:
+        chips = ['<a href="/" class="active">all</a>']
+    else:
+        chips = ['<a href="/">all</a>']
+    for name in queue["lanes"]:
+        count = by_lane.get(name, 0)
+        active = "active" if lane == name and not deferred_only else ""
+        dim = "" if count else " dimmed"
+        chips.append(f'<a class="{active}{dim}" href="/?lane={name}">{name} ({count})</a>')
+    deferred_class = "active" if deferred_only else ""
+    chips.append(f'<a class="{deferred_class}" href="/?deferred=1">deferred ({deferred_count})</a>')
+    return f'<div class="lanes">{"".join(chips)}</div>'
+
+
 def _proposition_statement(proposition: dict[str, Any]) -> str:
-    """The proposition in one plain sentence, with what confirm would do —
-    the operator should never have to reconstruct the question from raw
-    field values."""
+    """The proposition in one plain sentence, plus what each decision would
+    record for THIS target shape (finding 8: clear explanation of what
+    each decision changes)."""
     subject = proposition["subject"]["label"]
     target = proposition["target"]
     if target["kind"] == "account":
@@ -442,117 +658,303 @@ def _proposition_statement(proposition: dict[str, Any]) -> str:
         )
         meaning = (
             "Confirm records: this account IS this artist — it joins the identity"
-            " exactly like catalog match-review."
+            " exactly like catalog match-review. Reject records: the claim is false."
+            " Defer keeps it pending for the deferred lane."
         )
     elif target["kind"] == "handle":
-        lead = (
-            f"{_esc(subject)} is claimed to own the {_esc(target.get('platform', '?'))}"
-            f" handle <b>{_esc(target.get('claimed_handle', '?'))}</b>"
-            f" (reference {target['reference_id']})."
-        )
-        meaning = (
-            "Confirm records the claim as reviewed — but a bare handle has no stable"
-            " account id, so it must be bound first (see the note below)."
-        )
+        if target.get("identifier_kind") == "stable_id":
+            lead = (
+                f"{_esc(subject)} is claimed to be the {_esc(target.get('platform', '?'))}"
+                f" account <b>{_esc(target.get('claimed_handle', '?'))}</b>"
+                f" (stable id, reference {target['reference_id']})."
+            )
+            meaning = (
+                "The stable id pins one account: confirm materializes it into a"
+                " catalog account and joins the identity exactly like catalog"
+                " match-review. Reject records: the claim is false. Defer keeps it"
+                " pending for the deferred lane."
+            )
+        else:
+            lead = (
+                f"{_esc(subject)} is claimed to own the {_esc(target.get('platform', '?'))}"
+                f" handle <b>{_esc(target.get('claimed_handle', '?'))}</b>"
+                f" (reference {target['reference_id']})."
+            )
+            meaning = (
+                "A bare handle has no stable account id, so confirm needs the reviewed"
+                " bind below first. Reject records the CLAIM as false (a dead handle is"
+                " not proof of that). Defer keeps it pending."
+            )
     else:
         lead = f"{_esc(subject)} and {_esc(target['label'])} are claimed to be the same artist."
-        meaning = "Confirm records: both entries are one artist — it joins the identities."
+        meaning = (
+            "Confirm records: both entries are one artist — it joins the identities"
+            " exactly like catalog match-review. Reject records: they are not."
+            " Defer keeps it pending."
+        )
     return f'<div class="row"><b>{lead}</b></div><div class="row">{_esc(meaning)}</div>'
 
 
-def _flag_legend(proposition: dict[str, Any]) -> str:
-    flags = proposition["flags"]
-    parts = []
-    if flags["merge_conflict"]:
-        parts.append("merge conflict — both sides already belong to different confirmed identities")
-    if flags["same_platform_competition"]:
-        parts.append(
-            "same-platform competition — multiple artists on one platform claim this"
-            " target (a genuine conflict)"
-        )
-    if flags["cross_platform_bridge"]:
-        parts.append(
-            "cross-platform bridge — the same artist's pages on multiple platforms"
-            " claim this target (corroboration, not conflict)"
-        )
-    if flags["temporal_uncertainty"]:
-        parts.append(
-            "temporal uncertainty — no account is provably bound to this handle under"
-            " the claim's timeline (see corroboration)"
-        )
-    if not parts:
-        return ""
-    return f'<div class="legend">{" · ".join(_esc(part) for part in parts)}</div>'
-
-
 def _confirm_reason(proposition: dict[str, Any]) -> str:
-    """Why confirm cannot land on this proposition yet, and the reviewed
-    path that unblocks it (binding is a separate decision — never done
-    here)."""
+    """Why confirm cannot land on this proposition yet.  For a handle an
+    unambiguous account demonstrably holds, the in-review bind below is
+    the unblock path; for a dead or ambiguous handle the claim is
+    unresolvable today — reject or defer, never a silent confirm."""
     target = proposition["target"]
     if target.get("kind") != "handle":
         return ""
-    account_id = target.get("corroborating_account_id")
-    reference_id = target["reference_id"]
-    if account_id is None:
+    if target.get("identifier_kind") == "stable_id":
+        # A stable native id pins the account: confirm materializes it
+        # through the review service's own contract — no bind needed.
+        return ""
+    if target.get("ambiguous"):
+        return (
+            "More than one account's history shows this handle — binding would be"
+            " ambiguous. Reject the claim as unverifiable, or defer it until the"
+            " handle history resolves."
+        )
+    if target.get("corroborating_account_id") is None:
         return (
             "No catalog account was ever observed holding this handle, so it cannot"
-            " be confirmed — reject it as a false claim, or defer it until evidence"
+            " be confirmed — the claim is unresolvable today, not proven false."
+            " Reject it as a claim you cannot accept, or defer it until evidence"
             " appears."
         )
-    reason = (
-        "Confirm requires a stable account: bind the handle first"
-        f" (catalog handle-bind {reference_id} --account {account_id} — a reviewed"
-        " decision backed by the temporal handle evidence), re-run discover-links,"
-        " then confirm. Reject and defer work now."
+    return (
+        "Confirm requires a stable account: bind the handle below (a reviewed"
+        " decision, fail-closed on temporal evidence), then confirm the retargeted"
+        " proposition. Reject and defer work now."
     )
-    if target.get("classification") == "historical":
-        reason += (
-            " Note: the account acquired this handle only AFTER the claim was"
-            " observed (handle-reuse risk) — binding is your reviewed call."
+
+
+def _bind_panel(proposition: dict[str, Any]) -> str:
+    """The in-review bind approval (finding 2): the canonical temporal
+    evidence for the candidate account, an explicit operator-approval
+    button, and the distinction between binding and confirming."""
+    target = proposition["target"]
+    if (
+        target.get("kind") != "handle"
+        or target.get("ambiguous")
+        or target.get("identifier_kind") == "stable_id"
+    ):
+        return ""
+    account_id = target.get("corroborating_account_id")
+    if account_id is None:
+        return ""
+    rows = []
+    for candidate in target.get("candidates") or []:
+        window = (
+            f"{candidate['first_observed_at'] or '?'} to {candidate['last_observed_at'] or '?'}"
         )
-    return reason
+        rename = f" (now: {candidate['latest_handle']})" if candidate.get("renamed") else ""
+        rows.append(
+            "<tr>"
+            f"<td>account {candidate['account_id']}</td>"
+            f"<td>{_esc(candidate['corroboration'])}</td>"
+            f"<td>{_esc(window)}{rename}</td>"
+            "</tr>"
+        )
+    return (
+        '<div class="bind">'
+        "<b>bind approval — temporal evidence</b>"
+        "<table>"
+        "<tr><td>candidate</td><td>corroboration</td><td>handle window on the account</td></tr>"
+        + "".join(rows)
+        + "</table>"
+        "<div>Binding records: the claimed handle IS this account — the reference"
+        f" resolves and its pending candidates retarget to account {account_id}."
+        " Binding is a separate reviewed decision; the identity confirmation"
+        " still needs your confirm afterwards.</div>"
+        f'<button class="bindhot" onclick="doBind()">bind handle to account {account_id}'
+        ' <span class="key">b</span></button>'
+        "</div>"
+    )
 
 
-def _shared_works_line(shared_work_ids: list[int]) -> str:
-    if not shared_work_ids:
-        return "no shared works found"
-    names = ", ".join(f"work {work_id}" for work_id in shared_work_ids)
-    return f"shared works: {names}"
+def _subject_panel(proposition: dict[str, Any]) -> str:
+    subject = proposition["subject"]
+    return (
+        '<div class="panel"><h3>subject artist</h3>'
+        f'<div class="row"><b>{_esc(subject["primary_name"])}</b>'
+        f" · {_esc(subject['platform'])} · entity {subject['entity_id']}</div>"
+        f'<div class="row">aliases: {_esc(_alias_line(subject))}</div>'
+        f'<div class="row">confirmed identity: {_identity_line(subject["identity_ids"])}</div>'
+        "</div>"
+    )
+
+
+def _target_panel(proposition: dict[str, Any]) -> str:
+    target = proposition["target"]
+    avatar = ""
+    if target.get("avatar_url"):
+        avatar = (
+            f'<img class="avatar" src="{_esc(target["avatar_url"])}"'
+            ' onerror="this.remove()" alt="">'
+        )
+    if target["kind"] == "account":
+        handle = target.get("handle")
+        profile = target.get("profile_url") or (
+            f"https://{target['platform']}.com/{handle}" if handle else None
+        )
+        rows = [
+            f'<div class="row"><b>{_link(profile, handle or "?")}</b>'
+            f" · {_esc(target['platform'])} · account {target['account_id']}</div>",
+            f'<div class="row">display name: {_esc(target["display_name"] or "—")}</div>',
+            f'<div class="row">bio: {_esc(target["bio"] or "—")}</div>',
+            f'<div class="row">website: {_link(target.get("website_url"))}</div>',
+            f'<div class="row">last observed: {_esc(target["observed_at"] or "—")}</div>',
+            '<div class="row">confirmed identity: '
+            + _identity_line(target.get("identity_ids") or [])
+            + "</div>",
+        ]
+    elif target["kind"] == "handle":
+        claim_observed = _esc(target.get("claim_observed_at") or "—")
+        ambiguous_note = " (ambiguous)" if target.get("ambiguous") else ""
+        rows = [
+            f'<div class="row"><b>{_link(target.get("claimed_url"))}</b>'
+            f" · {_esc(target.get('platform', '?'))} · reference {target['reference_id']}</div>",
+            f'<div class="row">claim observed: {claim_observed}</div>',
+            '<div class="row">corroboration: '
+            + _esc(target.get("classification", "?"))
+            + ambiguous_note
+            + "</div>",
+        ]
+    else:
+        rows = [
+            f'<div class="row"><b>{_esc(target["primary_name"] or "?")}</b>'
+            f" · {_esc(target['platform'])} · entity {target['entity_id']}</div>",
+            f'<div class="row">aliases: {_esc(_alias_line(target))}</div>',
+            f'<div class="row">confirmed identity: {_identity_line(target["identity_ids"])}</div>',
+        ]
+    return '<div class="panel"><h3>target</h3>' + avatar + "".join(rows) + "</div>"
+
+
+def _evidence_rows(proposition: dict[str, Any]) -> str:
+    rows = []
+    for row in proposition["evidence"]:
+        claim_source = row["claim_source"] or "—"
+        url = row["original_url"] or ""
+        rows.append(
+            "<tr>"
+            f"<td>{_esc(row['evidence_kind'])} · {_esc(row['strength'])}</td>"
+            f"<td>{_esc(claim_source)}</td>"
+            f"<td>{_esc(row['observed_at'] or '—')}</td>"
+            f"<td>{_link(url, str(url)[:80])}</td>"
+            "</tr>"
+        )
+    if not rows:
+        rows.append('<tr><td colspan="4">no attached evidence rows</td></tr>')
+    header = "<tr><td>kind · strength</td><td>claim source</td><td>observed</td><td>url</td></tr>"
+    return header + "".join(rows)
+
+
+def _art_pane(views: list[dict[str, str]], side: str, total: int) -> str:
+    """One side's artwork grid.  The honest distinction (finding 1):
+    no known artwork (total 0) versus artwork whose media cannot be
+    displayed here (total > 0, no displayable views)."""
+    title = f'<div class="art-title">{side} works — {total} post(s) attributed</div>'
+    if not views:
+        if total:
+            note = (
+                f"{total} post(s) attributed; none displayable here (no local or fetchable media)"
+            )
+        else:
+            note = "no known artwork through tag or account attribution"
+        return title + f'<div class="art-note">{_esc(note)}</div>'
+    panes = []
+    for view in views:
+        panes.append(
+            f'<div class="thumb">{view["media_html"]}'
+            f'<div class="meta">{_esc(view["name"])}</div></div>'
+        )
+    return title + f'<div class="art">{"".join(panes)}</div>'
+
+
+def _shared_works_line(proposition: dict[str, Any]) -> str:
+    shared = proposition["representative_posts"]["shared_work_ids"]
+    overlap = proposition.get("portfolio_overlap_count", 0)
+    parts = []
+    if shared:
+        names = ", ".join(f"work {work_id}" for work_id in shared)
+        parts.append(f"shared works: {names}")
+    else:
+        parts.append("no shared works found")
+    if overlap:
+        parts.append(f"portfolio-overlap evidence rows: {overlap}")
+    return " · ".join(parts)
+
+
+def _related_line(related: list[dict[str, Any]]) -> str:
+    """Links to the same artist group's other propositions (goto)."""
+    if not related:
+        return ""
+    links = []
+    for entry in related:
+        proposition = entry["proposition"]
+        target = proposition["target"]
+        if target["kind"] == "account":
+            label = f"account {target.get('handle') or target['account_id']}"
+        elif target["kind"] == "handle":
+            label = f"handle {target.get('claimed_handle')}"
+        else:
+            label = f"entity {target.get('label')}"
+        links.append(
+            f'<a href="/goto?i={entry["queue_index"]}">{_esc(label)}</a> ({proposition["lane"]})'
+        )
+    return f'<div class="related">also pending for this artist: {" · ".join(links)}</div>'
 
 
 def render_identity_page(
     proposition: dict[str, Any],
     *,
+    queue: dict[str, Any],
+    lane: str | None,
+    deferred_only: bool,
     subject_art: list[dict[str, str]],
     target_art: list[dict[str, str]],
     pos: int,
-    total: int,
+    visible_total: int,
+    queue_index: int,
     group: dict[str, Any] | None,
+    related: list[dict[str, Any]],
 ) -> str:
-    """One proposition's review page: artist-grouped position, side-by-side
-    profiles, evidence provenance with flags, representative artworks, and
-    the decision bar with keyboard shortcuts."""
-    subject = proposition["subject"]
-    group_label = group["label"] if group else subject["label"]
+    """One proposition's review page: lane navigation, artist-group context
+    with related propositions, plain statement and decision meanings, flag
+    badges with legend, the bind approval for bindable handles,
+    side-by-side panels with clickable URLs and avatar, evidence provenance,
+    artwork grids from both sides, and the decision bar."""
+    group_label = group["label"] if group else proposition["subject"]["label"]
     group_count = group["proposition_count"] if group else 1
     match_refs = [row["match_ref"] for row in proposition["candidate_rows"]]
     import json
 
+    target = proposition["target"]
+    bindable = (
+        target.get("kind") == "handle"
+        and target.get("identifier_kind") != "stable_id"
+        and not target.get("ambiguous")
+        and target.get("corroborating_account_id") is not None
+    )
     reason = _confirm_reason(proposition)
     keys = (
-        _KEY_HANDLER.replace("PROPOSITION_INDEX", str(pos - 1))
+        _KEY_HANDLER.replace("PROPOSITION_INDEX", str(queue_index))
         .replace("MATCH_REFS_JSON", json.dumps(match_refs))
         .replace("CONFIRMABLE", "true" if proposition.get("confirmable", True) else "false")
         .replace("CONFIRM_REASON", json.dumps(reason or ""))
+        .replace("BIND_REFERENCE_ID", str(target.get("reference_id") or 0))
+        .replace("BIND_ACCOUNT_ID", str(target.get("corroborating_account_id") or 0))
+        .replace("BINDABLE", "true" if bindable else "false")
         .replace("{{", "{")
         .replace("}}", "}")
     )
-    shared = proposition["representative_posts"]["shared_work_ids"]
-    shared_line = _shared_works_line(shared)
     disabled = "" if proposition.get("confirmable", True) else " disabled"
     restated_tail = (
         f" · {proposition['restated_rows']} restated row(s)" if proposition["restated_rows"] else ""
+    )
+    deferred_tail = (
+        ' <span class="badge temporal">previously deferred</span>'
+        if proposition["deferred"]
+        else ""
     )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>artist identity review</title>
@@ -560,14 +962,18 @@ def render_identity_page(
 <body>
 <header>
   <b>artist identity review</b>
-  <span class="pos">{pos} / {total} &nbsp; score {proposition["score"]}</span>
+  <span class="pos">{pos} / {visible_total} visible · {queue["totals"]["propositions"]} total
+  &nbsp; score {proposition["score"]}{deferred_tail}</span>
 </header>
+{_lane_chips(queue, lane, deferred_only)}
 <div class="group-line">artist group: {_esc(group_label)} — {group_count} proposition(s);
   candidate rows: {len(match_refs)}</div>
+{_related_line(related)}
 <div class="statement">{_proposition_statement(proposition)}</div>
 {_flag_badges(proposition)}
 {_flag_legend(proposition)}
 {f'<div class="reason">{_esc(reason)}</div>' if reason else ""}
+{_bind_panel(proposition)}
 <div class="panels">
 {_subject_panel(proposition)}
 {_target_panel(proposition)}
@@ -577,10 +983,9 @@ def render_identity_page(
   {proposition["distinct_sources"]} distinct source(s){restated_tail}</h3>
 <table>{_evidence_rows(proposition)}</table>
 </div>
-<h3 class="art-title">representative artworks</h3>
-{_art_pane(subject_art, "no media-usable subject works")}
-{_art_pane(target_art, "no media-usable target works")}
-<div class="shared-line">{_esc(shared_line)}</div>
+{_art_pane(subject_art, "subject", proposition["representative_posts"]["subject_total"])}
+{_art_pane(target_art, "target", proposition["representative_posts"]["target_total"])}
+<div class="shared-line">{_esc(_shared_works_line(proposition))}</div>
 <div id="status-bar" class="status-bar" style="display:none;"></div>
 <div class="bar">
   <a class="back" href="/dossier">dossier <span class="key">o</span></a>
@@ -596,13 +1001,16 @@ def render_identity_page(
 </body></html>"""
 
 
-def render_identity_queue_empty(totals: dict[str, Any]) -> str:
+def render_identity_queue_empty(
+    totals: dict[str, Any], lane: str | None = None, *, deferred_only: bool = False
+) -> str:
+    scope = f" in lane '{lane}'" if lane else (" in the deferred view" if deferred_only else "")
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>artist identity review</title>
 <style>{_STYLE}</style></head>
 <body>
 <header><b>artist identity review</b><span class="pos">queue empty</span></header>
-<div class="group-line">No pending propositions remain
+<div class="group-line">No pending propositions remain{scope}
  ({totals["candidates"]} candidate rows reviewed into {totals["propositions"]} propositions,
  {totals["flagged"]} flagged).  Nothing was auto-confirmed: every decision went through
  the reviewed candidate contracts.</div>

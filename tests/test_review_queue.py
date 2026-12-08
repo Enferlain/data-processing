@@ -11,6 +11,7 @@ from pathlib import Path
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery.support import digest
 from media_catalog.persistence.support import inserted_id
+from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.projections.review_queue import build_review_queue
 
 NOW = "2026-01-01T00:00:00Z"
@@ -175,14 +176,24 @@ def _seed_link_observation(
 
 
 def _seed_handle_reference(
-    connection: sqlite3.Connection, handle: str, *, resolved_account_id: int | None = None
+    connection: sqlite3.Connection,
+    handle: str,
+    *,
+    resolved_account_id: int | None = None,
+    identifier_kind: str = "handle",
 ) -> int:
     cursor = connection.execute(
         """INSERT INTO platform_references
                (platform_id, object_kind, identifier_kind, native_identifier,
                 canonical_target_url, recognizer_name, recognizer_version, resolved_account_id)
-           VALUES (?, 'account', 'handle', ?, ?, 'platform-recognizers-v1', 'x-ref-v1', ?)""",
-        (_platform_id(connection, "x"), handle, f"https://x.com/{handle}", resolved_account_id),
+           VALUES (?, 'account', ?, ?, ?, 'platform-recognizers-v1', 'x-ref-v1', ?)""",
+        (
+            _platform_id(connection, "x"),
+            identifier_kind,
+            handle,
+            f"https://x.com/{handle}",
+            resolved_account_id,
+        ),
     )
     return inserted_id(cursor)
 
@@ -678,6 +689,7 @@ def test_flagged_propositions_order_first(tmp_path: Path) -> None:
         _seed_candidate(
             connection,
             clean_subject,
+            target_account_id=account,
             target_reference_id=clean_reference,
             score=70,
             evidence_observations=[(clean_obs, link)],
@@ -689,14 +701,15 @@ def test_flagged_propositions_order_first(tmp_path: Path) -> None:
 
         queue = build_review_queue(connection)
         first, second = queue["propositions"]
-        # The merge-conflict proposition surfaces before the clean one; the
-        # clean one's corroboration is temporal (held at claim time), so it
-        # carries no uncertainty flag.
-        assert first["flags"]["merge_conflict"] is True
-        assert second["flags"]["merge_conflict"] is False
-        assert second["flags"]["temporal_uncertainty"] is False
-        assert second["target"]["classification"] == "temporal"
-        assert second["name_match"] is True  # cleanartist ≡ handle cleanartist
+        # Actionable first (operator follow-up finding 7): the immediately
+        # confirmable account-target proposition leads its lane; the
+        # merge-conflict proposition sits in the conflict lane behind it,
+        # never crowding out useful candidates.
+        assert first["lane"] == "confirmable"
+        assert first["flags"]["merge_conflict"] is False
+        assert first["name_match"] is True  # cleanartist ≡ handle cleanartist
+        assert second["lane"] == "conflict"
+        assert second["flags"]["merge_conflict"] is True
 
 
 def test_build_is_read_only(tmp_path: Path) -> None:
@@ -867,3 +880,369 @@ def test_review_group_registers_on_the_parser() -> None:
     assert arguments.state == "pending"
     assert arguments.limit is None
     assert arguments.artist is None
+
+
+# ── operator follow-up round 2: canonical policy, lanes, artworks ─────
+
+
+JAN = "2026-01-01T00:00:00Z"
+MAR = "2026-03-01T00:00:00Z"
+JUN = "2026-06-01T00:00:00Z"
+AUG = "2026-08-01T00:00:00Z"
+
+
+def _seed_tagged_post(
+    connection: sqlite3.Connection, platform: str, native_id: str, entity_id: int
+) -> int:
+    """A post attributed to an entity ONLY through booru tagging: an artist
+    tag linked to the entity, the post tagged with it — no account
+    participant."""
+    cursor = connection.execute(
+        "INSERT INTO tags (platform_id, name, category, normalization_version, created_at)"
+        " VALUES (?, ?, 'artist', 'provider-tag-v1', ?)",
+        (_platform_id(connection, platform), f"tag:{native_id}", NOW),
+    )
+    tag_id = inserted_id(cursor)
+    connection.execute(
+        "INSERT INTO attribution_tag_links (attribution_entity_id, tag_id, observed_at)"
+        " VALUES (?, ?, ?)",
+        (entity_id, tag_id, NOW),
+    )
+    cursor = connection.execute(
+        """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?)""",
+        (_platform_id(connection, platform), native_id, NOW, NOW),
+    )
+    post_id = inserted_id(cursor)
+    connection.execute(
+        "INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)",
+        (post_id, tag_id, NOW, NOW),
+    )
+    return post_id
+
+
+def test_canonical_window_renamed_away_is_historical(tmp_path: Path) -> None:
+    """Finding 3, the distinguishing case the first-only rule got wrong:
+    the account held the claimed handle in January and RENAMED AWAY in
+    June; the directory claim was observed in August.  The claimed
+    handle's observation window on the account does not contain the claim
+    (last < claim), so corroboration is historical — the first-only rule
+    would have called it temporal (first <= claim)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        account = _seed_account(connection, "x", "900")
+        # The claimed handle: observed January, renamed away by June.
+        _seed_snapshot(connection, account, observed_at=JAN, handle="renamed_away")
+        _seed_snapshot(connection, account, observed_at=JUN, handle="new_handle")
+        reference = _seed_handle_reference(connection, "renamed_away")
+        run_id = _seed_discovery_run(connection)
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/renamed_away",
+            observed_at=AUG,
+            subject_attribution_id=entity,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=AUG,
+            subject_attribution_id=entity,
+        )
+        _seed_candidate(
+            connection,
+            entity,
+            target_reference_id=reference,
+            evidence_observations=[(_obs, link)],
+        )
+        connection.commit()
+
+        corroboration = reference_corroboration(connection, reference)
+        assert corroboration["classification"] == "historical"
+        assert corroboration["candidates"][0]["renamed"] is True
+        assert corroboration["candidates"][0]["corroboration"] == "historical"
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["target"]["classification"] == "historical"
+        assert proposition["flags"]["temporal_uncertainty"] is True
+        assert proposition["lane"] == "needs_binding"
+        assert proposition["confirmable"] is False
+
+
+def test_canonical_window_containing_claim_is_temporal(tmp_path: Path) -> None:
+    """Finding 3, the positive window case: the account held the handle
+    January through June and the claim was observed in March — inside the
+    window — so corroboration is temporal and no uncertainty flag fires."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=JAN, handle="held_long")
+        _seed_snapshot(connection, account, observed_at=JUN, handle="held_long")
+        reference = _seed_handle_reference(connection, "held_long")
+        run_id = _seed_discovery_run(connection)
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/held_long",
+            observed_at=MAR,
+            subject_attribution_id=entity,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            observed_at=MAR,
+            subject_attribution_id=entity,
+        )
+        _seed_candidate(
+            connection,
+            entity,
+            target_reference_id=reference,
+            evidence_observations=[(_obs, link)],
+        )
+        connection.commit()
+
+        corroboration = reference_corroboration(connection, reference)
+        assert corroboration["classification"] == "temporal"
+        assert corroboration["ambiguous"] is False
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["target"]["classification"] == "temporal"
+        assert proposition["flags"]["temporal_uncertainty"] is False
+
+
+def test_ambiguous_handle_lands_in_conflict_lane(tmp_path: Path) -> None:
+    """Findings 3+7: two accounts' histories show the claimed handle
+    (possible reuse) — the corroboration is ambiguous, no bind hint is
+    offered (binding would be a coin flip), and the proposition sits in
+    the conflict lane."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        first_account = _seed_account(connection, "x", "900")
+        second_account = _seed_account(connection, "x", "901")
+        _seed_snapshot(connection, first_account, observed_at=JAN, handle="contested")
+        _seed_snapshot(connection, second_account, observed_at=MAR, handle="contested")
+        reference = _seed_handle_reference(connection, "contested")
+        _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+
+        corroboration = reference_corroboration(connection, reference)
+        assert corroboration["ambiguous"] is True
+        assert len(corroboration["candidates"]) == 2
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["target"]["ambiguous"] is True
+        assert proposition["target"]["corroborating_account_id"] is None
+        assert proposition["flags"]["temporal_uncertainty"] is True
+        assert proposition["lane"] == "conflict"
+        assert proposition["confirmable"] is False
+
+
+def test_account_target_in_another_identity_flags_merge_conflict(tmp_path: Path) -> None:
+    """Finding 4: the target is a resolved ACCOUNT already belonging to a
+    different confirmed identity (identity_accounts) — the proposition
+    must flag the merge conflict, not just entity targets."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        _seed_identity(connection, [subject])
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=NOW, handle="claimed_handle")
+        # A DIFFERENT confirmed identity already owns the account.
+        other_entity = _seed_entity(connection, "e621", "e:1", "someone_else", [])
+        other_identity = _seed_identity(connection, [other_entity])
+        connection.execute(
+            "INSERT INTO identity_accounts (identity_id, account_id, added_at) VALUES (?, ?, ?)",
+            (other_identity, account, NOW),
+        )
+        reference = _seed_handle_reference(
+            connection, "claimed_handle", resolved_account_id=account
+        )
+        _seed_candidate(
+            connection, subject, target_account_id=account, target_reference_id=reference
+        )
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["target"]["kind"] == "account"
+        assert proposition["target"]["identity_ids"] == [other_identity]
+        assert proposition["flags"]["merge_conflict"] is True
+        assert proposition["lane"] == "conflict"
+
+
+def test_same_identity_members_claiming_one_target_flag_same_artist(tmp_path: Path) -> None:
+    """Finding 5: two entities that are CONFIRMED members of one identity
+    claiming the same target are the same artist's own representations
+    agreeing — same_artist_claims, never competition or bridge."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        danbooru_entity = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        e621_entity = _seed_entity(connection, "e621", "e:1", "artist_one", [])
+        _seed_identity(connection, [danbooru_entity, e621_entity])
+        reference = _seed_handle_reference(connection, "shared_handle")
+        _seed_candidate(connection, danbooru_entity, target_reference_id=reference)
+        _seed_candidate(connection, e621_entity, target_reference_id=reference)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        assert queue["totals"]["by_flag"]["same_artist_claims"] == 2
+        assert queue["totals"]["by_flag"]["cross_platform_bridge"] == 0
+        assert queue["totals"]["by_flag"]["same_platform_competition"] == 0
+        for proposition in queue["propositions"]:
+            assert proposition["flags"]["same_artist_claims"] is True
+            assert proposition["flags"]["same_platform_competition"] is False
+            assert proposition["flags"]["cross_platform_bridge"] is False
+
+
+def test_unflagged_proposition_is_not_counted_as_flagged(tmp_path: Path) -> None:
+    """Finding 6: the flagged total reads flag VALUES — a queue where no
+    proposition carries a true flag reports zero flagged (the old
+    nonempty-dict truthiness counted every proposition)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=JAN, handle="held_long")
+        _seed_snapshot(connection, account, observed_at=JUN, handle="held_long")
+        reference = _seed_handle_reference(connection, "held_long", resolved_account_id=account)
+        _seed_candidate(
+            connection, entity, target_account_id=account, target_reference_id=reference
+        )
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        assert queue["totals"]["propositions"] == 1
+        assert queue["totals"]["flagged"] == 0
+        assert queue["propositions"][0]["lane"] == "confirmable"
+
+
+def test_unresolved_claims_order_behind_actionable_candidates(tmp_path: Path) -> None:
+    """Finding 7: a dead-handle claim (no account ever observed holding it)
+    lands in the unresolved lane and never orders ahead of an immediately
+    confirmable candidate."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        dead_subject = _seed_entity(connection, "danbooru", "d:1", "dead_claims", [])
+        dead_reference = _seed_handle_reference(connection, "dead_handle")
+        _seed_candidate(connection, dead_subject, target_reference_id=dead_reference)
+        clean_subject = _seed_entity(connection, "danbooru", "d:2", "cleanartist", [])
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(connection, account, observed_at=NOW, handle="cleanartist")
+        clean_reference = _seed_handle_reference(
+            connection, "cleanartist", resolved_account_id=account
+        )
+        _seed_candidate(
+            connection,
+            clean_subject,
+            target_account_id=account,
+            target_reference_id=clean_reference,
+        )
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        assert queue["totals"]["by_lane"] == {
+            "confirmable": 1,
+            "conflict": 0,
+            "needs_binding": 0,
+            "unresolved": 1,
+        }
+        first, second = queue["propositions"]
+        assert first["lane"] == "confirmable"
+        assert second["lane"] == "unresolved"
+        assert second["confirmable"] is False
+
+
+def test_tag_attributed_artwork_appears_without_any_account(tmp_path: Path) -> None:
+    """Finding 1: booru tag-based attribution (post_tags joined to
+    attribution_tag_links) supplies subject artwork even when no account is
+    attributed, and the total separates known-but-undisplayable from
+    none-at-all."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        tagged = _seed_entity(connection, "danbooru", "d:1", "tagged_artist", [])
+        _seed_tagged_post(connection, "danbooru", "700", tagged)
+        untagged = _seed_entity(connection, "danbooru", "d:2", "empty_artist", [])
+        tagged_reference = _seed_handle_reference(connection, "tagged_artist")
+        empty_reference = _seed_handle_reference(connection, "empty_artist")
+        _seed_candidate(connection, tagged, target_reference_id=tagged_reference)
+        _seed_candidate(connection, untagged, target_reference_id=empty_reference)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        by_label = {p["subject"]["label"]: p for p in queue["propositions"]}
+        tagged_prop = by_label["tagged_artist@danbooru"]
+        assert tagged_prop["representative_posts"]["subject_total"] == 1
+        assert tagged_prop["representative_posts"]["subject"]  # the tagged post
+        # No tag and no account: honestly none, not "cannot display".
+        empty_prop = by_label["empty_artist@danbooru"]
+        assert empty_prop["representative_posts"]["subject_total"] == 0
+        assert empty_prop["representative_posts"]["subject"] == []
+
+
+def test_deferred_decision_marks_the_proposition_for_the_deferred_lane(tmp_path: Path):
+    """Finding 7: recording a defer (a `pending` decision) through the real
+    review service marks the proposition deferred — revisit it in the
+    deferred view instead of re-seeing it in the default flow."""
+    from media_catalog.discovery.review import MatchReviewService
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "artist_one", [])
+        reference = _seed_handle_reference(connection, "artist_one")
+        candidate_id = _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        assert queue["totals"]["deferred"] == 0
+        assert queue["propositions"][0]["deferred"] is False
+
+        MatchReviewService(database).review(f"attribution:{candidate_id}", "pending")
+        queue = build_review_queue(connection)
+        assert queue["totals"]["deferred"] == 1
+        assert queue["propositions"][0]["deferred"] is True
+
+
+def test_stable_id_reference_is_confirmable_without_temporal_uncertainty(tmp_path: Path) -> None:
+    """A stable-id reference (a numeric platform account id) pins the
+    account: confirm materializes it through the review service's own
+    contract, so it is confirmable.  The live haku89 pixiv case caught the
+    queue calling a unilateral stable-id claim temporally uncertain and
+    the UI rendering READY TO CONFIRM beside an "unresolvable today"
+    reason — handle-window corroboration questions do not apply to a
+    stable id."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "stable_artist", [])
+        reference = _seed_handle_reference(connection, "9153585", identifier_kind="stable_id")
+        _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        proposition = queue["propositions"][0]
+        assert proposition["lane"] == "confirmable"
+        assert proposition["confirmable"] is True
+        assert proposition["flags"]["temporal_uncertainty"] is False

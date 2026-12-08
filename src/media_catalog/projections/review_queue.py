@@ -20,9 +20,13 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-_ARTIST_ROLES = ("artist", "author")
+from media_catalog.projections.handle_resolution import reference_corroboration
+
 _REPRESENTATIVE_POSTS = 4
 _SHARED_WORKS = 4
+#: Per-side attributed-post sample for shared-work detection (the display
+#: sample stays at _REPRESENTATIVE_POSTS; this is the scan window).
+_SHARED_SCAN = 200
 
 #: ``link_observations.source_context`` values mapped to claim-source kinds.
 _DIRECTORY_CONTEXTS = frozenset({"attribution.url"})
@@ -77,6 +81,7 @@ def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending"
                 "score": int(row["score"]),
                 "evidence_generation": int(row["evidence_generation"]),
                 "review_revision": int(row["review_revision"]),
+                "target_reference_id": row["target_reference_id"],
             }
         )
 
@@ -89,18 +94,31 @@ def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending"
         )
 
     _flag_competition_and_bridges(propositions)
+    for proposition in propositions:
+        proposition["lane"] = _lane(proposition)
 
     propositions.sort(key=_ordering_key)
     artists = _artist_groups(propositions)
 
-    flagged = sum(1 for p in propositions if p["flags"])
+    # Flagged counts read flag VALUES (operator follow-up finding 6): a
+    # proposition with every flag false is not flagged, and the old
+    # nonempty-dict truthiness counted every proposition as flagged.
+    def _flagged(proposition: dict[str, Any]) -> bool:
+        return any(proposition["flags"].values())
+
     return {
         "state": state,
+        "lanes": sorted(_LANE_ORDER),
         "totals": {
             "candidates": len(rows),
             "propositions": len(propositions),
             "artists": len(artists),
-            "flagged": flagged,
+            "deferred": sum(1 for p in propositions if p["deferred"]),
+            "flagged": sum(1 for p in propositions if _flagged(p)),
+            "by_lane": {
+                lane: sum(1 for p in propositions if p["lane"] == lane)
+                for lane in sorted(_LANE_ORDER)
+            },
             "by_flag": {
                 "merge_conflict": sum(1 for p in propositions if p["flags"]["merge_conflict"]),
                 "same_platform_competition": sum(
@@ -108,6 +126,9 @@ def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending"
                 ),
                 "cross_platform_bridge": sum(
                     1 for p in propositions if p["flags"]["cross_platform_bridge"]
+                ),
+                "same_artist_claims": sum(
+                    1 for p in propositions if p["flags"]["same_artist_claims"]
                 ),
                 "temporal_uncertainty": sum(
                     1 for p in propositions if p["flags"]["temporal_uncertainty"]
@@ -192,9 +213,14 @@ class _EntityIndex:
 
 
 class _HandleCorroboration:
-    """Temporal corroboration for the queue's claimed handles only
-    (design D6): the first platform observation of each handle against the
-    claim's observation time — temporal, historical, or unilateral."""
+    """Canonical temporal corroboration for the queue's claimed handles,
+    delegated to the shared ``reference_corroboration`` policy (one policy
+    for the handle-resolution report, this queue, and the bind-approval
+    evidence — never a competing simplification): every candidate account
+    with its observation window, ambiguity, and the window-based
+    classification.  ``corroborating_account_id`` is the single
+    unambiguous candidate for the bind hint — None when the handle is
+    ambiguous or unobserved (the bind approval then names no account)."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
@@ -204,66 +230,13 @@ class _HandleCorroboration:
         cached = self._cache.get(int(platform_reference_id))
         if cached is not None:
             return cached
-        reference = self.connection.execute(
-            """SELECT pr.platform_id, pr.native_identifier, p.platform_key,
-                      pr.identifier_kind
-                 FROM platform_references pr JOIN platforms p USING(platform_id)
-                WHERE pr.platform_reference_id = ?""",
-            (platform_reference_id,),
-        ).fetchone()
-        if reference is None:
-            result = {
-                "classification": "unknown",
-                "first_observed_at": None,
-                "claim_observed_at": None,
-                "corroborating_account_id": None,
-                "identifier_kind": None,
-            }
-        else:
-            first_snapshot = self.connection.execute(
-                """SELECT s.account_id, s.observed_at
-                     FROM account_snapshots s
-                     JOIN accounts a USING(account_id)
-                    WHERE a.platform_id = ?
-                      AND s.handle IS NOT NULL
-                      AND lower(s.handle) = lower(?)
-                    ORDER BY s.observed_at ASC, s.account_snapshot_id ASC
-                    LIMIT 1""",
-                (int(reference["platform_id"]), str(reference["native_identifier"])),
-            ).fetchone()
-            first = first_snapshot["observed_at"] if first_snapshot is not None else None
-            claim = self.connection.execute(
-                """SELECT MIN(lo.observed_at)
-                     FROM link_observations lo
-                     JOIN external_link_references elr
-                       ON elr.external_link_id = lo.external_link_id
-                    WHERE elr.platform_reference_id = ?""",
-                (platform_reference_id,),
-            ).fetchone()[0]
-            result = {
-                "claimed_handle": str(reference["native_identifier"]),
-                "platform": str(reference["platform_key"]),
-                "identifier_kind": str(reference["identifier_kind"]),
-                "first_observed_at": first,
-                "claim_observed_at": claim,
-                "corroborating_account_id": (
-                    int(first_snapshot["account_id"]) if first_snapshot is not None else None
-                ),
-                "classification": _classify_corroboration(first, claim),
-            }
+        result = dict(reference_corroboration(self.connection, int(platform_reference_id)))
+        candidates = result.get("candidates") or []
+        result["corroborating_account_id"] = (
+            candidates[0]["account_id"] if len(candidates) == 1 else None
+        )
         self._cache[int(platform_reference_id)] = result
         return result
-
-
-def _classify_corroboration(first_observed: str | None, claim_observed: str | None) -> str:
-    """Temporal (held at claim time), historical (acquired after), or
-    unilateral (no account shows the handle); unorderable when either
-    timestamp is missing."""
-    if first_observed is None:
-        return "unilateral"
-    if claim_observed is None or first_observed > claim_observed:
-        return "historical"
-    return "temporal"
 
 
 def _confirmable(target: dict[str, Any]) -> bool:
@@ -273,8 +246,8 @@ def _confirmable(target: dict[str, Any]) -> bool:
     and a stable-id reference is materialized into its account at confirm
     time.  A bare HANDLE reference is not confirmable — identity membership
     requires a stable account id, and binding a handle to one is the
-    separate reviewed handle-bind decision (after which a link re-scan
-    upgrades the candidate to its account target)."""
+    separate reviewed handle-bind decision (after which the service
+    retargets the pending candidates to their account)."""
     if target.get("kind") in {"account", "entity"}:
         return True
     return target.get("identifier_kind") == "stable_id"
@@ -288,7 +261,22 @@ def _build_proposition(
     candidates: list[dict[str, Any]],
 ) -> dict[str, Any]:
     subject_id, target_entity_id, target_account_id, target_reference_id = key
-    evidence = _proposition_evidence(connection, candidates)
+    # A handle reference that retargeted into a resolved account keeps its
+    # identity on the candidate rows: the in-review bind refreshes the
+    # queue and must be able to find the proposition its reference
+    # retargeted into (consolidation anchors by account).
+    retained_references = sorted(
+        {
+            int(row["target_reference_id"])
+            for row in candidates
+            if row["target_reference_id"] is not None
+        }
+    )
+    candidate_rows = [
+        {field: value for field, value in row.items() if field != "target_reference_id"}
+        for row in candidates
+    ]
+    evidence = _proposition_evidence(connection, candidate_rows)
     claim_sources = {row["claim_source"] for row in evidence if row["claim_source"]}
     independent_directions = len(claim_sources & {"directory_claim", "account_self_claim"})
     evidence_kinds = sorted({row["evidence_kind"] for row in evidence})
@@ -301,21 +289,83 @@ def _build_proposition(
         target_account_id,
         target_reference_id,
     )
-    subject_accounts = _subject_accounts(connection, entity_index, subject_id)
-    subject_posts = _recent_posts(connection, subject_accounts)
-    shared_work_ids = (
-        _shared_works(connection, subject_accounts, target_account_id)
-        if target_account_id is not None and subject_accounts
-        else []
-    )
+    if target.get("kind") == "account" and retained_references:
+        target["reference_ids"] = retained_references
 
-    claimed_handle = target.get("claimed_handle") if target.get("kind") == "handle" else None
-    name_match = bool(claimed_handle) and _name_agreement(
-        claimed_handle, entity_index.names(subject_id)
+    if target.get("kind") == "handle":
+        comparison_handle = target.get("claimed_handle")
+    else:
+        comparison_handle = target.get("handle")
+    name_match = bool(comparison_handle) and _name_agreement(
+        comparison_handle, entity_index.names(subject_id)
     )
     subject_identities = entity_index.identities(subject_id)
     target_identities = (
         entity_index.identities(target_entity_id) if target_entity_id is not None else set()
+    )
+    target_account_identities = (
+        _account_identities(connection, target_account_id)
+        if target_account_id is not None
+        else set()
+    )
+    # Merge conflict (operator follow-up finding 4): the subject entity and
+    # the target — ENTITY or resolved ACCOUNT — already belong to different
+    # confirmed identities (account membership lives in identity_accounts).
+    merge_conflict = bool(
+        subject_identities
+        and (
+            (target_identities and subject_identities != target_identities)
+            or (target_account_identities and subject_identities != target_account_identities)
+        )
+    )
+
+    # Representative artworks (finding 1): the dossier's own attribution
+    # traversal per side — posts tagged with the side's linked artist tags
+    # (post_tags joined to attribution_tag_links) UNION posts authored by the side's
+    # attributed accounts (confirmed identity members included), so booru
+    # tag-based attribution appears even when no account is linked.  Totals
+    # separate "no known artwork" from artwork whose media cannot display.
+    subject_entities = _identity_entities(connection, entity_index, subject_id)
+    subject_accounts = _subject_accounts(connection, entity_index, subject_id)
+    subject_posts = _artist_posts(
+        connection, subject_entities, subject_accounts, limit=_REPRESENTATIVE_POSTS
+    )
+    subject_total = _artist_post_total(connection, subject_entities, subject_accounts)
+    if target["kind"] == "entity":
+        target_entities = _identity_entities(connection, entity_index, int(target["entity_id"]))
+        target_accounts = _subject_accounts(connection, entity_index, int(target["entity_id"]))
+        target_posts = _artist_posts(
+            connection, target_entities, target_accounts, limit=_REPRESENTATIVE_POSTS
+        )
+        target_total = _artist_post_total(connection, target_entities, target_accounts)
+    elif target["kind"] == "account":
+        target_accounts = [
+            int(target["account_id"]),
+            *sorted(
+                co_member
+                for identity in target_account_identities
+                for co_member in _identity_account_members(connection, identity)
+                if co_member != int(target["account_id"])
+            ),
+        ]
+        target_posts = _artist_posts(connection, [], target_accounts, limit=_REPRESENTATIVE_POSTS)
+        target_total = _artist_post_total(connection, [], target_accounts)
+    else:
+        target_accounts = []
+        target_posts: list[int] = []
+        target_total = 0
+
+    shared_work_ids = _shared_works(
+        connection,
+        _artist_posts(connection, subject_entities, subject_accounts, limit=_SHARED_SCAN),
+        _artist_posts(
+            connection,
+            _identity_entities(connection, entity_index, int(target["entity_id"]))
+            if target["kind"] == "entity"
+            else [],
+            target_accounts,
+            limit=_SHARED_SCAN,
+        ),
     )
 
     return {
@@ -328,8 +378,8 @@ def _build_proposition(
             "identity_ids": sorted(subject_identities),
         },
         "target": target,
-        "candidate_rows": candidates,
-        "score": max(int(c["score"]) for c in candidates),
+        "candidate_rows": candidate_rows,
+        "score": max(int(c["score"]) for c in candidate_rows),
         "evidence": evidence,
         "evidence_kinds": evidence_kinds,
         "claim_sources": sorted(claim_sources),
@@ -340,25 +390,38 @@ def _build_proposition(
         "restated_rows": _restated_rows(evidence),
         "lexical": "lexical_name" in evidence_kinds,
         "portfolio_overlap": "artist_pair_lineage" in evidence_kinds,
+        "portfolio_overlap_count": sum(
+            1 for row in evidence if row["evidence_kind"] == "artist_pair_lineage"
+        ),
         "name_match": name_match,
         "confirmable": _confirmable(target),
+        "deferred": _deferred(connection, candidate_rows),
         "flags": {
-            "merge_conflict": bool(
-                subject_identities and target_identities and subject_identities != target_identities
-            ),
+            "merge_conflict": merge_conflict,
             "same_platform_competition": False,
             "cross_platform_bridge": False,
+            "same_artist_claims": False,
             "temporal_uncertainty": (
-                target.get("classification") in {"historical", "unilateral"}
+                (
+                    # A stable native id pins the account (confirm
+                    # materializes it): handle-window corroboration does
+                    # not apply — its unilateral classification is an
+                    # artifact of the handle policy, not uncertainty.
+                    target.get("identifier_kind") != "stable_id"
+                    and (
+                        target.get("classification") in {"historical", "unilateral"}
+                        or bool(target.get("ambiguous"))
+                    )
+                )
                 if target.get("kind") == "handle"
                 else False
             ),
         },
         "representative_posts": {
             "subject": subject_posts,
-            "target": _recent_posts(connection, [target_account_id])
-            if target_account_id is not None
-            else [],
+            "subject_total": subject_total,
+            "target": target_posts,
+            "target_total": target_total,
             "shared_work_ids": shared_work_ids,
         },
     }
@@ -427,7 +490,7 @@ def _target_presentation(
     if target_account_id is not None:
         snapshot = connection.execute(
             """SELECT s.handle, s.display_name, s.bio, s.website_url,
-                      s.observed_at, p.platform_key
+                      s.avatar_url, s.profile_url, s.observed_at, p.platform_key
                  FROM accounts a
                  JOIN platforms p USING(platform_id)
                  LEFT JOIN account_snapshots s
@@ -448,7 +511,10 @@ def _target_presentation(
             "display_name": snapshot["display_name"],
             "bio": snapshot["bio"],
             "website_url": snapshot["website_url"],
+            "avatar_url": snapshot["avatar_url"],
+            "profile_url": snapshot["profile_url"],
             "observed_at": snapshot["observed_at"],
+            "identity_ids": sorted(_account_identities(connection, int(target_account_id))),
             "exists": True,
         }
     if target_reference_id is not None:
@@ -465,22 +531,53 @@ def _target_presentation(
     }
 
 
-def _subject_accounts(
-    connection: sqlite3.Connection, entity_index: _EntityIndex, subject_id: int
+def _identity_entities(
+    connection: sqlite3.Connection, entity_index: _EntityIndex, entity_id: int
 ) -> list[int]:
-    """Accounts attributed to the subject entity: accounts of confirmed
-    candidates, accounts resolved from the entity's claimed references, and
-    the same for its confirmed identity co-members (one level, bounded)."""
-    entities = [subject_id]
-    identities = entity_index.identities(subject_id)
+    """The entity plus its confirmed identity co-members (one level)."""
+    entities = [entity_id]
+    identities = entity_index.identities(entity_id)
     if identities:
         for (member,) in connection.execute(
             f"""SELECT attribution_entity_id FROM identity_attribution_entities
                 WHERE identity_id IN ({",".join("?" * len(identities))})
                   AND attribution_entity_id != ?""",
-            (*identities, subject_id),
+            (*identities, entity_id),
         ):
             entities.append(int(member))
+    return entities
+
+
+def _account_identities(connection: sqlite3.Connection, account_id: int) -> set[int]:
+    """Confirmed identity membership of an account (identity_accounts)."""
+    return {
+        int(row[0])
+        for row in connection.execute(
+            "SELECT identity_id FROM identity_accounts WHERE account_id = ?",
+            (account_id,),
+        )
+    }
+
+
+def _identity_account_members(connection: sqlite3.Connection, identity_id: int) -> list[int]:
+    return [
+        int(row[0])
+        for row in connection.execute(
+            "SELECT account_id FROM identity_accounts WHERE identity_id = ?",
+            (identity_id,),
+        )
+    ]
+
+
+def _subject_accounts(
+    connection: sqlite3.Connection, entity_index: _EntityIndex, subject_id: int
+) -> list[int]:
+    """Accounts attributed to the subject entity: accounts of confirmed
+    candidates, accounts resolved from the entity's claimed references,
+    confirmed identity ACCOUNT members, and the same for its confirmed
+    identity co-members (one level, bounded)."""
+    entities = _identity_entities(connection, entity_index, subject_id)
+    identities = entity_index.identities(subject_id)
     accounts: set[int] = set()
     marks = ",".join("?" * len(entities))
     for (account_id,) in connection.execute(
@@ -503,57 +600,116 @@ def _subject_accounts(
         tuple(entities),
     ):
         accounts.add(int(account_id))
+    if identities:
+        id_marks = ",".join("?" * len(identities))
+        for (account_id,) in connection.execute(
+            f"""SELECT account_id FROM identity_accounts
+                 WHERE identity_id IN ({id_marks})""",
+            tuple(identities),
+        ):
+            accounts.add(int(account_id))
     return sorted(accounts)
 
 
-def _recent_posts(connection: sqlite3.Connection, account_ids: list[int]) -> list[int]:
-    if not account_ids:
-        return []
-    marks = ",".join("?" * len(account_ids))
-    return [
-        int(row[0])
-        for row in connection.execute(
+def _artist_posts(
+    connection: sqlite3.Connection,
+    entity_ids: list[int],
+    account_ids: list[int],
+    *,
+    limit: int,
+) -> list[int]:
+    """Recent posts attributed to one side of a proposition via the
+    dossier's own traversal: posts tagged with the side's linked artist tags
+    (``post_tags`` joined to ``attribution_tag_links``) UNION posts authored by the
+    side's attributed accounts (``post_participants``) — most recent first,
+    bounded.  Booru tag-based attribution appears even when no account is
+    linked."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if entity_ids:
+        marks = ",".join("?" * len(entity_ids))
+        clauses.append(
+            f"""SELECT pt.post_id FROM post_tags pt
+                  JOIN attribution_tag_links l ON l.tag_id = pt.tag_id
+                 WHERE l.attribution_entity_id IN ({marks})"""
+        )
+        params.extend(entity_ids)
+    if account_ids:
+        marks = ",".join("?" * len(account_ids))
+        clauses.append(
             f"""SELECT pp.post_id FROM post_participants pp
                  WHERE pp.account_id IN ({marks})
-                   AND pp.role IN ('artist', 'author')
-                 ORDER BY pp.post_id DESC LIMIT ?""",
-            (*account_ids, _REPRESENTATIVE_POSTS),
+                   AND pp.role IN ('artist', 'author')"""
         )
-    ]
+        params.extend(account_ids)
+    if not clauses:
+        return []
+    sql = "SELECT post_id FROM (" + " UNION ".join(clauses) + ") ORDER BY post_id DESC LIMIT ?"
+    params.append(limit)
+    return [int(row[0]) for row in connection.execute(sql, params)]
+
+
+def _artist_post_total(
+    connection: sqlite3.Connection, entity_ids: list[int], account_ids: list[int]
+) -> int:
+    """Total posts attributed to one side through the same traversal as
+    ``_artist_posts`` — the honest count behind "no known artwork" versus
+    artwork whose media cannot display."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if entity_ids:
+        marks = ",".join("?" * len(entity_ids))
+        clauses.append(
+            f"""SELECT pt.post_id FROM post_tags pt
+                  JOIN attribution_tag_links l ON l.tag_id = pt.tag_id
+                 WHERE l.attribution_entity_id IN ({marks})"""
+        )
+        params.extend(entity_ids)
+    if account_ids:
+        marks = ",".join("?" * len(account_ids))
+        clauses.append(
+            f"""SELECT pp.post_id FROM post_participants pp
+                 WHERE pp.account_id IN ({marks})
+                   AND pp.role IN ('artist', 'author')"""
+        )
+        params.extend(account_ids)
+    if not clauses:
+        return 0
+    row = connection.execute(
+        "SELECT COUNT(DISTINCT post_id) FROM (" + " UNION ".join(clauses) + ")",
+        params,
+    ).fetchone()
+    return int(row[0])
 
 
 def _shared_works(
-    connection: sqlite3.Connection, subject_accounts: list[int], target_account_id: int
+    connection: sqlite3.Connection, subject_posts: list[int], target_posts: list[int]
 ) -> list[int]:
-    """Works reaching both sides: the origin post belongs to one side's
-    accounts and a work representation reaches a post of the other side's
-    account (either direction, deduplicated, bounded)."""
+    """Works reaching both sides of a proposition: the origin post belongs
+    to one side's attributed posts and a work representation reaches a post
+    of the other side (either direction, deduplicated, bounded)."""
+    if not subject_posts or not target_posts:
+        return []
     work_ids: list[int] = []
     seen: set[int] = set()
-    directions = (
-        (subject_accounts, (target_account_id,)),
-        ((target_account_id,), subject_accounts),
-    )
-    for origin_accounts, member_accounts in directions:
-        origin_marks = ",".join("?" * len(origin_accounts))
-        member_marks = ",".join("?" * len(member_accounts))
+    for origin_posts, member_posts in (
+        (subject_posts, target_posts),
+        (target_posts, subject_posts),
+    ):
+        origin_marks = ",".join("?" * len(origin_posts))
+        member_marks = ",".join("?" * len(member_posts))
         for (work_id,) in connection.execute(
             f"""SELECT DISTINCT w.work_id
                   FROM works w
-                  JOIN post_participants pp
-                    ON pp.post_id = w.origin_post_id AND pp.role IN ('artist', 'author')
-                 WHERE pp.account_id IN ({origin_marks})
+                 WHERE w.origin_post_id IN ({origin_marks})
                    AND EXISTS (
                        SELECT 1 FROM work_representations wr
                          JOIN media_occurrences mo
                            ON mo.media_occurrence_id = wr.media_occurrence_id
-                         JOIN post_participants tp
-                           ON tp.post_id = mo.post_id
-                          AND tp.role IN ('artist', 'author')
                         WHERE wr.work_id = w.work_id
-                          AND tp.account_id IN ({member_marks}))
+                          AND mo.post_id IN ({member_marks}))
                  LIMIT ?""",
-            (*origin_accounts, *member_accounts, _SHARED_WORKS),
+            (*origin_posts, *member_posts, _SHARED_WORKS),
         ):
             if work_id not in seen:
                 seen.add(work_id)
@@ -568,11 +724,50 @@ def _name_agreement(handle: str, names: list[str]) -> bool:
     return bool(normalized) and any(normalized in name.strip().lower() for name in names if name)
 
 
+def _deferred(connection: sqlite3.Connection, candidates: list[dict[str, Any]]) -> bool:
+    """Whether the operator already deferred this proposition: any of its
+    candidate rows carries a recorded `pending` decision in the append-only
+    ledger.  Deferred propositions stay reviewable in their own lane so a
+    defer is a revisit-later, never a discard."""
+    for candidate in candidates:
+        row = connection.execute(
+            """SELECT 1 FROM attribution_candidate_decisions
+                WHERE attribution_candidate_id = ? AND decision = 'pending'
+                LIMIT 1""",
+            (candidate["candidate_id"],),
+        ).fetchone()
+        if row is not None:
+            return True
+    return False
+
+
+def _lane(proposition: dict[str, Any]) -> str:
+    """The proposition's review lane (operator follow-up finding 7):
+    confirmable (an immediate reviewed decision can land), needs_binding
+    (a handle an unambiguous account demonstrably holds — the in-review
+    bind unblocks confirmation), conflict (identity merge conflicts,
+    same-platform competition, ambiguous handles), unresolved (a claim on
+    a handle no catalog account was ever observed holding — unresolvable
+    today, kept out of the operator's way until evidence appears)."""
+    flags = proposition["flags"]
+    target = proposition["target"]
+    if flags["merge_conflict"] or flags["same_platform_competition"] or target.get("ambiguous"):
+        return "conflict"
+    if proposition["confirmable"]:
+        return "confirmable"
+    if target.get("classification") == "unilateral":
+        return "unresolved"
+    return "needs_binding"
+
+
 def _flag_competition_and_bridges(propositions: list[dict[str, Any]]) -> None:
-    """Flag propositions by what else claims their target.  Subjects on
-    DIFFERENT platforms claiming one shared target corroborate the artist
-    across platforms (cross-platform bridge — the identity-1 pattern);
-    subjects on the SAME platform are competing claims (competition)."""
+    """Flag propositions by what else claims their target, reading actual
+    identity membership (operator follow-up finding 5): claims from members
+    of ONE confirmed identity are the same artist corroborating itself
+    across its own representations — neither conflict nor bridge.  Only
+    claims from artists NOT confirmed to be one identity compete: across
+    platforms that is the reviewable cross-platform bridge (the identity-1
+    pattern), on one platform it is genuine same-platform competition."""
     by_target: dict[tuple, list[dict[str, Any]]] = {}
     for proposition in propositions:
         target = proposition["target"]
@@ -585,6 +780,16 @@ def _flag_competition_and_bridges(propositions: list[dict[str, Any]]) -> None:
     for propositions_on_target in by_target.values():
         if len(propositions_on_target) < 2:
             continue
+        identity_sets = [
+            frozenset(proposition["subject"]["identity_ids"])
+            for proposition in propositions_on_target
+        ]
+        if identity_sets[0] and all(members == identity_sets[0] for members in identity_sets):
+            # Every claiming subject is a member of one confirmed identity:
+            # one artist, multiple provider representations.
+            for proposition in propositions_on_target:
+                proposition["flags"]["same_artist_claims"] = True
+            continue
         platforms = {p["subject"]["platform"] for p in propositions_on_target}
         if len(platforms) > 1:
             for proposition in propositions_on_target:
@@ -594,17 +799,22 @@ def _flag_competition_and_bridges(propositions: list[dict[str, Any]]) -> None:
                 proposition["flags"]["same_platform_competition"] = True
 
 
-def _ordering_key(proposition: dict[str, Any]) -> tuple[int, int, int, int, int]:
-    """Flagged first, then the clean head ranked by independent claim
-    directions and name agreement, then score."""
-    flags = proposition["flags"]
-    flagged = int(any(flags.values()))
+_LANE_ORDER = {"confirmable": 0, "needs_binding": 1, "conflict": 2, "unresolved": 3}
+
+
+def _ordering_key(proposition: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
+    """Actionable first (operator follow-up finding 7): confirmable
+    propositions lead, then bindable ones, then conflicts, then unresolved
+    claims last so unresolvable historical handles never crowd out useful
+    candidates.  Within a lane: independent claim directions, name
+    agreement, evidence breadth, then score."""
     return (
-        -flagged,
+        _LANE_ORDER[proposition["lane"]],
         -proposition["independent_directions"],
         -int(proposition["name_match"]),
         -(proposition["distinct_sources"] + int(proposition["lexical"])),
         -proposition["score"],
+        proposition["candidate_rows"][0]["candidate_id"],
     )
 
 

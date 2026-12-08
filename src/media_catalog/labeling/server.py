@@ -375,12 +375,36 @@ def create_identity_review_handler(state: Any, media_root: Path) -> type[BaseHTT
             parsed = urlparse(self.path)
             if _serve_media_routes(self, parsed, state, media_root):
                 return
+            query = parse_qs(parsed.query)
             if parsed.path in ("/", "/next"):
+                # The lane and deferred view selections ride on every page
+                # request as query params (the lane chips are plain links).
+                state.set_view(
+                    query.get("lane", [None])[0],
+                    query.get("deferred", ["0"])[0] == "1",
+                )
                 if parsed.path == "/next":
                     state.advance(1)
                 self._send(state.page().encode(), "text/html; charset=utf-8")
             elif parsed.path == "/prev":
+                state.set_view(
+                    query.get("lane", [None])[0],
+                    query.get("deferred", ["0"])[0] == "1",
+                )
                 state.advance(-1)
+                self._send(state.page().encode(), "text/html; charset=utf-8")
+            elif parsed.path == "/goto":
+                # Jump to one artist group's related proposition.  The jump
+                # is explicit intent and crosses lanes (the related links
+                # name their lane), so it clears any active lane/deferred
+                # view rather than snapping to the nearest visible
+                # proposition in it.
+                raw = query.get("i", [""])[0]
+                if not raw.isdigit():
+                    self._send(b"invalid index", "text/plain", 400)
+                    return
+                state.set_view(None, False)
+                state.goto(int(raw))
                 self._send(state.page().encode(), "text/html; charset=utf-8")
             elif parsed.path == "/queue.json":
                 # The same projection the CLI renders — grouping, flags, and
@@ -396,7 +420,8 @@ def create_identity_review_handler(state: Any, media_root: Path) -> type[BaseHTT
                 self._send(b"not found", "text/plain", 404)
 
         def do_POST(self) -> None:
-            if urlparse(self.path).path != "/decide":
+            route = urlparse(self.path).path
+            if route not in ("/decide", "/bind"):
                 self._send(b"not found", "text/plain", 404)
                 return
             length_header = self.headers.get("Content-Length")
@@ -411,16 +436,23 @@ def create_identity_review_handler(state: Any, media_root: Path) -> type[BaseHTT
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
                     raise ValueError("request body must be a JSON object")
-                for field in ("proposition", "decision", "match_refs"):
-                    if field not in body:
-                        raise ValueError(f"{field} field is required")
-                note = str(body["note"])[:2000] if body.get("note") else None
-                result = state.record(
-                    int(body["proposition"]),
-                    str(body["decision"]),
-                    note,
-                    expected_match_refs=[str(ref) for ref in body["match_refs"]],
-                )
+                if route == "/bind":
+                    for field in ("reference_id", "account_id"):
+                        if field not in body:
+                            raise ValueError(f"{field} field is required")
+                    note = str(body["note"])[:2000] if body.get("note") else None
+                    result = state.bind(int(body["reference_id"]), int(body["account_id"]), note)
+                else:
+                    for field in ("proposition", "decision", "match_refs"):
+                        if field not in body:
+                            raise ValueError(f"{field} field is required")
+                    note = str(body["note"])[:2000] if body.get("note") else None
+                    result = state.record(
+                        int(body["proposition"]),
+                        str(body["decision"]),
+                        note,
+                        expected_match_refs=[str(ref) for ref in body["match_refs"]],
+                    )
             except (KeyError, ValueError, json.JSONDecodeError) as error:
                 with contextlib.suppress(sqlite3.Error):
                     state.connection.rollback()
@@ -435,6 +467,12 @@ def create_identity_review_handler(state: Any, media_root: Path) -> type[BaseHTT
                 with contextlib.suppress(sqlite3.Error):
                     state.connection.rollback()
                 self._send(f"unexpected server error: {error}".encode(), "text/plain", 500)
+                return
+            if route == "/bind":
+                # The reviewed bind landed: the reference resolved, its
+                # pending candidates retargeted, and the queue refreshed with
+                # the cursor on the same proposition (now an account target).
+                self._send(json.dumps(result).encode(), "application/json")
                 return
             failures = [row for row in result["results"] if not row["ok"]]
             if failures:
