@@ -54,6 +54,37 @@ Rules:
   the deferred view shows it with a previously-deferred badge. 63 focused
   pins across the review suites; full suite, ruff, and ty green.
 
+- **Identity review UI: decision clicks were dead for ~15s (operator
+  testing-session report, bead `data-processing-29i`)** — clicking
+  confirm/reject/defer (or bind) posted to a handler that synchronously
+  rebuilt the whole queue, and against the 1.2 GB live catalog that
+  rebuild spent ~14.2 of its ~14.8 seconds re-deriving the canonical
+  handle corroboration for all ~750 distinct claimed references — with
+  no UI feedback the click looked broken, and impatient repeat clicks
+  queued further 15-second requests behind the single-threaded server.
+  The review state now keeps ONE corroboration cache across rebuilds
+  (decisions never touch the policy's inputs — snapshots, references,
+  observations; a binding invalidates the reference it resolves), and
+  the decision buttons disable with an immediate "recording <decision>…"
+  status while a decision is in flight, so a repeat click or keypress
+  cannot double-submit.  Decision turnaround measured against the live
+  catalog: ~15s → 0.46s (32×); fresh page renders 0.08s.  Verified in
+  the browser: the click acknowledges instantly, the button is disabled
+  mid-flight, exactly one POST fires under a rapid double click, and the
+  next proposition renders.  The operator's own "dead" click had in fact
+  recorded — twice, 15 seconds apart (the himuro_shunsuke `eichiesu1`
+  claim, now waiting in the deferred view).  While verifying, one more
+  defect surfaced and is fixed with this: in-page navigation (j/k, the
+  prev/next buttons, and the post-decision redirect) dropped the active
+  lane or deferred view — pages now embed their view query and every
+  in-page navigation carries it; and the page-contract test now runs
+  `node --check` on the rendered script (a template edit that mangled
+  the decide() if/else had silently killed every button while all
+  string pins stayed green).  Remaining consolidation (recorded as bead
+  `data-processing-gdn`): the binding service still carries its own
+  temporal-evidence queries instead of consuming the canonical
+  `reference_corroboration` policy.
+
 
 ## [2026-12-06]
 

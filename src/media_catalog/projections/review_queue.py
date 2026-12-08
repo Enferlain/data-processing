@@ -37,13 +37,26 @@ _ACCOUNT_CONTEXTS = frozenset({"account.bio", "account.website", "account.profil
 _QUEUE_STATES = frozenset({"pending", "confirmed", "rejected"})
 
 
-def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending") -> dict[str, Any]:
+def build_review_queue(
+    connection: sqlite3.Connection,
+    *,
+    state: str = "pending",
+    corroborator: _HandleCorroboration | None = None,
+) -> dict[str, Any]:
     """Build the artist identity review queue from candidate state.
 
     One bounded pass over the candidates in ``state`` (default pending):
     proposition grouping, artist/identity grouping, evidence classification,
     conflict and temporal flags, representative artwork posts, and the
     review ordering — read-only.
+
+    ``corroborator`` reuses a handle-corroboration cache across builds.
+    The canonical policy reads only platform references, link
+    observations, and account snapshots — none of which a confirm, reject,
+    or defer touches — so a review session's rebuilds after decisions
+    return identical corroborations.  The caller must invalidate a
+    reference when a binding changes its resolution state (see
+    ``_HandleCorroboration.invalidate``).
     """
     if state not in _QUEUE_STATES:
         raise ValueError(f"unsupported review state: {state}")
@@ -87,7 +100,8 @@ def build_review_queue(connection: sqlite3.Connection, *, state: str = "pending"
         )
 
     entity_index = _EntityIndex(connection)
-    corroborator = _HandleCorroboration(connection)
+    if corroborator is None:
+        corroborator = _HandleCorroboration(connection)
     propositions: list[dict[str, Any]] = []
     for key, candidates in proposition_rows.items():
         propositions.append(
@@ -245,6 +259,12 @@ class _HandleCorroboration:
         )
         self._cache[int(platform_reference_id)] = result
         return result
+
+    def invalidate(self, platform_reference_id: int) -> None:
+        """Drop the cached corroboration for one reference.  A binding
+        changes that reference's resolution state; the next build
+        re-derives it through the canonical policy."""
+        self._cache.pop(int(platform_reference_id), None)
 
 
 def _confirmable(target: dict[str, Any]) -> bool:

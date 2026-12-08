@@ -894,6 +894,24 @@ def test_server_bind_goto_and_deferred_routes(tmp_path: Path) -> None:
             # The chips' own vocabulary: ?lane=all is the unfiltered view.
             all_view = client.get("/?lane=all")
             assert "ready to confirm" in all_view.text
+            # In-page navigation carries the active view (j/k, prev/next,
+            # decision redirects): each page embeds its view query.
+            assert 'var viewQuery = "";' in all_view.text
+            lane_page = client.get("/?lane=confirmable")
+            assert 'var viewQuery = "?lane=confirmable"' in lane_page.text
+
+            # A defer recorded from the browser lands in the deferred
+            # view, and that page carries its own view query too.
+            queue = json.loads(client.get("/queue.json").text)
+            refs = [row["match_ref"] for row in queue["propositions"][0]["candidate_rows"]]
+            decided = client.post(
+                "/decide",
+                json={"proposition": 0, "decision": "defer", "match_refs": refs},
+            )
+            assert decided.status_code == 200
+            deferred_now = client.get("/?deferred=1")
+            assert "bindme" in deferred_now.text
+            assert 'var viewQuery = "?deferred=1"' in deferred_now.text
     finally:
         server.shutdown()
         thread.join(timeout=5)
@@ -924,6 +942,26 @@ def test_stable_id_reference_renders_ready_to_confirm_without_bind_panel(
         assert "unresolvable today" not in page
         assert "BIND_REFERENCE_ID" not in page  # substitutions intact
         assert "'b' && false" in page  # the bind shortcut is gated off
+        # Decisions give immediate feedback and cannot double-submit
+        # (the operator's dead-click report: the POST is synchronous and
+        # slow on the live catalog — without feedback it looks broken).
+        assert "var inFlight" in page
+        assert "setButtonsDisabled(true)" in page
+        assert "recording ' + decision" in page
+        # The rendered page's script must PARSE — string pins passed while
+        # a template edit once mangled the if/else and killed every
+        # button on the live page.
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if node is not None:
+            import re
+
+            block = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
+            path = tmp_path / "page_script.js"
+            path.write_text(block)
+            subprocess.run([node, "--check", str(path)], check=True)
 
 
 # ── operator follow-up round 3: circularity, bind impact, deferral ───
@@ -1095,3 +1133,33 @@ def test_deferred_proposition_leaves_the_default_view_until_revisited(tmp_path: 
         state.refresh()
         assert state.queue["totals"]["deferred"] == 0
         assert state.queue["totals"]["by_lane"]["unresolved"] == 2
+
+
+def test_state_refresh_with_shared_cache_matches_a_fresh_build(tmp_path: Path) -> None:
+    """The review state keeps ONE handle-corroboration cache across
+    rebuilds (decisions are otherwise ~15s against the live catalog —
+    the operator's dead-click report).  The cache must be invisible:
+    a decision-and-refresh cycle on the same state produces the same
+    queue a fresh, uncached build produces."""
+    from media_catalog.projections.review_queue import build_review_queue
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "cache_artist", [])
+        reference = _seed_handle_reference(connection, "cache_handle")
+        _seed_candidate(connection, subject, target_reference_id=reference)
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        # Prime the cache with the initial build, then defer through the
+        # state (the recorded service path) and refresh.
+        state._corroborator.for_reference(reference)
+        refs = [row["match_ref"] for row in state.current()["candidate_rows"]]
+        state.record(state.cursor, "defer", None, expected_match_refs=refs)
+        state.refresh()
+
+        fresh = build_review_queue(connection)
+        assert state.queue["propositions"] == fresh["propositions"]
+        assert state.queue["totals"] == fresh["totals"]
+        assert state.queue["totals"]["deferred"] == 1

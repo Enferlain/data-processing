@@ -23,7 +23,7 @@ from typing import Any
 from media_catalog.labeling.media import resolve_post_media
 from media_catalog.labeling.render import render_post_view
 from media_catalog.labeling.sankaku import SankakuDisplayResolver
-from media_catalog.projections.review_queue import build_review_queue
+from media_catalog.projections.review_queue import _HandleCorroboration, build_review_queue
 
 #: ``resolve_post_media`` kinds that display actual media (local storage or
 #: a bounded remote fetch through the shared routes).
@@ -44,7 +44,14 @@ class IdentityReviewState:
         self.media_root = media_root
         self._matched_root_ids = _find_matching_managed_roots(self.connection, media_root)
         self.sankaku_media = SankakuDisplayResolver()
-        self.queue = build_review_queue(self.connection, state="pending")
+        # One corroboration cache for the whole session (decisions never
+        # touch the policy's inputs): a confirm/reject/defer rebuild costs
+        # a bounded pass instead of re-deriving every claimed handle's
+        # temporal evidence.  bind() invalidates the reference it binds.
+        self._corroborator = _HandleCorroboration(self.connection)
+        self.queue = build_review_queue(
+            self.connection, state="pending", corroborator=self._corroborator
+        )
         self.cursor = 0
         self.lane: str | None = None
         self.deferred_only = False
@@ -63,7 +70,9 @@ class IdentityReviewState:
         re-snaps the cursor into the visible slice."""
         located = self._located_reference_id
         located_subject = self._located_subject_id
-        self.queue = build_review_queue(self.connection, state="pending")
+        self.queue = build_review_queue(
+            self.connection, state="pending", corroborator=self._corroborator
+        )
         self._located_reference_id = None
         self._located_subject_id = None
         self.cursor = max(0, min(self.cursor, len(self.queue["propositions"]) - 1))
@@ -355,6 +364,9 @@ class IdentityReviewState:
         outcome = service.bind_handle_reference(int(reference_id), int(account_id), note=note)
         self._located_reference_id = int(reference_id)
         self._located_subject_id = viewed_subject
+        # The binding changed this reference's resolution state: its
+        # cached corroboration is stale until re-derived.
+        self._corroborator.invalidate(int(reference_id))
         self.refresh()
         return {
             "bound": True,
@@ -467,6 +479,12 @@ _STYLE = """
 
 _KEY_HANDLER = """
 <script>
+var inFlight = false;
+var viewQuery = VIEW_QUERY;
+function setButtonsDisabled(disabled) {{
+  var buttons = document.querySelectorAll('.bar button, .bind button');
+  for (var i = 0; i < buttons.length; i++) {{ buttons[i].disabled = disabled; }}
+}}
 function decide(decision) {{
   var bar = document.getElementById('status-bar');
   if (decision === 'confirm' && !CONFIRMABLE) {{
@@ -475,6 +493,12 @@ function decide(decision) {{
     bar.style.display = 'block';
     return;
   }}
+  if (inFlight) return;
+  inFlight = true;
+  setButtonsDisabled(true);
+  bar.textContent = 'recording ' + decision + '\u2026';
+  bar.className = 'status-bar success';
+  bar.style.display = 'block';
   var note = document.getElementById('note');
   var body = JSON.stringify({{
     proposition: PROPOSITION_INDEX,
@@ -485,13 +509,17 @@ function decide(decision) {{
   fetch('/decide', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
         body: body}}).then(async function (response) {{
     if (response.ok) {{
-      window.location.href = decision === 'defer' ? '/next' : '/';
+      window.location.href = (decision === 'defer' ? '/next' : '/') + viewQuery;
     }} else {{
+      inFlight = false;
+      setButtonsDisabled(false);
       bar.textContent = await response.text();
       bar.className = 'status-bar error';
       bar.style.display = 'block';
     }}
   }}).catch(function (error) {{
+    inFlight = false;
+    setButtonsDisabled(false);
     bar.textContent = 'request failed: ' + error;
     bar.className = 'status-bar error';
     bar.style.display = 'block';
@@ -499,6 +527,12 @@ function decide(decision) {{
 }}
 function doBind() {{
   var bar = document.getElementById('status-bar');
+  if (inFlight) return;
+  inFlight = true;
+  setButtonsDisabled(true);
+  bar.textContent = 'binding handle\u2026';
+  bar.className = 'status-bar success';
+  bar.style.display = 'block';
   var note = document.getElementById('note');
   var body = JSON.stringify({{
     reference_id: BIND_REFERENCE_ID,
@@ -508,19 +542,23 @@ function doBind() {{
   fetch('/bind', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
         body: body}}).then(async function (response) {{
     if (response.ok) {{
-      window.location.href = '/';
+      window.location.href = '/' + viewQuery;
     }} else {{
+      inFlight = false;
+      setButtonsDisabled(false);
       bar.textContent = await response.text();
       bar.className = 'status-bar error';
       bar.style.display = 'block';
     }}
   }}).catch(function (error) {{
+    inFlight = false;
+    setButtonsDisabled(false);
     bar.textContent = 'request failed: ' + error;
     bar.className = 'status-bar error';
     bar.style.display = 'block';
   }});
 }}
-function navigate(delta) {{ window.location.href = delta > 0 ? '/next' : '/prev'; }}
+function navigate(delta) {{ window.location.href = (delta > 0 ? '/next' : '/prev') + viewQuery; }}
 document.addEventListener('keydown', function (event) {{
   if (event.target && event.target.tagName === 'INPUT') return;
   if (event.key === 'j') navigate(1);
@@ -1033,6 +1071,10 @@ def render_identity_page(
         and target.get("corroborating_account_id") is not None
     )
     reason = _confirm_reason(proposition)
+    # The active view rides along on in-page navigation (j/k, the
+    # prev/next buttons, and the post-decision redirect) so working a
+    # lane or the deferred queue never silently drops the slice.
+    view_query = "?deferred=1" if deferred_only else (f"?lane={lane}" if lane else "")
     keys = (
         _KEY_HANDLER.replace("PROPOSITION_INDEX", str(queue_index))
         .replace("MATCH_REFS_JSON", json.dumps(match_refs))
@@ -1041,6 +1083,7 @@ def render_identity_page(
         .replace("BIND_REFERENCE_ID", str(target.get("reference_id") or 0))
         .replace("BIND_ACCOUNT_ID", str(target.get("corroborating_account_id") or 0))
         .replace("BINDABLE", "true" if bindable else "false")
+        .replace("VIEW_QUERY", json.dumps(view_query))
         .replace("{{", "{")
         .replace("}}", "}")
     )
