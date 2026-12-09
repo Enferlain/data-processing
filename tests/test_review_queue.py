@@ -1249,6 +1249,51 @@ def test_stable_id_reference_is_confirmable_without_temporal_uncertainty(tmp_pat
         assert proposition["flags"]["temporal_uncertainty"] is False
 
 
+def test_materialized_stable_id_profile_names_the_account(tmp_path: Path) -> None:
+    """Bead data-processing-ryw: when profile acquisition has already
+    materialized the stable-id account (handle, display name, snapshot),
+    the confirmable claim surfaces WHO the confirm joins — not a bare
+    number — for the operator's judgment."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "profiled_artist", [])
+        account = _seed_account(connection, "pixiv", "54642")
+        _seed_snapshot(connection, account, observed_at=NOW, handle="m_tomoyohi")
+        reference = _seed_handle_reference(connection, "54642", identifier_kind="stable_id")
+        # The stable-id claim targets the pixiv platform, not x.
+        connection.execute(
+            "UPDATE platform_references SET platform_id = ? WHERE platform_reference_id = ?",
+            (_platform_id(connection, "pixiv"), reference),
+        )
+        _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        by_label = {p["subject"]["label"]: p for p in queue["propositions"]}
+        proposition = by_label["profiled_artist@danbooru"]
+        assert proposition["target"]["kind"] == "handle"
+        assert proposition["target"]["identifier_kind"] == "stable_id"
+        assert proposition["target"]["materialized"] == {
+            "account_id": account,
+            "handle": "m_tomoyohi",
+            "display_name": None,
+            "observed_at": NOW,
+        }
+        # An unmaterialized stable-id claim names nobody.
+        bare = _seed_handle_reference(connection, "99999", identifier_kind="stable_id")
+        connection.execute(
+            "UPDATE platform_references SET platform_id = ? WHERE platform_reference_id = ?",
+            (_platform_id(connection, "pixiv"), bare),
+        )
+        bare_claimer = _seed_entity(connection, "danbooru", "d:2", "bare_claimer", [])
+        _seed_candidate(connection, bare_claimer, target_reference_id=bare)
+        connection.commit()
+        queue = build_review_queue(connection)
+        by_label = {p["subject"]["label"]: p for p in queue["propositions"]}
+        assert "materialized" not in by_label["bare_claimer@danbooru"]["target"]
+
+
 # ── operator follow-up round 3: circularity, bind impact, counts ──────
 
 

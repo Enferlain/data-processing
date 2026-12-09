@@ -31,7 +31,9 @@ _SHARED_SCAN = 200
 
 #: ``link_observations.source_context`` values mapped to claim-source kinds.
 _DIRECTORY_CONTEXTS = frozenset({"attribution.url"})
-_ACCOUNT_CONTEXTS = frozenset({"account.bio", "account.website", "account.profile"})
+_ACCOUNT_CONTEXTS = frozenset(
+    {"account.bio", "account.website", "account.profile", "account.social"}
+)
 
 #: State filter values the queue accepts (the candidate review states).
 _QUEUE_STATES = frozenset({"pending", "confirmed", "rejected"})
@@ -320,6 +322,43 @@ def _claim_acquisition(
     return {"status": "transient_failure", "finished_at": row["finished_at"]}
 
 
+def _reference_declarations(
+    connection: sqlite3.Connection, reference_id: int
+) -> list[dict[str, Any]]:
+    """Catalog accounts whose retained profile links declare this account
+    reference (reciprocal evidence, bead ``data-processing-ryw``): a
+    link observation with an account subject attached to the reference —
+    e.g. a fetched pixiv profile whose ``twitter_url`` names this x
+    handle.  Raw retained facts (account, platform, context, when) for
+    the operator's bind/confirm judgment — never a window classification
+    and never an auto-binding; computed live per build so a discovery run
+    landing mid-session is reflected on the next refresh."""
+    rows = connection.execute(
+        """SELECT a.account_id, p.platform_key, a.native_account_id,
+                  lo.source_context, lo.observed_at
+             FROM link_observations lo
+             JOIN external_link_references elr
+               ON elr.external_link_id = lo.external_link_id
+             JOIN accounts a ON a.account_id = lo.subject_account_id
+             JOIN platforms p ON p.platform_id = a.platform_id
+            WHERE elr.platform_reference_id = ?
+              AND lo.subject_kind = 'account'
+              AND lo.source_context LIKE 'account.%'
+            ORDER BY lo.observed_at DESC, a.account_id""",
+        (int(reference_id),),
+    ).fetchall()
+    return [
+        {
+            "account_id": int(row["account_id"]),
+            "platform": str(row["platform_key"]),
+            "native_account_id": str(row["native_account_id"]),
+            "source_context": str(row["source_context"]),
+            "observed_at": row["observed_at"],
+        }
+        for row in rows
+    ]
+
+
 def _build_proposition(
     connection: sqlite3.Connection,
     entity_index: _EntityIndex,
@@ -359,11 +398,13 @@ def _build_proposition(
     if target.get("kind") == "account" and retained_references:
         target["reference_ids"] = retained_references
     if target.get("kind") == "handle":
-        # The claim's probe history rides along live (never cached across
-        # rebuilds — an operator-gated acquisition run can change it).
+        # The claim's probe history and reciprocal declarations ride
+        # along live (never cached across rebuilds — an operator-gated
+        # acquisition run or a discovery pass can change them).
         target["acquisition"] = _claim_acquisition(
             connection, target.get("platform"), target.get("claimed_handle")
         )
+        target["declarations"] = _reference_declarations(connection, int(target["reference_id"]))
 
     if target.get("kind") == "handle":
         comparison_handle = target.get("claimed_handle")
@@ -670,7 +711,37 @@ def _target_presentation(
         }
     if target_reference_id is not None:
         corroboration = corroborator.for_reference(int(target_reference_id))
-        return {"kind": "handle", "reference_id": target_reference_id, **corroboration}
+        target: dict[str, Any] = {
+            "kind": "handle",
+            "reference_id": target_reference_id,
+            **corroboration,
+        }
+        if corroboration.get("identifier_kind") == "stable_id":
+            # The stable native id pins one account; a profile acquisition
+            # may have materialized it already (bead data-processing-ryw):
+            # show the operator WHO the confirm joins — handle, display
+            # name, observation date — instead of a bare number.
+            row = connection.execute(
+                """SELECT a.account_id, s.handle, s.display_name, s.observed_at
+                     FROM accounts a
+                     LEFT JOIN account_snapshots s
+                       ON s.account_snapshot_id = (
+                          SELECT s2.account_snapshot_id FROM account_snapshots s2
+                           WHERE s2.account_id = a.account_id
+                           ORDER BY s2.observed_at DESC, s2.account_snapshot_id DESC LIMIT 1)
+                    WHERE a.platform_id = (SELECT platform_id FROM platform_references
+                                            WHERE platform_reference_id = ?)
+                      AND a.native_account_id = ?""",
+                (int(target_reference_id), corroboration.get("claimed_handle")),
+            ).fetchone()
+            if row is not None and row["observed_at"] is not None:
+                target["materialized"] = {
+                    "account_id": int(row["account_id"]),
+                    "handle": row["handle"],
+                    "display_name": row["display_name"],
+                    "observed_at": row["observed_at"],
+                }
+        return target
     return {
         "kind": "entity",
         "entity_id": target_entity_id,

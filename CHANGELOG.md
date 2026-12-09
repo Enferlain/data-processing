@@ -13,9 +13,53 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-10]
+
+### Added
+
+- **Pixiv profile acquisition for stable-id accounts (bead
+  `data-processing-ryw`, reciprocal completion for x profile-lookup
+  misses)** — `catalog metadata pixiv-profile-sweep`: a bounded,
+  operator-gated batch that fetches the pixiv profiles of every claimed
+  stable-id account the catalog does not hold yet (one standard
+  `MetadataSyncService` fetch_account run per profile — the full
+  remote-run ledger, raw retention, and page persistence), first-claim
+  order, prior-completion skipping so repeated batches advance through
+  the population, per-target failure containment, and an explicit
+  `--refresh` re-observation path. The discovery scanner now also reads
+  `account_external_links` (provider-declared profile links) as
+  account-source link observations — a fetched profile linking its x
+  handle becomes evidence for the artist's x claim without manual
+  discovery (fixture-proven end to end; handle-target declarations are
+  evidence for the operator's reviewed bind, never an auto-candidate),
+  and `account.social` joins the shared source-context vocabulary.
+  Confirmable stable-id claims whose profile has materialized now surface
+  WHO the confirm joins on the review page — `confirms account: handle
+  (display name), account id, profile observed date` — instead of a bare
+  number. LIVE against the catalog: all 726 claimed profiles swept in
+  one pass (726 requests, 724 materialized with handles/display
+  names/bios as today-observed snapshots, 2 authorization-denied
+  failures recorded per-target), and the honest negative measured:
+  pixiv's `/v1/user/detail` returns zero populated external-link fields
+  (webpage/twitter_url/social all empty across all 724 profiles; the
+  only non-empty field is `pawoo_url`, an OAuth URL, and bios carry no
+  URLs), so no reciprocal links entered the catalog from this pass — the
+  operator-visible yield is the materialized profiles themselves:
+  M_tomoyohi's pixiv 54642 claim now shows `confirms account:
+  m_tomoyohi (トモヨヒ), account 4948` (the profile handle matching the
+  artist's own alias), while its x-handle claim keeps the honest
+  not-found-with-lookup-miss caveat. 6 new tests: population
+  ordering/held-exclusion, bounded order + stop reason,
+  prior-probe-advance + refresh, failure containment, the end-to-end
+  reciprocal chain (sweep → account_external_links → discovery
+  observation → reference attachment → queue declaration → page
+  rendering), and CLI dispatch; plus a queue pin for the materialized
+  surfacing.
+
 ## [2026-12-09]
 
 ### Added
+
 
 - **Unresolved-claim acquisition diagnosis and integration (operator
   live-review finding, bead `data-processing-29i`)** — live review showed

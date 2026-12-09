@@ -967,7 +967,36 @@ def _target_panel(proposition: dict[str, Any]) -> str:
         ]
         if acquisition is not None:
             rows.append(
-                '<div class="row">profile lookup: ' + _acquisition_line(acquisition) + "</div>"
+                '<div class="row">profile lookup: '
+                + _esc(_acquisition_line(acquisition))
+                + "</div>"
+            )
+        for declaration in target.get("declarations") or []:
+            when = str(declaration.get("observed_at") or "")[:10]
+            observed_note = f", observed {when}" if when else ""
+            rows.append(
+                '<div class="row">declared by: '
+                + _esc(
+                    f"{declaration['platform']} account {declaration['native_account_id']}"
+                    f" (account {declaration['account_id']},"
+                    f" {declaration['source_context']}{observed_note})"
+                )
+                + "</div>"
+            )
+        materialized = target.get("materialized")
+        if materialized:
+            # A profile acquisition already materialized this stable-id
+            # account: show WHO the confirm joins, not a bare number.
+            when = str(materialized.get("observed_at") or "")[:10]
+            observed_note = f", profile observed {when}" if when else ""
+            rows.append(
+                '<div class="row">confirms account: '
+                + _esc(
+                    f"{materialized['handle'] or '?'}"
+                    f" ({materialized['display_name'] or '?'}),"
+                    f" account {materialized['account_id']}{observed_note}"
+                )
+                + "</div>"
             )
     else:
         rows = [

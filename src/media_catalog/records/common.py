@@ -21,6 +21,7 @@ EVENT_TYPES = frozenset({"liked", "bookmarked", "foldered", "imported", "discove
 SOURCE_CONTEXTS = frozenset(
     {
         "account.website",
+        "account.social",
         "account.profile",
         "account.bio",
         "post.canonical",

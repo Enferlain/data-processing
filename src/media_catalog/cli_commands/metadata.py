@@ -144,6 +144,29 @@ def register(commands: argparse._SubParsersAction) -> None:
     )  # tests only
     add_json(artist_sweep)
 
+    profile_sweep = metadata_commands.add_parser(
+        "pixiv-profile-sweep",
+        description=(
+            "Bulk-fetch the pixiv profiles of claimed stable-id accounts"
+            " (bounded, one standard sync run per not-yet-held profile,"
+            " prior-run skipping, request budget). The profile's"
+            " provider-declared links (webpage, twitter, social) become"
+            " account link evidence through discovery — the reciprocal"
+            " half of x profile-lookup misses."
+        ),
+    )
+    profile_sweep.add_argument("catalog", type=Path)
+    profile_sweep.add_argument(
+        "--max-accounts", type=int, default=100, help="bounded profile budget for this run"
+    )
+    profile_sweep.add_argument(
+        "--refresh",
+        action="store_true",
+        help="re-observe profiles a completed probe already holds",
+    )
+    profile_sweep.add_argument("--no-interval", action="store_true", help=argparse.SUPPRESS)
+    add_json(profile_sweep)
+
 
 def _factory_sync(
     arguments: argparse.Namespace,
@@ -195,6 +218,24 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                     request_budget=int(arguments.discover_requests),
                     pages_per_artist=int(arguments.pages_per_artist),
                     minimum_interval_seconds=(0.0 if arguments.no_interval else interval),
+                ),
+            }
+
+    if arguments.metadata_command == "pixiv-profile-sweep":
+        from media_catalog.remote_sync.pixiv_enrichment import sweep_pixiv_profiles
+
+        with (
+            CatalogDatabase(arguments.catalog) as database,
+            PixivAdapter(require_auth=True) as adapter,
+        ):
+            return {
+                "catalog": catalog_label,
+                **sweep_pixiv_profiles(
+                    database,
+                    adapter,
+                    max_accounts=int(arguments.max_accounts),
+                    minimum_interval_seconds=(0.0 if arguments.no_interval else 1.0),
+                    refresh=bool(arguments.refresh),
                 ),
             }
     limits = SyncLimits(
