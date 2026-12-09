@@ -1575,3 +1575,115 @@ def test_deferred_leaves_lane_counts_until_new_generation_arrives(tmp_path: Path
         assert queue["totals"]["deferred"] == 0
         assert queue["totals"]["by_lane"]["unresolved"] == 1
         assert queue["propositions"][0]["deferred"] is False
+
+
+# ── unresolved-claim acquisition diagnosis (operator follow-up) ────────
+
+
+def _seed_fetch_account_run(
+    connection: sqlite3.Connection,
+    handle: str,
+    *,
+    status: str,
+    outcome: str | None,
+) -> int:
+    """One recorded X profile-lookup probe (remote_runs fetch_account,
+    x_enrichment origin) — the ledger the acquisition status reads."""
+    cursor = connection.execute(
+        """INSERT INTO remote_runs
+               (platform_id, operation, target, adapter_version, schema_version,
+                status, termination_outcome, origin_kind, origin_reference,
+                started_at, finished_at,
+                request_budget, page_budget, record_budget, time_budget_seconds)
+           VALUES (?, 'fetch_account', ?, 'fxtwitter-client-v1', 'fxtwitter-v2',
+                   ?, ?, 'x_enrichment', ?, ?, ?,
+                   1, 1, 1, 60)""",
+        (
+            _platform_id(connection, "x"),
+            handle,
+            status,
+            outcome,
+            digest("x-enrichment-claim", handle.casefold()),
+            NOW,
+            NOW,
+        ),
+    )
+    return inserted_id(cursor)
+
+
+def test_unresolved_claim_carries_its_acquisition_probe_status(tmp_path: Path) -> None:
+    """The operator must never discover by hand that an "unresolvable"
+    claim was simply never probed: every x-handle claim carries its
+    profile-lookup history — never queried, not-found (renamed/deleted/
+    suspended today), transport failure, or resolved — and non-x
+    platforms carry none (no acquisition channel exists for them)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        never = _seed_entity(connection, "danbooru", "d:1", "never_probed", [])
+        never_ref = _seed_handle_reference(connection, "never_handle")
+        _seed_candidate(connection, never, target_reference_id=never_ref)
+        gone = _seed_entity(connection, "danbooru", "d:2", "gone_artist", [])
+        gone_ref = _seed_handle_reference(connection, "gone_handle")
+        _seed_candidate(connection, gone, target_reference_id=gone_ref)
+        flaky = _seed_entity(connection, "danbooru", "d:3", "flaky_artist", [])
+        flaky_ref = _seed_handle_reference(connection, "flaky_handle")
+        _seed_candidate(connection, flaky, target_reference_id=flaky_ref)
+        sync = _seed_entity(connection, "danbooru", "d:4", "sync_artist", [])
+        sync_ref = _seed_handle_reference(connection, "sync_handle")
+        _seed_candidate(connection, sync, target_reference_id=sync_ref)
+        other = _seed_entity(connection, "danbooru", "d:5", "other_artist", [])
+        other_ref = _seed_handle_reference(connection, "pixiv_handle", identifier_kind="handle")
+        # Non-x platform reference (pixiv): reseed the platform id.
+        connection.execute(
+            "UPDATE platform_references SET platform_id = ? WHERE platform_reference_id = ?",
+            (_platform_id(connection, "pixiv"), other_ref),
+        )
+        _seed_candidate(connection, other, target_reference_id=other_ref)
+        _seed_fetch_account_run(connection, "gone_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(
+            connection, "flaky_handle", status="failed", outcome="transient_provider"
+        )
+        _seed_fetch_account_run(connection, "sync_handle", status="complete", outcome="success")
+        connection.commit()
+
+        queue = build_review_queue(connection)
+        by_handle = {
+            p["target"].get("claimed_handle"): p["target"].get("acquisition")
+            for p in queue["propositions"]
+        }
+        assert by_handle["never_handle"] == {"status": "never_queried"}
+        assert by_handle["gone_handle"]["status"] == "confirmed_unavailable"
+        assert by_handle["flaky_handle"]["status"] == "transient_failure"
+        assert by_handle["sync_handle"]["status"] == "resolved"
+        # Non-x platform: no acquisition channel, no claim to carry one.
+        assert by_handle["pixiv_handle"] is None
+
+
+def test_acquisition_status_is_live_across_rebuilds(tmp_path: Path) -> None:
+    """The probe status rides on the target LIVE, never through the
+    session's corroboration cache: an operator-gated acquisition run can
+    land between two queue builds and the next build must reflect it
+    (the whole point of the diagnosis — a claim probed after a session
+    started must stop showing "never queried")."""
+    from test_identity_review import _media_root
+
+    from media_catalog.labeling.identity_review import IdentityReviewState
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:1", "live_artist", [])
+        reference = _seed_handle_reference(connection, "late_handle")
+        _seed_candidate(connection, entity, target_reference_id=reference)
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        assert state.current()["target"]["acquisition"]["status"] == "never_queried"
+        # The acquisition lands between builds.
+        _seed_fetch_account_run(connection, "late_handle", status="failed", outcome="unavailable")
+        connection.commit()
+        state.refresh()
+        acquisition = state.current()["target"]["acquisition"]
+        assert acquisition["status"] == "confirmed_unavailable"
+        assert acquisition["finished_at"]

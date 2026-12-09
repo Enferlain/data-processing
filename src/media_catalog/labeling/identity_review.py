@@ -611,6 +611,25 @@ def _identity_line(identity_ids: list[int]) -> str:
     return ", ".join(f"identity {identity}" for identity in identity_ids)
 
 
+def _acquisition_line(acquisition: dict[str, Any]) -> str:
+    """The X profile-lookup history for a claimed handle, as one honest
+    fact row (operator follow-up: the operator must see whether an
+    unresolved claim was never probed, not-found, or transport-failed —
+    never discover an active profile by hand)."""
+    status = str(acquisition.get("status"))
+    finished = acquisition.get("finished_at")
+    when = f" ({str(finished)[:10]})" if finished else ""
+    return {
+        "never_queried": "never probed — run `catalog x-enrich claims <catalog>`",
+        "confirmed_unavailable": (
+            f"not-found{when} — renamed, deleted, suspended, or a lookup miss"
+            " (this endpoint misses some live profiles)"
+        ),
+        "transient_failure": f"transport failure{when} — retry the acquisition",
+        "resolved": f"resolved{when}",
+    }.get(status, "—")
+
+
 def _flag_badges(proposition: dict[str, Any]) -> str:
     flags = proposition["flags"]
     badges = []
@@ -767,6 +786,43 @@ def _confirm_reason(proposition: dict[str, Any]) -> str:
             " handle history resolves."
         )
     if target.get("corroborating_account_id") is None:
+        acquisition = target.get("acquisition") or {}
+        status = acquisition.get("status")
+        if status == "never_queried":
+            return (
+                "No catalog account was ever observed holding this handle and the claim was"
+                " never submitted to the X profile lookup — it is unresolvable only because"
+                " it has not been probed. Run `catalog x-enrich claims <catalog>` (the"
+                " operator-gated bounded pass) and revisit; rejecting now would record the"
+                " claim as false, and a dead handle is not proof of that. Defer keeps it"
+                " pending."
+            )
+        if status == "confirmed_unavailable":
+            return (
+                "The X profile lookup returned not-found for this handle — renamed,"
+                " deleted, or suspended today, or a lookup miss (this endpoint does"
+                " miss some live profiles, so not-found is weaker than a direct"
+                " check). It cannot be confirmed as-is; rejecting records the claim"
+                " as false (not finding is not proof of that). Defer keeps it"
+                " pending."
+            )
+        if status == "transient_failure":
+            return (
+                "The X profile lookup failed in transport for this handle, so nothing is"
+                " proven either way — re-run `catalog x-enrich claims <catalog>` before"
+                " treating the claim as unresolvable. Reject records the claim as false"
+                " (a dead handle is not proof of that). Defer keeps it pending."
+            )
+        if status == "resolved":
+            # The probe says the profile exists, yet no account snapshot
+            # corroborates the claim — the operator's fourth bucket; it
+            # should be impossible, so name it instead of hiding it.
+            return (
+                "The X profile lookup resolved this handle, yet no catalog account"
+                " corroborates the claim — the review projection is out of sync with the"
+                " acquisition ledger. Report this; reject or defer records the claim"
+                " without fixing it."
+            )
         return (
             "No catalog account was ever observed holding this handle, so it cannot"
             " be confirmed — the claim is unresolvable today, not proven false."
@@ -899,6 +955,7 @@ def _target_panel(proposition: dict[str, Any]) -> str:
     elif target["kind"] == "handle":
         claim_observed = _esc(target.get("claim_observed_at") or "—")
         ambiguous_note = " (ambiguous)" if target.get("ambiguous") else ""
+        acquisition = target.get("acquisition")
         rows = [
             f'<div class="row"><b>{_link(target.get("claimed_url"))}</b>'
             f" · {_esc(target.get('platform', '?'))} · reference {target['reference_id']}</div>",
@@ -908,6 +965,10 @@ def _target_panel(proposition: dict[str, Any]) -> str:
             + ambiguous_note
             + "</div>",
         ]
+        if acquisition is not None:
+            rows.append(
+                '<div class="row">profile lookup: ' + _acquisition_line(acquisition) + "</div>"
+            )
     else:
         rows = [
             f'<div class="row"><b>{_esc(target["primary_name"] or "?")}</b>'

@@ -281,6 +281,45 @@ def _confirmable(target: dict[str, Any]) -> bool:
     return target.get("identifier_kind") == "stable_id"
 
 
+def _claim_acquisition(
+    connection: sqlite3.Connection, platform: str | None, handle: str | None
+) -> dict[str, Any] | None:
+    """The x-identity acquisition probe history for a claimed handle
+    (operator follow-up, unresolved-claim diagnosis): whether the claim
+    was ever submitted to the profile lookup, and what the probe found —
+    so the operator never has to discover by hand that an "unresolvable"
+    claim was simply never probed.
+
+    Reads the remote-sync ledger (``remote_runs`` fetch_account probes,
+    x-enrichment origin) — the wire history, not a reinterpretation.
+    Returns ``None`` for non-X platforms (no acquisition channel exists
+    for them), and a status dict otherwise: ``never_queried`` (no probe
+    ever targeted the handle), ``confirmed_unavailable`` (the latest
+    probe returned not-found — renamed, deleted, or suspended today),
+    ``transient_failure`` (the latest probe failed in transport — retry
+    warranted), or ``resolved`` (the latest probe returned a profile).
+    """
+    if not handle or (platform or "").lower() not in {"x", "twitter"}:
+        return None
+    row = connection.execute(
+        """SELECT status, termination_outcome, finished_at
+             FROM remote_runs
+            WHERE operation = 'fetch_account'
+              AND origin_kind = 'x_enrichment'
+              AND target = ? COLLATE NOCASE
+            ORDER BY remote_run_id DESC
+            LIMIT 1""",
+        (handle,),
+    ).fetchone()
+    if row is None:
+        return {"status": "never_queried"}
+    if str(row["status"]) == "complete":
+        return {"status": "resolved", "finished_at": row["finished_at"]}
+    if str(row["termination_outcome"]) == "unavailable":
+        return {"status": "confirmed_unavailable", "finished_at": row["finished_at"]}
+    return {"status": "transient_failure", "finished_at": row["finished_at"]}
+
+
 def _build_proposition(
     connection: sqlite3.Connection,
     entity_index: _EntityIndex,
@@ -319,6 +358,12 @@ def _build_proposition(
     )
     if target.get("kind") == "account" and retained_references:
         target["reference_ids"] = retained_references
+    if target.get("kind") == "handle":
+        # The claim's probe history rides along live (never cached across
+        # rebuilds — an operator-gated acquisition run can change it).
+        target["acquisition"] = _claim_acquisition(
+            connection, target.get("platform"), target.get("claimed_handle")
+        )
 
     if target.get("kind") == "handle":
         comparison_handle = target.get("claimed_handle")

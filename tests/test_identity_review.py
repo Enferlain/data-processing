@@ -23,6 +23,7 @@ from test_review_queue import (
     _seed_candidate,
     _seed_discovery_run,
     _seed_entity,
+    _seed_fetch_account_run,
     _seed_handle_reference,
     _seed_identity,
     _seed_link_observation,
@@ -1163,3 +1164,48 @@ def test_state_refresh_with_shared_cache_matches_a_fresh_build(tmp_path: Path) -
         assert state.queue["propositions"] == fresh["propositions"]
         assert state.queue["totals"] == fresh["totals"]
         assert state.queue["totals"]["deferred"] == 1
+
+
+def test_unresolved_reason_names_the_acquisition_status(tmp_path: Path) -> None:
+    """The operator should never have to discover that an unresolved
+    profile is actually active — the unresolved page says WHY the claim
+    is unresolvable: never probed (with the exact acquisition command),
+    probed and not-found, or transport-failed (retry), reading the live
+    probe ledger rather than a generic apology."""
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        never = _seed_entity(connection, "danbooru", "d:1", "never_artist", [])
+        never_ref = _seed_handle_reference(connection, "never_handle")
+        _seed_candidate(connection, never, target_reference_id=never_ref)
+        gone = _seed_entity(connection, "danbooru", "d:2", "gone_artist", [])
+        gone_ref = _seed_handle_reference(connection, "gone_handle")
+        _seed_candidate(connection, gone, target_reference_id=gone_ref)
+        flaky = _seed_entity(connection, "danbooru", "d:3", "flaky_artist", [])
+        flaky_ref = _seed_handle_reference(connection, "flaky_handle")
+        _seed_candidate(connection, flaky, target_reference_id=flaky_ref)
+        _seed_fetch_account_run(connection, "gone_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(
+            connection, "flaky_handle", status="failed", outcome="transient_provider"
+        )
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        queue = state.queue["propositions"]
+
+        # Each claim renders its own acquisition-aware reason.
+        for handle, expected in (
+            ("never_handle", "never submitted to the X profile lookup"),
+            ("gone_handle", "returned not-found for this handle"),
+            ("flaky_handle", "failed in transport for this handle"),
+        ):
+            index = next(
+                i for i, p in enumerate(queue) if p["target"].get("claimed_handle") == handle
+            )
+            state.goto(index)
+            page = state.page()
+            assert page is not None
+            assert expected in page
+            # The target panel carries the probe history as a fact row.
+            assert "profile lookup:" in page

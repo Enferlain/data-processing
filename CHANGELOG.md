@@ -13,6 +13,40 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-09]
+
+### Added
+
+- **Unresolved-claim acquisition diagnosis and integration (operator
+  live-review finding, bead `data-processing-29i`)** — live review showed
+  matsumoto_tomoyohi's `m_tomoyohi` x-handle claim unresolved although the
+  profile is active; the measured cause: the Danbooru snapshot promotion
+  introduced handle claims that were never submitted to the FxTwitter
+  profile lookup (of 466 distinct x-handle claims, only 98 had ever been
+  probed — the four-way breakdown of the 413 unresolved-lane x claims was
+  356 never queried / 57 confirmed unavailable / 0 transient / 0
+  resolved-but-unreflected). A bounded acquisition run
+  (`catalog x-enrich claims --max-claims 400`) probed all 356 remaining
+  claims: 151 profiles resolved into today-observed account snapshots,
+  205 returned not-found, 0 transport errors; `discover-links` then
+  integrated the reciprocal-link evidence (415 new link observations,
+  104 `account.website` reciprocals, recognized stable-id references,
+  40 new account candidates). The review queue moved unresolved 417 → 264,
+  needs_binding 55 → 206 — every resolved claim now shows its bind panel
+  with the corroborating account and the honest historical
+  classification. Every x-handle proposition now carries its probe
+  history (`target.acquisition`: never_queried / confirmed_unavailable /
+  transient_failure / resolved) read LIVE from the remote-run ledger
+  (never through the session corroboration cache), the unresolved page's
+  reason names the actual state — never probed names the exact
+  `x-enrich claims` command, not-found names the profile endpoint's
+  measured lookup-miss weakness (the M_tomoyohi probe itself returned
+  not-found while the profile is live), transport failure says retry —
+  and the target panel shows a profile-lookup fact row. The remaining
+  reciprocal gap (pixiv stable-id accounts materialize bare, without
+  profile fetch, so their website links never enter the catalog) is
+  recorded as bead `data-processing-ryw`.
+
 
 ## [2026-12-08]
 
