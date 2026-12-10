@@ -148,11 +148,10 @@ def register(commands: argparse._SubParsersAction) -> None:
         "pixiv-profile-sweep",
         description=(
             "Bulk-fetch the pixiv profiles of claimed stable-id accounts"
-            " (bounded, one standard sync run per not-yet-held profile,"
-            " prior-run skipping, request budget). The profile's"
-            " provider-declared links (webpage, twitter, social) become"
-            " account link evidence through discovery — the reciprocal"
-            " half of x profile-lookup misses."
+            " through the authenticated app API (bounded, one standard"
+            " sync run per not-yet-held profile, prior-run skipping,"
+            " request budget): materializes handle/display-name/bio"
+            " snapshots the review queue can name the confirmed account by."
         ),
     )
     profile_sweep.add_argument("catalog", type=Path)
@@ -166,6 +165,30 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     profile_sweep.add_argument("--no-interval", action="store_true", help=argparse.SUPPRESS)
     add_json(profile_sweep)
+
+    web_sweep = metadata_commands.add_parser(
+        "pixiv-web-sweep",
+        description=(
+            "Bulk-fetch pixiv profiles through the anonymous web AJAX API"
+            " (bounded, one standard sync run per claimed account, prior-run"
+            " skipping per dialect): extracts the explicit external links the"
+            " app API does not serve — social destinations (twitter, bluesky,"
+            " ...), the webpage field, and URLs in the profile comment, with"
+            " service-authentication URLs (Pawoo OAuth) filtered out —"
+            " retained as account link evidence for discovery."
+        ),
+    )
+    web_sweep.add_argument("catalog", type=Path)
+    web_sweep.add_argument(
+        "--max-accounts", type=int, default=100, help="bounded profile budget for this run"
+    )
+    web_sweep.add_argument(
+        "--refresh",
+        action="store_true",
+        help="re-observe profiles this dialect already probed to completion",
+    )
+    web_sweep.add_argument("--no-interval", action="store_true", help=argparse.SUPPRESS)
+    add_json(web_sweep)
 
 
 def _factory_sync(
@@ -236,6 +259,26 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                     max_accounts=int(arguments.max_accounts),
                     minimum_interval_seconds=(0.0 if arguments.no_interval else 1.0),
                     refresh=bool(arguments.refresh),
+                ),
+            }
+
+    if arguments.metadata_command == "pixiv-web-sweep":
+        from media_catalog.adapters.pixiv.web import PixivWebAdapter
+        from media_catalog.remote_sync.pixiv_enrichment import sweep_pixiv_profiles
+
+        with (
+            CatalogDatabase(arguments.catalog) as database,
+            PixivWebAdapter() as adapter,
+        ):
+            return {
+                "catalog": catalog_label,
+                **sweep_pixiv_profiles(
+                    database,
+                    adapter,
+                    max_accounts=int(arguments.max_accounts),
+                    minimum_interval_seconds=(0.0 if arguments.no_interval else 1.0),
+                    refresh=bool(arguments.refresh),
+                    observe_held=True,
                 ),
             }
     limits = SyncLimits(

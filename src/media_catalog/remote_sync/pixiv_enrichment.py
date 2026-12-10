@@ -75,8 +75,11 @@ def claimed_profile_targets(
     ]
 
 
-def _recently_probed(connection: sqlite3.Connection, native_id: str) -> bool:
-    """Did a prior standard sync already fetch this profile to completion?
+def _recently_probed(connection: sqlite3.Connection, native_id: str, adapter_version: str) -> bool:
+    """Did a prior standard sync with THIS adapter dialect already fetch
+    this profile to completion?  Each dialect (the authenticated app API,
+    the anonymous web AJAX API) keeps an independent probe ledger — a
+    completed app probe never satisfies the web channel and vice versa.
     Ordinary acquisition never re-fetches what a completed probe holds —
     explicit refresh is the only re-observation path.  A FAILED probe is
     not a skip: transport failures stay in the population for the next
@@ -88,9 +91,10 @@ def _recently_probed(connection: sqlite3.Connection, native_id: str) -> bool:
             WHERE p.platform_key = 'pixiv'
               AND rr.operation = 'fetch_account'
               AND rr.status = 'complete'
+              AND rr.adapter_version = ?
               AND rr.target = ?
             LIMIT 1""",
-        (native_id,),
+        (adapter_version, native_id),
     ).fetchone()
     return row is not None
 
@@ -102,23 +106,29 @@ def sweep_pixiv_profiles(
     max_accounts: int = DEFAULT_MAX_ACCOUNTS,
     minimum_interval_seconds: float = 0.0,
     refresh: bool = False,
+    observe_held: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Fetch the pixiv profiles of claimed stable-id accounts under a budget.
 
-    One ``fetch_account`` sync run per target under a budget: ordinary
-    batches take profiles the catalog does not hold yet (bounded,
-    first-claim order, prior-completion skipping so repeated batches
-    advance through the population, per-target failure containment — one
-    dead target never stops the batch); ``refresh`` re-observes profiles
+    One ``fetch_account`` sync run per target under a budget, through
+    whichever adapter dialect the caller supplies: the authenticated app
+    API (materializes profiles the catalog does not hold) or the anonymous
+    web AJAX API (``observe_held=True``: re-observes held profiles to
+    extract the external links the app dialect does not serve).  Batches
+    are bounded, first-claim order, prior-completion skipping is keyed on
+    the adapter's own version so the two dialects keep independent probe
+    ledgers and repeated batches ADVANCE through the population, and one
+    dead target never stops the batch.  ``refresh`` re-observes profiles
     a completed probe already holds, deliberately.
     """
     connection = database.connection
-    population = claimed_profile_targets(connection, include_held=refresh)
+    adapter_version = str(getattr(adapter, "adapter_version", "") or "")
+    population = claimed_profile_targets(connection, include_held=observe_held or refresh)
     eligible = [
         target
         for target in population
-        if refresh or not _recently_probed(connection, target["native_id"])
+        if refresh or not _recently_probed(connection, target["native_id"], adapter_version)
     ]
     # Prior-probe skips, counted BEFORE this batch probes anything (a
     # completed probe that materialized its snapshot removes the target
@@ -172,6 +182,7 @@ def sweep_pixiv_profiles(
         stopped = "account limit reached"
     return {
         "channel": "pixiv-profiles",
+        "dialect": adapter_version,
         "claimed_native_ids": len(population),
         "eligible_targets": len(eligible),
         "planned_targets": len(planned),

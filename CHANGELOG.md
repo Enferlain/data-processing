@@ -56,6 +56,59 @@ Rules:
   rendering), and CLI dispatch; plus a queue pin for the materialized
   surfacing.
 
+- **Pixiv web AJAX reciprocal-link channel (operator review of
+  `1a03654`, beads `data-processing-29i`/`data-processing-fjf`
+  context)** — the operator's lead was right: the app API's
+  `/v1/user/detail` returns empty external-link fields (measured 0/724
+  profiles), but the web API —
+  `GET www.pixiv.net/ajax/user/{id}?full=1&lang=en`, anonymous — exposes
+  `body.social` destinations (twitter, bluesky, circlems, ...), the
+  `webpage` field, and the HTML profile comment (first probe, M_tomoyohi
+  54642: HTTP 200 with `social.twitter.url =
+  https://twitter.com/M_tomoyohi` — the exact reciprocal the app API
+  hid). Live comparison across 30 profiles: 28/30 carry explicit
+  external links vs 0/724 from the app dialect; zero failures, zero
+  authentication. Integrated as a second provider-neutral dialect:
+  `PixivWebAdapter` (FETCH_ACCOUNT over the AJAX endpoint, its own
+  `pixiv-web-v1`/`pixiv-web-ajax-v1` versions so raws and runs keep
+  separate provenance, status classification shared with the app
+  transport), `catalog metadata pixiv-web-sweep` (the same bounded sweep
+  machinery, dialect-aware probe ledgers — a completed app probe never
+  satisfies the web channel — and observe-held semantics: the web
+  channel's population is the profiles the app dialect already
+  materialized, so nothing is duplicated and richer app fields are never
+  overwritten). Extraction maps social destinations to `account.social`,
+  webpage to `account.website`, comment URLs to `account.bio`, filters
+  service-authentication URLs (Pawoo OAuth handoffs are not artist
+  destinations), and deduplicates. LIVE: all 726 claimed profiles swept
+  (726 requests, 726/726 complete, zero failures) yielding 1,374
+  `account_external_links` (742 social, 230 website, 402 bio-comment;
+  706 x-family destinations); `discover-links` integrated them into the
+  link graph (1,870 new account link observations, 0 failed) generating
+  11 new pixiv-subject account candidates through the standard reviewed
+  path, and the review queue now surfaces reciprocal declarations on
+  **287 handle claims** — M_tomoyohi's x claim reads "declared by: pixiv
+  account 54642 (account 4948, account.social, observed 2026-12-10)"
+  beside the honest x-lookup caveat, the complete evidence for the
+  operator's bind judgment.
+
+- **X alternative-provider benchmark (operator request, bead
+  `data-processing-fjf`)** — measured live: vxtwitter is
+  Cloudflare-walled on every path (script-unsusable), the nitter family
+  is dead (410/403/unreachable), but X's own first-party anonymous
+  `publish.twitter.com/oembed` is an account-existence oracle that
+  renders iff the handle exists — 404 on a certainly-nonexistent handle
+  and the known-dead `D_rex_art`, 200 on the known-live `d_rex_too`,
+  **and 200 on M_tomoyohi (the FxTwitter profile miss)**. Bounded
+  benchmark over the 2026-12-09 claims batch: 20/20 resolved handles
+  agree (oEmbed 200), and **20 of 30 sampled FxTwitter-"not-found"
+  handles are actually live** — the "confirmed unavailable" verdicts are
+  two-thirds lookup misses, not dead profiles. Recorded as bead
+  `data-processing-fjf` (not yet implemented): probe oEmbed as the
+  second source on a FxTwitter not-found; a 200 reclassifies the claim
+  as live-lookup-miss (kept open for reciprocal evidence), a 404 from
+  both sources is a much stronger dead-today verdict.
+
 ## [2026-12-09]
 
 ### Added

@@ -15,6 +15,7 @@ from .transport import (
     PixivMetadataAdapter,
     PixivTransport,
 )
+from .web import PIXIV_WEB_ADAPTER_VERSION, PIXIV_WEB_SCHEMA_VERSION, PixivWebAdapter
 
 __all__ = [
     "CONTINUATION_VERSION",
@@ -24,10 +25,13 @@ __all__ = [
     "PIXIV_INSTANCE",
     "PIXIV_PROVIDER",
     "PIXIV_SCHEMA_VERSION",
+    "PIXIV_WEB_ADAPTER_VERSION",
+    "PIXIV_WEB_SCHEMA_VERSION",
     "PixivAdapter",
     "PixivAuthTransport",
     "PixivAuthenticator",
     "PixivClient",
     "PixivMetadataAdapter",
     "PixivTransport",
+    "PixivWebAdapter",
 ]
