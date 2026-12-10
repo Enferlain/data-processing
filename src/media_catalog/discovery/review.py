@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from media_catalog.discovery.support import now, parse_match_ref
+from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.records import validate_review_state
 
 
@@ -549,10 +550,13 @@ class MatchReviewService:
         self, reference_id: int, account_id: int, *, note: str | None = None
     ) -> dict[str, object]:
         """Bind a handle-kind account reference to a stable account through a
-        reviewed decision backed by temporal evidence (bead ql8).
+        reviewed decision backed by temporal evidence (bead ql8; the
+        evidence derivation is the canonical handle policy, bead
+        data-processing-gdn).
 
-        Fail-closed unless the account's snapshot history on the reference's
-        platform shows the claimed handle.  Binding resolves the reference
+        Fail-closed unless the canonical handle-resolution policy shows
+        the claimed handle in the account's snapshot history on the
+        reference's platform.  Binding resolves the reference
         and retargets pending attribution candidates so the normal
         confirmation path can proceed; the decision records the evidence.
         """
@@ -578,32 +582,29 @@ class MatchReviewService:
         if int(account["platform_id"]) != int(reference["platform_id"]):
             raise ValueError("binding account platform does not match the reference platform")
         claimed = str(reference["native_identifier"])
-        evidence = self.connection.execute(
-            """SELECT (SELECT s.observed_at FROM account_snapshots s
-                        WHERE s.account_id = ? AND s.handle IS NOT NULL
-                          AND lower(s.handle) = lower(?)
-                        ORDER BY s.observed_at ASC, s.account_snapshot_id ASC LIMIT 1
-                      ) AS first_observed_at,
-                      (SELECT s.observed_at FROM account_snapshots s
-                        WHERE s.account_id = ? AND s.handle IS NOT NULL
-                          AND lower(s.handle) = lower(?)
-                        ORDER BY s.observed_at DESC, s.account_snapshot_id DESC LIMIT 1
-                      ) AS last_observed_at""",
-            (account_id, claimed, account_id, claimed),
-        ).fetchone()
-        if evidence is None or evidence["first_observed_at"] is None:
+        # The evidence gate is the CANONICAL handle policy (bead
+        # data-processing-gdn): the same window derivation the
+        # handle-resolution report, the review queue, and the bind
+        # approval panel consume — one implementation, never a parallel
+        # one.  The platform check above pins the account to this
+        # reference's platform, so the policy's candidate window for the
+        # account is authoritative; a missing candidate means the
+        # account's history never shows the claimed handle.
+        corroboration = reference_corroboration(self.connection, int(reference_id))
+        evidence = next(
+            (
+                candidate
+                for candidate in corroboration.get("candidates") or []
+                if int(candidate["account_id"]) == int(account_id)
+            ),
+            None,
+        )
+        if evidence is None or evidence.get("first_observed_at") is None:
             raise ValueError(
                 "no temporal evidence: the account's history does not show the"
                 " claimed handle on this platform"
             )
-        claim_time = self.connection.execute(
-            """SELECT MIN(lo.observed_at) AS claim_observed_at
-                 FROM link_observations lo
-                 JOIN external_link_references elr
-                   ON elr.external_link_id = lo.external_link_id
-                WHERE elr.platform_reference_id = ?""",
-            (reference_id,),
-        ).fetchone()["claim_observed_at"]
+        claim_time = corroboration.get("claim_observed_at")
         timestamp = now()
         with self.database.transaction():
             cursor = self.connection.execute(

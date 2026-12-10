@@ -109,6 +109,28 @@ Rules:
   as live-lookup-miss (kept open for reciprocal evidence), a 404 from
   both sources is a much stronger dead-today verdict.
 
+### Changed
+
+- **Bind-service evidence consolidated onto the canonical handle policy
+  (bead `data-processing-gdn`, operator review correction)** —
+  `MatchReviewService.bind_handle_reference` no longer carries its own
+  first/last-observed `account_snapshots` subqueries: the reviewed
+  binding's evidence gate, the ledger's
+  `evidence_first_observed_at`/`evidence_last_observed_at`/`claim_observed_at`
+  columns, and the returned outcome now derive from
+  `reference_corroboration()` — the one canonical window policy the
+  handle-resolution report, the review queue, and the bind-approval panel
+  already consume (the rules were verified identical before the swap:
+  case-insensitive handle match, observation+snapshot-id ordering,
+  platform scoping, the claim-time query).  The fail-closed behavior and
+  the recorded columns are byte-identical: all 68 existing bind, policy,
+  and queue tests pass unchanged; a new equivalence pin asserts the
+  recorded ledger window equals the canonical policy's candidate fields
+  exactly — including a case-differing earliest handle spelling — so the
+  two surfaces can never drift apart again.  This closes the discrepancy
+  the operator flagged in the round-3 review (the report had claimed the
+  service already consumed the canonical policy; now it does).
+
 ## [2026-12-09]
 
 ### Added

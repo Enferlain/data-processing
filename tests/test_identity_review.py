@@ -1209,3 +1209,48 @@ def test_unresolved_reason_names_the_acquisition_status(tmp_path: Path) -> None:
             assert expected in page
             # The target panel carries the probe history as a fact row.
             assert "profile lookup:" in page
+
+
+def test_bind_evidence_equals_the_canonical_policy_window(tmp_path: Path) -> None:
+    """Bead data-processing-gdn: the binding service derives its recorded
+    evidence from the CANONICAL handle policy — the ledger's window and
+    claim time equal reference_corroboration's candidate fields exactly
+    (case-insensitive handle match and snapshot-id tie-breaking included),
+    so the service and the projection can never drift apart again."""
+    from media_catalog.projections.handle_resolution import reference_corroboration
+
+    catalog, reference, account = _bindable_catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        # A case-differing earlier spelling of the same handle: through the
+        # shared policy (lower() matching) the window must open here —
+        # strictly before every fixture observation (JAN equals NOW).
+        earliest = "2025-12-01T00:00:00Z"
+        _seed_snapshot(connection, account, observed_at=earliest, handle="BindMe")
+        connection.commit()
+
+        outcome = MatchReviewService(database).bind_handle_reference(
+            reference, account, note="equivalence"
+        )
+        corroboration = reference_corroboration(connection, reference)
+        candidate = corroboration["candidates"][0]
+        assert candidate["account_id"] == account
+        ledger = connection.execute(
+            """SELECT evidence_first_observed_at, evidence_last_observed_at,
+                      claim_observed_at
+                 FROM handle_binding_decisions
+                WHERE platform_reference_id = ?""",
+            (reference,),
+        ).fetchone()
+        assert tuple(ledger) == (
+            candidate["first_observed_at"],
+            candidate["last_observed_at"],
+            corroboration["claim_observed_at"],
+        )
+        assert tuple(ledger) == (
+            outcome["evidence_first_observed_at"],
+            outcome["evidence_last_observed_at"],
+            outcome["claim_observed_at"],
+        )
+        # The window opened at the case-differing earliest observation.
+        assert ledger[0] == earliest
