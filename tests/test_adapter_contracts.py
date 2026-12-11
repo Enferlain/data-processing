@@ -14,7 +14,12 @@ from media_catalog.adapters import (
     ResponseEnvelope,
     load_fixture_suite,
 )
-from media_catalog.records import SOURCE_OPERATIONS, RemoteRunRecord
+from media_catalog.records import (
+    REMOTE_OUTCOMES,
+    SOURCE_OPERATIONS,
+    RemoteRunRecord,
+    validate_remote_outcome,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "metadata_adapters"
 
@@ -110,6 +115,17 @@ def test_source_operation_registry_covers_the_adapter_vocabulary() -> None:
     assert set().union(*SOURCE_OPERATIONS.values()) == {
         operation.value for operation in AdapterOperation
     }
+
+
+def test_every_adapter_outcome_is_recordable_in_the_run_ledger() -> None:
+    """(live bug, first sankaku artist sweep) metadata adapters raise
+    ``response_too_large`` when a provider response exceeds the transport
+    byte limit; a run failing that way must still be ledger-recordable,
+    or the row is stuck in 'running' and the failure is only a
+    ValueError.  The run ledger vocabulary must cover every outcome the
+    shared adapter contract can produce."""
+    assert {outcome.value for outcome in AdapterOutcome} <= REMOTE_OUTCOMES
+    assert validate_remote_outcome("response_too_large") == "response_too_large"
 
 
 def test_page_record_count_budgets_top_level_entities_not_child_metadata() -> None:

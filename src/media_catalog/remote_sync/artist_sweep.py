@@ -51,16 +51,25 @@ def swept_artist_names(
     return [(str(row[0]), int(row[1])) for row in rows]
 
 
-def _already_swept(connection: sqlite3.Connection, platform_key: str, target: str) -> bool:
+def _already_swept(
+    connection: sqlite3.Connection, platform_key: str, target: str, pages_per_artist: int
+) -> bool:
+    """A name needs no new listing when a prior run either completed or
+    already listed at least this invocation's page bound.  Re-listing a
+    paused-at-the-bound name at the same bound would re-fetch the same
+    pages; raising the bound later re-attempts it and extends coverage."""
     row = connection.execute(
         """SELECT 1 FROM remote_runs rr
              JOIN platforms pl ON pl.platform_id = rr.platform_id
             WHERE pl.platform_key = ?
               AND rr.operation = 'list_account_posts'
               AND rr.target = ?
-              AND rr.status = 'complete'
+              AND (
+                  rr.status = 'complete'
+                  OR (rr.status = 'paused' AND rr.page_count >= ?)
+              )
             LIMIT 1""",
-        (platform_key, target),
+        (platform_key, target, pages_per_artist),
     ).fetchone()
     return row is not None
 
@@ -116,7 +125,8 @@ def sweep_artists(
     """List sankaku posts for the catalog's top artist names under a budget.
 
     One listing run per not-yet-swept name (the standard sync contract);
-    prior complete listing runs for the same target are skipped.  A name is
+    prior complete listing runs are skipped, as are paused runs that
+    already listed at least this invocation's page bound.  A name is
     only started when the budget can fund all its pages (strict capping —
     sankaku is quota-hostile).  Pacing comes from the sync service's
     interval; the loop adds the platform floor between names.
@@ -135,7 +145,7 @@ def sweep_artists(
             database, adapter, minimum_interval_seconds=minimum_interval_seconds
         )
         for name, held in names:
-            if _already_swept(connection, platform_key, name):
+            if _already_swept(connection, platform_key, name, pages_per_artist):
                 skipped += 1
                 continue
             if requests_used + pages_per_artist > request_budget:

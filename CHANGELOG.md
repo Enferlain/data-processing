@@ -68,6 +68,36 @@ Rules:
   both relations survive a `MetadataSyncService` run); backup/doctor
   schema-version pins follow migration 0051 (50 → 51).
 
+### Fixed
+
+- **Run ledger accepts every adapter outcome (live bug from the first
+  sankaku artist sweep, bead `data-processing-hvs`)** — metadata
+  adapters raise `response_too_large` when a provider response exceeds
+  the transport byte limit (sankaku, gelbooru, pawchive all do), but the
+  run ledger's outcome vocabulary rejected it: the failing run crashed
+  `_finish`, left its row stuck in `running`, and the sweep could only
+  report a bare `ValueError` (live occurrence: artist `demimond23`,
+  whose 100-post listing page exceeds sankaku's 2 MiB transport
+  bound). Migration `0052` widens the `remote_runs` /
+  `remote_requests` outcome CHECK lists via the established rebuild
+  idiom (row ids preserved — smoke-proven on a seeded v51 catalog),
+  `REMOTE_OUTCOMES` gains `response_too_large`, and a new contract
+  invariant pins the whole class: **every `AdapterOutcome` value is
+  recordable in the run ledger**. Backup/doctor schema-version pins
+  follow migration 0052 (51 → 52).
+
+### Changed
+
+- **Sweep prior-run skipping is page-bound aware (bead
+  `data-processing-hvs`)** — a listing run paused at this invocation's
+  page bound is now skipped like a complete one: re-listing the same
+  top pages at the same bound re-fetches identical data (the first
+  sweep batch left 173 artists paused at the 2-page bound; re-running
+  the same command would have burned ~350 requests re-listing them).
+  Raising `--pages-per-artist` later still re-attempts and extends
+  coverage; failed names (e.g. `demimond23`) stay retryable.
+  Fixture-pinned with a paused-at-bound test at both bounds.
+
 ## [2026-12-10]
 
 ### Added

@@ -103,6 +103,7 @@ REMOTE_OUTCOMES = frozenset(
         "authorization_denied",
         "rate_limited",
         "transient_provider",
+        "response_too_large",
         "malformed_response",
         "budget_exhausted",
         "local_persistence",

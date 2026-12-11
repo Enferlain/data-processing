@@ -284,6 +284,66 @@ def test_sweep_skips_names_with_complete_prior_runs(
     assert _FakeService.calls == []
 
 
+def test_sweep_skips_names_paused_at_the_page_bound(
+    catalog: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import media_catalog.remote_sync.artist_sweep as sweep_module
+
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        sankaku_platform = connection.execute(
+            "SELECT platform_id FROM platforms WHERE platform_key = 'sankaku'"
+        ).fetchone()
+        assert sankaku_platform is not None
+        # paused after listing exactly the default two pages
+        connection.execute(
+            """INSERT INTO remote_runs (platform_id, operation, target,
+                   adapter_version, schema_version, status, request_budget,
+                   page_budget, record_budget, time_budget_seconds, page_count,
+                   started_at, finished_at)
+               VALUES (?, 'list_account_posts', 'alpha_artist', 't', 't',
+                       'paused', 2, 2, 100, 60, 2,
+                       '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z')""",
+            (int(sankaku_platform[0]),),
+        )
+        connection.commit()
+    monkeypatch.setattr(
+        sweep_module,
+        "swept_artist_names",
+        lambda connection, *, limit, platform_keys: [("alpha_artist", 3)],
+    )
+    monkeypatch.setattr(sweep_module, "MetadataSyncService", _FakeService)
+    _FakeService.calls.clear()
+
+    with CatalogDatabase(catalog) as database:
+        # Same bound as the paused run: re-listing would re-fetch the same
+        # pages, so the name is skipped.
+        result = sweep_artists(
+            database,
+            lambda client: _FakeAdapter(),
+            "sankaku",
+            names_limit=10,
+            request_budget=10,
+            client_factory=_NullClient,
+        )
+    assert result["names_skipped_already_swept"] == 1
+    assert _FakeService.calls == []
+
+    with CatalogDatabase(catalog) as database:
+        # A deeper bound re-attempts the name and extends coverage.
+        result = sweep_artists(
+            database,
+            lambda client: _FakeAdapter(),
+            "sankaku",
+            names_limit=10,
+            request_budget=10,
+            pages_per_artist=5,
+            client_factory=_NullClient,
+        )
+    assert result["names_swept"] == 1
+    assert _FakeService.calls == [("list_account_posts", "alpha_artist")]
+
+
 def test_sweep_cli_dispatch(catalog: Path, capsys, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 
