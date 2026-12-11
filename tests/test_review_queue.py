@@ -1631,20 +1631,24 @@ def _seed_fetch_account_run(
     *,
     status: str,
     outcome: str | None,
+    operation: str = "fetch_account",
 ) -> int:
-    """One recorded X profile-lookup probe (remote_runs fetch_account,
-    x_enrichment origin) — the ledger the acquisition status reads."""
+    """One recorded X acquisition probe (remote_runs, x_enrichment origin)
+    — the ledger the acquisition status reads.  ``operation`` selects the
+    profile-lookup probe (fetch_account) or the oEmbed existence check
+    (check_existence)."""
     cursor = connection.execute(
         """INSERT INTO remote_runs
                (platform_id, operation, target, adapter_version, schema_version,
                 status, termination_outcome, origin_kind, origin_reference,
                 started_at, finished_at,
                 request_budget, page_budget, record_budget, time_budget_seconds)
-           VALUES (?, 'fetch_account', ?, 'fxtwitter-client-v1', 'fxtwitter-v2',
+           VALUES (?, ?, ?, 'fxtwitter-client-v1', 'fxtwitter-v2',
                    ?, ?, 'x_enrichment', ?, ?, ?,
                    1, 1, 1, 60)""",
         (
             _platform_id(connection, "x"),
+            operation,
             handle,
             status,
             outcome,
@@ -1659,8 +1663,10 @@ def _seed_fetch_account_run(
 def test_unresolved_claim_carries_its_acquisition_probe_status(tmp_path: Path) -> None:
     """The operator must never discover by hand that an "unresolvable"
     claim was simply never probed: every x-handle claim carries its
-    profile-lookup history — never queried, not-found (renamed/deleted/
-    suspended today), transport failure, or resolved — and non-x
+    acquisition history — never queried, resolved, transport failure,
+    unverified not-found, and (bead data-processing-fjf) the two-source
+    verdicts: live lookup miss (the oEmbed oracle confirms the account)
+    and confirmed unavailable (BOTH sources not-found) — and non-x
     platforms carry none (no acquisition channel exists for them)."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
@@ -1671,6 +1677,12 @@ def test_unresolved_claim_carries_its_acquisition_probe_status(tmp_path: Path) -
         gone = _seed_entity(connection, "danbooru", "d:2", "gone_artist", [])
         gone_ref = _seed_handle_reference(connection, "gone_handle")
         _seed_candidate(connection, gone, target_reference_id=gone_ref)
+        missed = _seed_entity(connection, "danbooru", "d:6", "missed_artist", [])
+        missed_ref = _seed_handle_reference(connection, "missed_handle")
+        _seed_candidate(connection, missed, target_reference_id=missed_ref)
+        dead = _seed_entity(connection, "danbooru", "d:7", "dead_artist", [])
+        dead_ref = _seed_handle_reference(connection, "dead_handle")
+        _seed_candidate(connection, dead, target_reference_id=dead_ref)
         flaky = _seed_entity(connection, "danbooru", "d:3", "flaky_artist", [])
         flaky_ref = _seed_handle_reference(connection, "flaky_handle")
         _seed_candidate(connection, flaky, target_reference_id=flaky_ref)
@@ -1685,7 +1697,26 @@ def test_unresolved_claim_carries_its_acquisition_probe_status(tmp_path: Path) -
             (_platform_id(connection, "pixiv"), other_ref),
         )
         _seed_candidate(connection, other, target_reference_id=other_ref)
+        # gone: profile lookup not-found, second source not answered yet.
         _seed_fetch_account_run(connection, "gone_handle", status="failed", outcome="unavailable")
+        # missed: profile lookup not-found, oEmbed says the account is LIVE.
+        _seed_fetch_account_run(connection, "missed_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(
+            connection,
+            "missed_handle",
+            status="complete",
+            outcome="success",
+            operation="check_existence",
+        )
+        # dead: both sources not-found.
+        _seed_fetch_account_run(connection, "dead_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(
+            connection,
+            "dead_handle",
+            status="complete",
+            outcome="unavailable",
+            operation="check_existence",
+        )
         _seed_fetch_account_run(
             connection, "flaky_handle", status="failed", outcome="transient_provider"
         )
@@ -1698,7 +1729,14 @@ def test_unresolved_claim_carries_its_acquisition_probe_status(tmp_path: Path) -
             for p in queue["propositions"]
         }
         assert by_handle["never_handle"] == {"status": "never_queried"}
-        assert by_handle["gone_handle"]["status"] == "confirmed_unavailable"
+        assert by_handle["gone_handle"]["status"] == "unavailable_unverified"
+        # Live lookup miss: kept open for reciprocal evidence, with the
+        # oEmbed check's own observation date.
+        assert by_handle["missed_handle"]["status"] == "live_lookup_miss"
+        assert by_handle["missed_handle"]["checked_at"] == NOW
+        # Both sources not-found: the strongest dead-today verdict.
+        assert by_handle["dead_handle"]["status"] == "confirmed_unavailable"
+        assert by_handle["dead_handle"]["checked_at"] == NOW
         assert by_handle["flaky_handle"]["status"] == "transient_failure"
         assert by_handle["sync_handle"]["status"] == "resolved"
         # Non-x platform: no acquisition channel, no claim to carry one.
@@ -1725,10 +1763,25 @@ def test_acquisition_status_is_live_across_rebuilds(tmp_path: Path) -> None:
 
         state = IdentityReviewState(database, _media_root(tmp_path))
         assert state.current()["target"]["acquisition"]["status"] == "never_queried"
-        # The acquisition lands between builds.
+        # The profile probe lands between builds.
         _seed_fetch_account_run(connection, "late_handle", status="failed", outcome="unavailable")
         connection.commit()
         state.refresh()
         acquisition = state.current()["target"]["acquisition"]
-        assert acquisition["status"] == "confirmed_unavailable"
+        assert acquisition["status"] == "unavailable_unverified"
         assert acquisition["finished_at"]
+        # The second-source existence check lands between builds too
+        # (bead data-processing-fjf): the verdict upgrades to a live
+        # lookup miss on the next refresh.
+        _seed_fetch_account_run(
+            connection,
+            "late_handle",
+            status="complete",
+            outcome="success",
+            operation="check_existence",
+        )
+        connection.commit()
+        state.refresh()
+        acquisition = state.current()["target"]["acquisition"]
+        assert acquisition["status"] == "live_lookup_miss"
+        assert acquisition["checked_at"]

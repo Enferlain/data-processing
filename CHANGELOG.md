@@ -13,6 +13,42 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-11]
+
+### Added
+
+- **X oEmbed existence second source for profile-lookup misses (bead
+  `data-processing-fjf`)** — the benchmark measured that FxTwitter's
+  profile endpoint misses live profiles (20 of 30 sampled "not-found"
+  handles were live), so every standing tombstone now gets a
+  second-source verdict from X's own first-party anonymous oEmbed
+  endpoint, which renders iff the handle's account exists:
+  `catalog x-enrich existence` runs `check_x_handle_existence`, a
+  bounded pass (migration `0050` widened the remote-operation vocabulary
+  with `check_existence`, registered under x's own operation set with
+  its own `x-oembed-v1` adapter identity) over the ledger-derived
+  population — every distinct handle whose latest `fetch_account` probe
+  ended unavailable — with recent-check skipping and `--refresh`.
+  The review queue's acquisition status is now two-source:
+  `live_lookup_miss` (profile lookup not-found, oEmbed 200 — kept open
+  for reciprocal evidence), `confirmed_unavailable` (BOTH sources
+  not-found — the strongest dead-today verdict),
+  `unavailable_unverified` (not-found, second source not yet answered —
+  names the exact `x-enrich existence` command), plus the existing
+  never-queried/resolved/transient states; the review page's reason and
+  profile-lookup fact row speak the same two-source vocabulary. LIVE
+  against the catalog: all 260 standing tombstones checked in one run
+  (260 requests, zero transient failures) — **195 live lookup misses
+  (75%), 65 confirmed dead by both sources**; the queue now reads 196
+  live_lookup_miss / 66 confirmed_unavailable / 194 resolved / 12
+  never_queried.  M_tomoyohi's x claim shows "LIVE — X's own embed
+  endpoint confirms the account (2026-12-11); the profile lookup missed
+  it (2026-12-09)" beside its pixiv reciprocal declaration, and the
+  known-dead `D_rex_art` is the first both-sources-confirmed death.
+  4 new pass tests (population/order/bound, ledger verdicts,
+  skip/refresh, CLI dispatch) plus queue/UI two-source pins; the
+  backup/doctor schema-version pins follow migration 0050 (49 → 50).
+
 ## [2026-12-10]
 
 ### Added

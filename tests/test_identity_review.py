@@ -1182,10 +1182,32 @@ def test_unresolved_reason_names_the_acquisition_status(tmp_path: Path) -> None:
         gone = _seed_entity(connection, "danbooru", "d:2", "gone_artist", [])
         gone_ref = _seed_handle_reference(connection, "gone_handle")
         _seed_candidate(connection, gone, target_reference_id=gone_ref)
+        missed = _seed_entity(connection, "danbooru", "d:6", "missed_artist", [])
+        missed_ref = _seed_handle_reference(connection, "missed_handle")
+        _seed_candidate(connection, missed, target_reference_id=missed_ref)
+        dead = _seed_entity(connection, "danbooru", "d:7", "dead_artist", [])
+        dead_ref = _seed_handle_reference(connection, "dead_handle")
+        _seed_candidate(connection, dead, target_reference_id=dead_ref)
         flaky = _seed_entity(connection, "danbooru", "d:3", "flaky_artist", [])
         flaky_ref = _seed_handle_reference(connection, "flaky_handle")
         _seed_candidate(connection, flaky, target_reference_id=flaky_ref)
         _seed_fetch_account_run(connection, "gone_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(connection, "missed_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(
+            connection,
+            "missed_handle",
+            status="complete",
+            outcome="success",
+            operation="check_existence",
+        )
+        _seed_fetch_account_run(connection, "dead_handle", status="failed", outcome="unavailable")
+        _seed_fetch_account_run(
+            connection,
+            "dead_handle",
+            status="complete",
+            outcome="unavailable",
+            operation="check_existence",
+        )
         _seed_fetch_account_run(
             connection, "flaky_handle", status="failed", outcome="transient_provider"
         )
@@ -1197,7 +1219,18 @@ def test_unresolved_reason_names_the_acquisition_status(tmp_path: Path) -> None:
         # Each claim renders its own acquisition-aware reason.
         for handle, expected in (
             ("never_handle", "never submitted to the X profile lookup"),
-            ("gone_handle", "returned not-found for this handle"),
+            (
+                "gone_handle",
+                "Run `catalog x-enrich existence <catalog>` for the second-source verdict",
+            ),
+            (
+                "missed_handle",
+                "X's own embed endpoint confirms the account behind this handle is",
+            ),
+            (
+                "dead_handle",
+                "BOTH the FxTwitter profile lookup and X's own embed endpoint return",
+            ),
             ("flaky_handle", "failed in transport for this handle"),
         ):
             index = next(

@@ -26,6 +26,18 @@ never erases the ledger of completed fetches (the repo's run contract):
   profile's reciprocal links (website + description URL facets) as
   cross-platform discovery evidence.
 
+- **Existence checks** (``check_x_handle_existence``): the second source
+  for profile-lookup misses (bead data-processing-fjf).  X's own
+  first-party anonymous oEmbed endpoint renders a timeline widget iff the
+  handle's account exists — measured live, 20 of 30 sampled
+  FxTwitter-"not-found" handles were actually live — so every handle
+  whose latest profile probe ended unavailable gets one bounded
+  existence probe in the same ledger (operation ``check_existence``):
+  200 records a live lookup miss (kept open for reciprocal evidence),
+  404 from both sources is a much stronger dead-today verdict.  The
+  oracle carries no ids, bio, or links — an existence answer only, never
+  a metadata source, and nothing here binds or confirms.
+
 Every response with a payload — live, tombstone, or malformed — retains its
 raw; transport failures without one record the run and request honestly.
 Temporal semantics hold structurally: every write is a snapshot observed
@@ -59,6 +71,8 @@ from x_likes.provider import AccountMetadata, PostMetadata, ProviderError, Provi
 ORIGIN_KIND = "x_enrichment"
 ADAPTER_VERSION = "fxtwitter-client-v1"
 SCHEMA_VERSION = "fxtwitter-v2"
+EXISTENCE_ADAPTER_VERSION = "x-oembed-v1"
+EXISTENCE_SCHEMA_VERSION = "x-oembed-v1"
 
 _DEFAULT_MAX_REQUESTS = 100
 _DEFAULT_MAX_CLAIMS = 100
@@ -645,6 +659,173 @@ def resolve_x_profile_claims(
     }
 
 
+def check_x_handle_existence(
+    database: CatalogDatabase,
+    probe: Callable[[str], tuple[int, dict[str, Any] | None]] | None = None,
+    *,
+    max_checks: int = 100,
+    minimum_interval_seconds: float = 1.0,
+    tombstone_cooldown_days: int = 7,
+    refresh: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Second-source account-EXISTENCE checks for FxTwitter lookup misses
+    (bead data-processing-fjf).
+
+    The benchmark measured that the FxTwitter profile endpoint misses live
+    profiles: 20 of 30 sampled "not-found" verdicts were live accounts.
+    X's own first-party anonymous oEmbed endpoint
+    (``publish.twitter.com/oembed?url=https://twitter.com/{handle}``)
+    renders a timeline widget iff the handle's account exists — 404
+    otherwise — so it is an honest existence oracle (it carries no ids,
+    bio, or links: never a metadata source, and nothing here binds a
+    reference or confirms a candidate).
+
+    The population is ledger-derived: every distinct handle whose LATEST
+    ``fetch_account`` probe ended unavailable — the standing tombstones,
+    not just this session's — ordered deterministically.  A completed
+    existence check is a durable answer, so recent checks are skipped
+    (``refresh`` re-checks deliberately).  Each probe is one remote run
+    under the ``x_enrichment`` origin with operation ``check_existence``:
+    200 records ``success`` (live — a lookup miss, kept open for
+    reciprocal evidence), 404 records ``unavailable`` (dead today — with
+    the profile lookup's own not-found, a much stronger verdict), and a
+    transport failure records ``transient_provider`` for an honest retry.
+    """
+    connection = caller_connection(database)
+    writer = CatalogWriter(database)
+    client: Any = None
+    if probe is None:
+        import httpx
+
+        client = httpx.Client(
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                    " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Accept": "application/json",
+            },
+            follow_redirects=True,
+        )
+
+        def _probe(handle: str) -> tuple[int, dict[str, Any] | None]:
+            try:
+                response = client.get(
+                    "https://publish.twitter.com/oembed",
+                    params={"url": f"https://twitter.com/{handle}"},
+                )
+            except httpx.RequestError:
+                return 0, None
+            if response.status_code == 200:
+                try:
+                    return 200, response.json()
+                except ValueError:
+                    return 200, None
+            return response.status_code, None
+
+        probe = _probe
+
+    population = [
+        str(row["target"])
+        for row in connection.execute(
+            """SELECT rr.target
+                 FROM remote_runs rr
+                WHERE rr.operation = 'fetch_account'
+                  AND rr.origin_kind = 'x_enrichment'
+                  AND rr.status = 'failed'
+                  AND rr.termination_outcome = 'unavailable'
+                  AND rr.remote_run_id = (
+                      SELECT MAX(rr2.remote_run_id) FROM remote_runs rr2
+                       WHERE rr2.operation = 'fetch_account'
+                         AND rr2.origin_kind = 'x_enrichment'
+                         AND rr2.target COLLATE NOCASE = rr.target)
+                ORDER BY rr.target COLLATE NOCASE"""
+        )
+    ]
+    cutoff = _cooldown_cutoff(tombstone_cooldown_days)
+
+    def _recently_checked(handle: str) -> bool:
+        row = connection.execute(
+            """SELECT 1
+                 FROM remote_runs
+                WHERE operation = 'check_existence'
+                  AND origin_kind = 'x_enrichment'
+                  AND status = 'complete'
+                  AND target = ? COLLATE NOCASE
+                  AND finished_at > ?
+                LIMIT 1""",
+            (handle, cutoff),
+        ).fetchone()
+        return row is not None
+
+    eligible = [handle for handle in population if refresh or not _recently_checked(handle)]
+    recently_checked = len(population) - len(eligible)
+    bounded = max(0, max_checks)
+    planned = eligible[:bounded]
+    outcomes: dict[str, int] = {"live": 0, "not_found": 0, "transient": 0}
+    results: list[dict[str, Any]] = []
+    requests_used = 0
+    stopped: str | None = None
+    try:
+        for handle in planned:
+            if results and minimum_interval_seconds > 0:
+                sleep(minimum_interval_seconds)
+            run_id = _begin_run(
+                writer,
+                "check_existence",
+                handle,
+                account_id=None,
+                request_budget=1,
+                adapter_version=EXISTENCE_ADAPTER_VERSION,
+                schema_version=EXISTENCE_SCHEMA_VERSION,
+            )
+            connection.commit()
+            started = now()
+            status_code, payload = probe(handle)
+            requests_used += 1
+            if status_code == 200:
+                verdict, outcome, run_status = "live", "success", "complete"
+            elif status_code == 404:
+                verdict, outcome, run_status = "not_found", "unavailable", "complete"
+            else:
+                verdict, outcome, run_status = "transient", "transient_provider", "failed"
+            _ledger_fetch(
+                writer,
+                run_id,
+                "check_existence",
+                handle,
+                outcome,
+                started,
+                payload,
+                status=run_status,
+                attempts=1,
+                attempt_status_codes=[status_code if status_code else None],
+            )
+            outcomes[verdict] += 1
+            results.append({"handle": handle, "verdict": verdict, "http": status_code or None})
+            connection.commit()
+    finally:
+        if client is not None:
+            client.close()
+    if stopped is None and len(eligible) > bounded:
+        stopped = "check limit reached"
+    connection.commit()
+    return {
+        "channel": "existence",
+        "population": len(population),
+        "eligible_targets": len(eligible),
+        "planned_targets": len(planned),
+        "recently_checked_skipped": recently_checked,
+        "outcomes": outcomes,
+        "results": results,
+        "requests_used": requests_used,
+        "remaining_targets": max(0, len(eligible) - len(planned)),
+        "stopped_reason": stopped,
+        "refresh": refresh,
+    }
+
+
 # ── shared ledger helpers ─────────────────────────────────────────────
 
 
@@ -655,6 +836,8 @@ def _begin_run(
     *,
     account_id: int | None,
     request_budget: int = 1,
+    adapter_version: str = ADAPTER_VERSION,
+    schema_version: str = SCHEMA_VERSION,
 ) -> int:
     origin_reference = (
         digest("x-enrichment", account_id)
@@ -666,8 +849,8 @@ def _begin_run(
             platform="x",
             operation=operation,
             target=target,
-            adapter_version=ADAPTER_VERSION,
-            schema_version=SCHEMA_VERSION,
+            adapter_version=adapter_version,
+            schema_version=schema_version,
             request_budget=max(1, request_budget),
             page_budget=1,
             record_budget=1,

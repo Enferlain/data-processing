@@ -1,9 +1,10 @@
-"""Operator-gated X identity acquisition through FxTwitter (bead
-data-processing-57g).
+"""Operator-gated X identity acquisition (bead data-processing-57g).
 
 Each invocation is the explicit network authorization: a bounded batch of
-public FxTwitter requests that records current handles as today-observed
-account snapshots — never bindings, never confirmations.
+public requests that records today-observed account snapshots — never
+bindings, never confirmations.  ``posts`` and ``claims`` run through the
+FxTwitter client; ``existence`` probes X's own anonymous oEmbed endpoint
+as a second source for profile-lookup misses (bead data-processing-fjf).
 """
 
 from __future__ import annotations
@@ -76,12 +77,51 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(claims)
 
+    existence = subcommands.add_parser(
+        "existence",
+        description=(
+            "Second-source account-EXISTENCE checks for FxTwitter"
+            " profile-lookup misses: X's own anonymous oEmbed endpoint"
+            " renders iff the handle's account exists, so a 200 marks a"
+            " live lookup miss (kept open for reciprocal evidence) and a"
+            " 404 from both sources is a much stronger dead-today verdict."
+            " Bounded, recorded in the run ledger, never a metadata source"
+        ),
+    )
+    existence.add_argument("catalog", type=Path)
+    existence.add_argument(
+        "--max-checks",
+        type=int,
+        default=100,
+        help="bounded existence-check budget for this run (default 100)",
+    )
+    existence.add_argument(
+        "--refresh",
+        action="store_true",
+        help="re-check handles a recent completed check already answered",
+    )
+    existence.add_argument("--no-interval", action="store_true", help=argparse.SUPPRESS)
+    add_json(existence)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     from media_catalog.remote_sync.x_enrichment import (
+        check_x_handle_existence,
         enrich_x_accounts,
         resolve_x_profile_claims,
     )
+
+    if arguments.x_enrich_command == "existence":
+        with CatalogDatabase(arguments.catalog) as database:
+            result = check_x_handle_existence(
+                database,
+                None,
+                max_checks=arguments.max_checks,
+                minimum_interval_seconds=(0.0 if arguments.no_interval else 1.0),
+                refresh=bool(getattr(arguments, "refresh", False)),
+            )
+        return {"catalog": public_path(arguments.catalog), **result}
+
     from x_likes.provider import FxTwitterClient
 
     with (

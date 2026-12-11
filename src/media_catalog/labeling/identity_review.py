@@ -612,18 +612,29 @@ def _identity_line(identity_ids: list[int]) -> str:
 
 
 def _acquisition_line(acquisition: dict[str, Any]) -> str:
-    """The X profile-lookup history for a claimed handle, as one honest
-    fact row (operator follow-up: the operator must see whether an
-    unresolved claim was never probed, not-found, or transport-failed —
-    never discover an active profile by hand)."""
+    """The X acquisition history for a claimed handle, as one honest fact
+    row (operator follow-up: the operator must see whether an unresolved
+    claim was never probed, not-found by one source, confirmed dead by
+    both, or a live lookup miss — never discover an active profile by
+    hand)."""
     status = str(acquisition.get("status"))
     finished = acquisition.get("finished_at")
     when = f" ({str(finished)[:10]})" if finished else ""
+    checked = acquisition.get("checked_at")
+    checked_when = f" ({str(checked)[:10]})" if checked else ""
     return {
         "never_queried": "never probed — run `catalog x-enrich claims <catalog>`",
+        "unavailable_unverified": (
+            f"not-found by the profile lookup{when}; the embed existence check has"
+            " not answered — run `catalog x-enrich existence <catalog>`"
+        ),
+        "live_lookup_miss": (
+            f"LIVE — X's own embed endpoint confirms the account{checked_when};"
+            f" the profile lookup missed it{when}"
+        ),
         "confirmed_unavailable": (
-            f"not-found{when} — renamed, deleted, suspended, or a lookup miss"
-            " (this endpoint misses some live profiles)"
+            f"not-found by BOTH the profile lookup and X's embed endpoint{when}"
+            " — dead today, the strongest available verdict"
         ),
         "transient_failure": f"transport failure{when} — retry the acquisition",
         "resolved": f"resolved{when}",
@@ -799,12 +810,30 @@ def _confirm_reason(proposition: dict[str, Any]) -> str:
             )
         if status == "confirmed_unavailable":
             return (
+                "BOTH the FxTwitter profile lookup and X's own embed endpoint return"
+                " not-found for this handle — renamed, deleted, or suspended today,"
+                " the strongest available verdict. It cannot be confirmed; rejecting"
+                " records the claim as false (a handle that is dead today is not"
+                " proof the claim was false when made). Defer keeps it pending."
+            )
+        if status == "live_lookup_miss":
+            return (
+                "X's own embed endpoint confirms the account behind this handle is"
+                " LIVE — the profile lookup simply missed it. No catalog account"
+                " corroborates the claim yet, so no reviewed bind can land today;"
+                " a reciprocal declaration (a linked profile naming this handle) can"
+                " still support one. Reject records the claim as false (an"
+                " unfetchable profile is not proof of that). Defer keeps it pending."
+            )
+        if status == "unavailable_unverified":
+            return (
                 "The X profile lookup returned not-found for this handle — renamed,"
                 " deleted, or suspended today, or a lookup miss (this endpoint does"
                 " miss some live profiles, so not-found is weaker than a direct"
-                " check). It cannot be confirmed as-is; rejecting records the claim"
-                " as false (not finding is not proof of that). Defer keeps it"
-                " pending."
+                " check). Run `catalog x-enrich existence <catalog>` for the"
+                " second-source verdict before treating it as dead; rejecting"
+                " records the claim as false (not finding is not proof of that)."
+                " Defer keeps it pending."
             )
         if status == "transient_failure":
             return (

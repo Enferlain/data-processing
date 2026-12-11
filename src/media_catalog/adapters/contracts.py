@@ -30,6 +30,7 @@ class AdapterOperation(StrEnum):
     FETCH_COMMENTARY = "fetch_commentary"
     FETCH_NOTES = "fetch_notes"
     SEARCH_POOLS = "search_pools"
+    CHECK_EXISTENCE = "check_existence"
 
 
 class LookupStrategy(StrEnum):

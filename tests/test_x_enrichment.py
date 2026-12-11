@@ -21,6 +21,7 @@ from media_catalog.database import CatalogDatabase
 from media_catalog.discovery.support import digest, now
 from media_catalog.persistence.support import inserted_id
 from media_catalog.remote_sync.x_enrichment import (
+    check_x_handle_existence,
     enrich_x_accounts,
     resolve_x_profile_claims,
 )
@@ -423,9 +424,7 @@ def test_changed_handle_accumulates_exactly_one_new_snapshot(
             statuses={},
             profiles={"renamed_person": _author("777", "new_handle")},
         )
-        report = resolve_x_profile_claims(
-            database, after, refresh=True, sleep=_no_sleep
-        )
+        report = resolve_x_profile_claims(database, after, refresh=True, sleep=_no_sleep)
 
         assert report["outcomes"]["reobserved_unchanged"] == 0
         account_id = int(
@@ -436,9 +435,7 @@ def test_changed_handle_accumulates_exactly_one_new_snapshot(
         rows = _snapshots(connection, account_id)
         assert [row["handle"] for row in rows] == ["old_handle", "new_handle"]
         # An unchanged re-observation stays a no-op.
-        again = resolve_x_profile_claims(
-            database, after, refresh=True, sleep=_no_sleep
-        )
+        again = resolve_x_profile_claims(database, after, refresh=True, sleep=_no_sleep)
         assert again["outcomes"]["reobserved_unchanged"] == 1
         assert len(_snapshots(connection, account_id)) == 2
 
@@ -991,3 +988,176 @@ def _begin_run(connection: sqlite3.Connection, target: str, account_id: int) -> 
         (target, digest("x-enrichment", account_id)),
     )
     return inserted_id(cursor)
+
+
+# ── existence checks (bead data-processing-fjf, oEmbed second source) ──
+
+
+def _unavailable() -> ProviderUnavailable:
+    return ProviderUnavailable("User not found", reason="user_not_found", raw={})
+
+
+def test_existence_check_population_is_ledger_derived_and_bounded(
+    tmp_path: Path,
+) -> None:
+    """The population is every distinct handle whose LATEST profile probe
+    ended unavailable — the standing tombstones — ordered
+    deterministically, bounded by the check budget, with live and
+    resolved handles never entering."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/dead_one", entity_id=1)
+        _seed_claim(connection, "https://x.com/dead_two", entity_id=2)
+        _seed_claim(connection, "https://x.com/alive_one", entity_id=3)
+        connection.commit()
+        resolve_x_profile_claims(
+            database,
+            _StubClient(
+                statuses={},
+                profiles={
+                    "dead_one": _unavailable(),
+                    "dead_two": _unavailable(),
+                    "alive_one": _author("42", "alive_one"),
+                },
+            ),
+            sleep=_no_sleep,
+        )
+        connection.commit()
+
+        probed: list[str] = []
+
+        def probe(handle: str) -> tuple[int, dict[str, Any] | None]:
+            probed.append(handle)
+            return 200, {"url": f"https://x.com/{handle}"}
+
+        report = check_x_handle_existence(database, probe, max_checks=1, sleep=_no_sleep)
+
+        assert report["population"] == 2  # the two standing tombstones
+        assert report["planned_targets"] == 1
+        assert report["remaining_targets"] == 1
+        assert report["stopped_reason"] == "check limit reached"
+        assert probed == ["dead_one"]  # deterministic order; alive never enters
+
+
+def test_existence_verdicts_record_in_the_ledger(tmp_path: Path) -> None:
+    """One remote run per probe under the x_enrichment origin, operation
+    check_existence, the x-oembed-v1 adapter identity: 200 records success
+    (live — a lookup miss), 404 records unavailable (dead today — with the
+    profile lookup's own not-found, a much stronger verdict), a transport
+    failure records transient_provider for an honest retry.  The oracle is
+    never a metadata source: no account materializes, nothing binds."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/live_miss", entity_id=1)
+        _seed_claim(connection, "https://x.com/dead_both", entity_id=2)
+        _seed_claim(connection, "https://x.com/flaky_oracle", entity_id=3)
+        connection.commit()
+        resolve_x_profile_claims(
+            database,
+            _StubClient(
+                statuses={},
+                profiles={
+                    handle: _unavailable() for handle in ("live_miss", "dead_both", "flaky_oracle")
+                },
+            ),
+            sleep=_no_sleep,
+        )
+        connection.commit()
+
+        def probe(handle: str) -> tuple[int, dict[str, Any] | None]:
+            if handle == "live_miss":
+                return 200, {"url": "https://x.com/live_miss"}
+            if handle == "dead_both":
+                return 404, None
+            return 0, None  # transport failure
+
+        report = check_x_handle_existence(database, probe, sleep=_no_sleep)
+
+        assert report["outcomes"] == {"live": 1, "not_found": 1, "transient": 1}
+        assert report["requests_used"] == 3
+        runs = connection.execute(
+            """SELECT target, status, termination_outcome, adapter_version, operation
+                 FROM remote_runs WHERE operation = 'check_existence'
+                 ORDER BY remote_run_id"""
+        ).fetchall()
+        # The pass's documented deterministic order: alphabetically by
+        # handle, not seed order.
+        assert [(r["target"], r["status"], r["termination_outcome"]) for r in runs] == [
+            ("dead_both", "complete", "unavailable"),
+            ("flaky_oracle", "failed", "transient_provider"),
+            ("live_miss", "complete", "success"),
+        ]
+        assert {r["adapter_version"] for r in runs} == {"x-oembed-v1"}
+        # The oracle is an existence answer only: no account, no binding.
+        assert connection.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM platform_references WHERE resolved_account_id IS NOT NULL"
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_existence_skips_recent_checks_and_refresh_rechecks(tmp_path: Path) -> None:
+    """A completed existence check is a durable answer: a later batch
+    skips it (bounded batches advance); only refresh re-checks."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/dead_one", entity_id=1)
+        connection.commit()
+        resolve_x_profile_claims(
+            database,
+            _StubClient(statuses={}, profiles={"dead_one": _unavailable()}),
+            sleep=_no_sleep,
+        )
+        connection.commit()
+
+        calls: list[str] = []
+
+        def probe(handle: str) -> tuple[int, dict[str, Any] | None]:
+            calls.append(handle)
+            return 200, {"url": f"https://x.com/{handle}"}
+
+        first = check_x_handle_existence(database, probe, sleep=_no_sleep)
+        assert first["planned_targets"] == 1
+        second = check_x_handle_existence(database, probe, sleep=_no_sleep)
+        assert second["eligible_targets"] == 0
+        assert second["recently_checked_skipped"] == 1
+        third = check_x_handle_existence(database, probe, refresh=True, sleep=_no_sleep)
+        assert third["eligible_targets"] == 1
+    assert calls == ["dead_one", "dead_one"]
+
+
+def test_existence_cli_dispatch(tmp_path: Path, capsys, monkeypatch) -> None:
+    """`catalog x-enrich existence` wires the bounded budget, pacing, and
+    refresh flag into the pass."""
+    import json
+
+    import media_catalog.remote_sync.x_enrichment as enrichment_module
+    from media_catalog.cli import main
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_check(_database, probe, **kwargs):
+        calls.append(kwargs)
+        return {"channel": "existence"}
+
+    monkeypatch.setattr(enrichment_module, "check_x_handle_existence", fake_check)
+    catalog = _catalog(tmp_path)
+    main(
+        [
+            "x-enrich",
+            "existence",
+            str(catalog),
+            "--max-checks",
+            "25",
+            "--no-interval",
+            "--json",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["channel"] == "existence"
+    assert calls == [{"max_checks": 25, "minimum_interval_seconds": 0.0, "refresh": False}]

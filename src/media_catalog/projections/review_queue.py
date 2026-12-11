@@ -288,22 +288,35 @@ def _claim_acquisition(
 ) -> dict[str, Any] | None:
     """The x-identity acquisition probe history for a claimed handle
     (operator follow-up, unresolved-claim diagnosis): whether the claim
-    was ever submitted to the profile lookup, and what the probe found —
+    was ever submitted to the profile lookup, and what the probes found —
     so the operator never has to discover by hand that an "unresolvable"
     claim was simply never probed.
 
-    Reads the remote-sync ledger (``remote_runs`` fetch_account probes,
-    x-enrichment origin) — the wire history, not a reinterpretation.
-    Returns ``None`` for non-X platforms (no acquisition channel exists
-    for them), and a status dict otherwise: ``never_queried`` (no probe
-    ever targeted the handle), ``confirmed_unavailable`` (the latest
-    probe returned not-found — renamed, deleted, or suspended today),
-    ``transient_failure`` (the latest probe failed in transport — retry
-    warranted), or ``resolved`` (the latest probe returned a profile).
+    Reads the remote-sync ledger — the wire history, not a
+    reinterpretation: the latest ``fetch_account`` profile probe
+    (FxTwitter), and, when that probe returned not-found, the latest
+    ``check_existence`` second-source probe (X's own anonymous oEmbed,
+    bead data-processing-fjf — measured live, 20 of 30 sampled
+    profile-lookup misses were live accounts).  Returns ``None`` for
+    non-X platforms (no acquisition channel exists for them), and a
+    status dict otherwise:
+
+    - ``never_queried``: no probe ever targeted the handle.
+    - ``resolved``: the latest profile probe returned a profile.
+    - ``live_lookup_miss``: the profile probe returned not-found but the
+      oEmbed oracle confirms the account exists — a lookup miss, kept
+      open for reciprocal evidence.
+    - ``confirmed_unavailable``: BOTH sources say not-found — the handle
+      is renamed, deleted, or suspended today, a much stronger verdict
+      than either source alone.
+    - ``unavailable_unverified``: the profile probe returned not-found
+      and the second source has not answered yet.
+    - ``transient_failure``: the latest relevant probe failed in
+      transport — retry warranted.
     """
     if not handle or (platform or "").lower() not in {"x", "twitter"}:
         return None
-    row = connection.execute(
+    fetch = connection.execute(
         """SELECT status, termination_outcome, finished_at
              FROM remote_runs
             WHERE operation = 'fetch_account'
@@ -313,13 +326,37 @@ def _claim_acquisition(
             LIMIT 1""",
         (handle,),
     ).fetchone()
-    if row is None:
+    if fetch is None:
         return {"status": "never_queried"}
-    if str(row["status"]) == "complete":
-        return {"status": "resolved", "finished_at": row["finished_at"]}
-    if str(row["termination_outcome"]) == "unavailable":
-        return {"status": "confirmed_unavailable", "finished_at": row["finished_at"]}
-    return {"status": "transient_failure", "finished_at": row["finished_at"]}
+    if str(fetch["status"]) == "complete":
+        return {"status": "resolved", "finished_at": fetch["finished_at"]}
+    if str(fetch["termination_outcome"]) != "unavailable":
+        return {"status": "transient_failure", "finished_at": fetch["finished_at"]}
+    existence = connection.execute(
+        """SELECT status, termination_outcome, finished_at
+             FROM remote_runs
+            WHERE operation = 'check_existence'
+              AND origin_kind = 'x_enrichment'
+              AND target = ? COLLATE NOCASE
+            ORDER BY remote_run_id DESC
+            LIMIT 1""",
+        (handle,),
+    ).fetchone()
+    if existence is None or str(existence["status"]) == "running":
+        return {"status": "unavailable_unverified", "finished_at": fetch["finished_at"]}
+    if str(existence["status"]) == "failed":
+        return {"status": "transient_failure", "finished_at": existence["finished_at"]}
+    if str(existence["termination_outcome"]) == "success":
+        return {
+            "status": "live_lookup_miss",
+            "finished_at": fetch["finished_at"],
+            "checked_at": existence["finished_at"],
+        }
+    return {
+        "status": "confirmed_unavailable",
+        "finished_at": fetch["finished_at"],
+        "checked_at": existence["finished_at"],
+    }
 
 
 def _reference_declarations(
