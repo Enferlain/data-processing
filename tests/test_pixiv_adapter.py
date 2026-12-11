@@ -37,6 +37,8 @@ def _adapter_for_cases(*names: str):
             case = cases["single_page_artwork"]
         elif request.url.path.endswith("/user/illusts"):
             case = cases["artwork_listing_page"]
+        elif request.url.path.endswith("/illust/related"):
+            case = cases["related_artworks"]
         elif request.url.path.endswith("/ugoira/metadata"):
             case = cases["ugoira"]
         else:
@@ -118,6 +120,69 @@ def test_listing_is_bounded_by_opaque_continuation_and_does_not_run_implicitly()
         adapter.list_account_posts("1001", Continuation("other", "v1", {"offset": 2}))
     assert error.value.outcome is AdapterOutcome.MALFORMED_RESPONSE
     assert len(requests) == 2
+
+
+def test_related_works_are_bounded_listings_with_unresolved_relations() -> None:
+    adapter, requests = _adapter_for_cases("related_artworks")
+    page = adapter.list_related_posts("1001")
+    posts = [item for item in page.items if item.object_kind == "post"]
+    relations = [item for item in page.items if item.object_kind == "post_relation"]
+    assert [post.native_id for post in posts] == ["2002", "2001"]
+    assert [relation.native_id for relation in relations] == [
+        "1001:unresolved:2002",
+        "1001:unresolved:2001",
+    ]
+    for relation in relations:
+        assert relation.data == {
+            "platform": "pixiv",
+            "source_post_id": "1001",
+            "target_post_id": relation.native_id.rsplit(":", 1)[1],
+            "relation_type": "unresolved",
+        }
+    assert page.continuation == Continuation("pixiv", "pixiv-list-v1", {"offset": 2})
+    assert requests[-1].url.path == "/v2/illust/related"
+    assert requests[-1].url.params["illust_id"] == "1001"
+    assert "offset" not in requests[-1].url.params
+
+    with pytest.raises(AdapterFailure) as error:
+        adapter.list_related_posts("1001", Continuation("other", "v1", {"offset": 2}))
+    assert error.value.outcome is AdapterOutcome.MALFORMED_RESPONSE
+    assert len(requests) == 1
+
+
+def test_related_works_sync_persists_bare_source_post_and_relations(
+    tmp_path: Path,
+) -> None:
+    adapter, requests = _adapter_for_cases("related_artworks")
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        service = MetadataSyncService(
+            database,
+            adapter,
+            minimum_interval_seconds=0,
+            maximum_retries=0,
+            monotonic=lambda: 0.0,
+            sleep=lambda _seconds: None,
+            clock=lambda: "2026-08-10T00:00:00Z",
+        )
+        result = service.synchronize(
+            AdapterOperation.LIST_RELATED_POSTS,
+            "1001",
+            limits=SyncLimits(1, 1, 20, 10),
+        )
+        rows = database.connection.execute(
+            """SELECT p.native_post_id, pr.relation_type, t.native_post_id
+               FROM post_relations pr
+               JOIN posts p ON p.post_id = pr.source_post_id
+               JOIN posts t ON t.post_id = pr.target_post_id
+               ORDER BY t.native_post_id"""
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            ("1001", "unresolved", "2001"),
+            ("1001", "unresolved", "2002"),
+        ]
+        assert database.connection.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 3
+        assert result.status == "paused"
+        assert requests[-1].url.path == "/v2/illust/related"
 
 
 def test_http_failures_are_typed_and_secrets_are_not_in_identity_or_repr() -> None:

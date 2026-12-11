@@ -31,6 +31,7 @@ class AdapterOperation(StrEnum):
     FETCH_NOTES = "fetch_notes"
     SEARCH_POOLS = "search_pools"
     CHECK_EXISTENCE = "check_existence"
+    LIST_RELATED_POSTS = "list_related_posts"
 
 
 class LookupStrategy(StrEnum):

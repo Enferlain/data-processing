@@ -168,9 +168,9 @@ class BoundedRemoteExecutor:
 
 
 def _continue_metadata_pages(_request: object, _page: Any) -> bool:
-    """Metadata sync follows continuations only for account-post listings."""
+    """Metadata sync follows continuations for paginated post listings."""
 
-    return (
-        isinstance(_request, AdapterRequest)
-        and _request.operation is AdapterOperation.LIST_ACCOUNT_POSTS
+    return isinstance(_request, AdapterRequest) and _request.operation in (
+        AdapterOperation.LIST_ACCOUNT_POSTS,
+        AdapterOperation.LIST_RELATED_POSTS,
     )

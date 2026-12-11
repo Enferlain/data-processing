@@ -49,6 +49,25 @@ Rules:
   skip/refresh, CLI dispatch) plus queue/UI two-source pins; the
   backup/doctor schema-version pins follow migration 0050 (49 → 50).
 
+- **Pixiv related-works as a bounded operation (bead `data-processing-cyp`,
+  the bead's remaining scope)** — `catalog metadata pixiv-related <id>`:
+  `/v2/illust/related` joins the remote-operation vocabulary as
+  `list_related_posts` (migration `0051` widens the remote_runs /
+  remote_requests / remote_checkpoints CHECK lists via the established
+  rebuild idiom, preserving every row id — smoke-proven on a seeded v50
+  catalog). The pixiv adapter serves the same illusts-array listing shape
+  as account artworks: each related work lands as a bare post summary plus
+  one `post_relation` to the queried artwork with the deliberately
+  undetermined `unresolved` type — the provider associates the pair; the
+  adapter draws no semantic conclusion — and pagination follows the shared
+  opaque next_url continuation within the explicit page/request budgets
+  (the continuation decode, including the secret scan and offset
+  validation, is factored out of the account-listing branch unchanged).
+  New `related_artworks` fixture case; adapter tests pin the bounded
+  listing, relation shape, and end-to-end persistence (bare source post +
+  both relations survive a `MetadataSyncService` run); backup/doctor
+  schema-version pins follow migration 0051 (50 → 51).
+
 ## [2026-12-10]
 
 ### Added

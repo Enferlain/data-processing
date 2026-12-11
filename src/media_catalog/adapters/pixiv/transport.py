@@ -413,6 +413,22 @@ class PixivAdapter:
 
     list_user_artworks = list_account_posts
 
+    def list_related_posts(
+        self,
+        stable_id: str | int,
+        continuation: Continuation | None = None,
+    ) -> NormalizedPage:
+        """Bounded /v2/illust/related listing (bead data-processing-cyp).
+
+        The provider-declared related-works surface: each page lists the
+        works pixiv associates with the queried artwork, bounded by the same
+        opaque next_url continuation as account listings.  Membership is
+        retained as evidence; the adapter draws no relation conclusion.
+        """
+        native_id = _numeric_id(stable_id)
+        request = AdapterRequest(AdapterOperation.LIST_RELATED_POSTS, native_id, continuation)
+        return self.normalize(self.fetch(request))
+
     def fetch(self, request: AdapterRequest) -> ResponseEnvelope:
         target = _numeric_id(request.target)
         if request.operation is AdapterOperation.FETCH_ACCOUNT:
@@ -431,75 +447,98 @@ class PixivAdapter:
                 {"illust_id": target},
                 identity=f"pixiv:fetch_post:{target}",
             )
-        if request.operation is AdapterOperation.LIST_ACCOUNT_POSTS:
-            continuation = request.continuation
-            if continuation is not None and (
-                continuation.adapter != self.provider_key
-                or continuation.version != CONTINUATION_VERSION
-            ):
-                raise AdapterFailure(
-                    AdapterOutcome.MALFORMED_RESPONSE,
-                    "Pixiv continuation is incompatible with this adapter",
-                )
-            offset = None
-            next_url: str | None = None
-            if continuation is not None:
-                serialized = json.dumps(dict(continuation.value), sort_keys=True).lower()
-                if any(
-                    marker in serialized
-                    for marker in (
-                        "access_token",
-                        "refresh_token",
-                        "api_key",
-                        "authorization",
-                        "cookie",
-                    )
-                ):
-                    raise AdapterFailure(
-                        AdapterOutcome.MALFORMED_RESPONSE,
-                        "Pixiv continuation contains a secret-bearing value",
-                    )
-                raw_offset = continuation.value.get("offset")
-                if raw_offset is not None:
-                    try:
-                        offset = int(raw_offset)
-                    except (TypeError, ValueError) as error:
-                        raise AdapterFailure(
-                            AdapterOutcome.MALFORMED_RESPONSE,
-                            "Pixiv continuation offset is invalid",
-                        ) from error
-                    if offset < 0:
-                        raise AdapterFailure(
-                            AdapterOutcome.MALFORMED_RESPONSE,
-                            "Pixiv continuation offset is invalid",
-                        )
-                raw_next_url = continuation.value.get("next_url")
-                if raw_next_url is not None:
-                    if not isinstance(raw_next_url, str) or not raw_next_url.strip():
-                        raise AdapterFailure(
-                            AdapterOutcome.MALFORMED_RESPONSE,
-                            "Pixiv continuation URL is invalid",
-                        )
-                    parsed = urlsplit(raw_next_url)
-                    if parsed.hostname != urlsplit(self.base_url).hostname:
-                        raise AdapterFailure(
-                            AdapterOutcome.MALFORMED_RESPONSE,
-                            "Pixiv continuation URL is outside the metadata endpoint",
-                        )
-                    next_url = raw_next_url
+        if request.operation in (
+            AdapterOperation.LIST_ACCOUNT_POSTS,
+            AdapterOperation.LIST_RELATED_POSTS,
+        ):
+            offset, next_url = self._decode_listing_continuation(request.continuation)
+            if request.operation is AdapterOperation.LIST_ACCOUNT_POSTS:
+                operation_key = "list_account_posts"
+                path = "/v1/user/illusts"
+                params: dict[str, str] = {"user_id": target}
+            else:
+                operation_key = "list_related_posts"
+                path = "/v2/illust/related"
+                params = {"illust_id": target}
             identity_suffix = "first" if offset is None else f"offset={offset}"
-            params: dict[str, str] = {"user_id": target}
             if offset is not None:
                 params["offset"] = str(offset)
             return self._request(
                 request.operation,
                 target,
-                "/v1/user/illusts",
+                path,
                 {} if next_url is not None else params,
-                identity=f"pixiv:list_account_posts:{target}:{identity_suffix}",
+                identity=f"pixiv:{operation_key}:{target}:{identity_suffix}",
                 request_url=next_url,
             )
         raise AdapterFailure(AdapterOutcome.MALFORMED_RESPONSE, "Pixiv operation is unsupported")
+
+    def _decode_listing_continuation(
+        self, continuation: Continuation | None
+    ) -> tuple[int | None, str | None]:
+        """Decode the shared offset + opaque next_url listing continuation.
+
+        Both pixiv listings — /v1/user/illusts and /v2/illust/related —
+        bound pagination with the provider's opaque next_url; the offset is
+        kept only for identity and diagnostics.  A secret embedded in a
+        returned continuation is refused before it can reach a request.
+        """
+        if continuation is None:
+            return None, None
+        if (
+            continuation.adapter != self.provider_key
+            or continuation.version != CONTINUATION_VERSION
+        ):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE,
+                "Pixiv continuation is incompatible with this adapter",
+            )
+        offset = None
+        next_url: str | None = None
+        serialized = json.dumps(dict(continuation.value), sort_keys=True).lower()
+        if any(
+            marker in serialized
+            for marker in (
+                "access_token",
+                "refresh_token",
+                "api_key",
+                "authorization",
+                "cookie",
+            )
+        ):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE,
+                "Pixiv continuation contains a secret-bearing value",
+            )
+        raw_offset = continuation.value.get("offset")
+        if raw_offset is not None:
+            try:
+                offset = int(raw_offset)
+            except (TypeError, ValueError) as error:
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE,
+                    "Pixiv continuation offset is invalid",
+                ) from error
+            if offset < 0:
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE,
+                    "Pixiv continuation offset is invalid",
+                )
+        raw_next_url = continuation.value.get("next_url")
+        if raw_next_url is not None:
+            if not isinstance(raw_next_url, str) or not raw_next_url.strip():
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE,
+                    "Pixiv continuation URL is invalid",
+                )
+            parsed = urlsplit(raw_next_url)
+            if parsed.hostname != urlsplit(self.base_url).hostname:
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE,
+                    "Pixiv continuation URL is outside the metadata endpoint",
+                )
+            next_url = raw_next_url
+        return offset, next_url
 
     def normalize(self, response: ResponseEnvelope) -> NormalizedPage:
         self._validate_envelope(response)
@@ -511,6 +550,8 @@ class PixivAdapter:
             return self._normalize_account(body, response)
         if response.operation is AdapterOperation.LIST_ACCOUNT_POSTS:
             return self._normalize_listing(body, response)
+        if response.operation is AdapterOperation.LIST_RELATED_POSTS:
+            return self._normalize_related(body, response)
         if response.operation is AdapterOperation.FETCH_POST:
             identity = response.request_identity
             if identity.endswith(":ugoira") or "ugoira_metadata" in body:
@@ -685,6 +726,42 @@ class PixivAdapter:
     def _normalize_listing(
         self, body: Mapping[str, Any], response: ResponseEnvelope
     ) -> NormalizedPage:
+        items = self._listing_post_items(body, response)
+        continuation = self._next_continuation(body.get("next_url"))
+        return NormalizedPage(tuple(items), continuation)
+
+    def _normalize_related(
+        self, body: Mapping[str, Any], response: ResponseEnvelope
+    ) -> NormalizedPage:
+        """Related-works page: post summaries plus one relation per work.
+
+        /v2/illust/related carries the same illusts shape as an account
+        listing.  Each related work lands as a bare post summary (observed
+        data) and one post_relation to the queried artwork with the
+        ``unresolved`` type — the provider associates the pair, and the
+        adapter declines to conclude *how* they are related.
+        """
+        source_id = self._id_from_identity(response.request_identity)
+        posts = self._listing_post_items(body, response)
+        relations = [
+            NormalizedItem(
+                "post_relation",
+                f"{source_id}:unresolved:{post.native_id}",
+                {
+                    "platform": self.provider_key,
+                    "source_post_id": source_id,
+                    "target_post_id": post.native_id,
+                    "relation_type": "unresolved",
+                },
+            )
+            for post in posts
+        ]
+        continuation = self._next_continuation(body.get("next_url"))
+        return NormalizedPage(tuple(posts + relations), continuation)
+
+    def _listing_post_items(
+        self, body: Mapping[str, Any], response: ResponseEnvelope
+    ) -> list[NormalizedItem]:
         raw_items = body.get("illusts")
         if not isinstance(raw_items, list):
             raise AdapterFailure(
@@ -711,8 +788,7 @@ class PixivAdapter:
                 "metadata_only": True,
             }
             items.append(NormalizedItem("post", native_id, summary))
-        continuation = self._next_continuation(body.get("next_url"))
-        return NormalizedPage(tuple(items), continuation)
+        return items
 
     def _normalize_post(
         self, body: Mapping[str, Any], response: ResponseEnvelope

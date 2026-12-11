@@ -237,6 +237,47 @@
    }
   },
   {
+   "name": "related_artworks",
+   "operation": "list_related_posts",
+   "target": "1001",
+   "request_identity": "pixiv:list_related_posts:1001:first",
+   "response": {
+    "status_code": 200,
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": {
+     "illusts": [
+      {
+       "id": 2002,
+       "title": "Related A",
+       "type": "illust"
+      },
+      {
+       "id": 2001,
+       "title": "Related B",
+       "type": "illust"
+      }
+     ],
+     "next_url": "https://app-api.pixiv.net/v2/illust/related?illust_id=1001&offset=2"
+    }
+   },
+   "expected": {
+    "outcome": "success",
+    "post_ids": [
+     "2002",
+     "2001"
+    ],
+    "relation_ids": [
+     "1001:unresolved:2002",
+     "1001:unresolved:2001"
+    ],
+    "continuation": {
+     "offset": 2
+    }
+   }
+  },
+  {
    "name": "restricted_artwork",
    "operation": "fetch_post",
    "target": "2998",

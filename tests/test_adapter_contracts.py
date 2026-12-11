@@ -32,6 +32,7 @@ def test_adapter_contract_values_are_stable_and_continuations_round_trip() -> No
         "fetch_notes",
         "search_pools",
         "check_existence",
+        "list_related_posts",
     ]
     assert {outcome.value for outcome in AdapterOutcome} >= {
         "success",
@@ -168,6 +169,7 @@ def test_redacted_fixture_suites_cover_required_contract_cases() -> None:
         "multi_page_artwork",
         "ugoira",
         "artwork_listing_page",
+        "related_artworks",
         "restricted_artwork",
         "authentication_required",
     }

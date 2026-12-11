@@ -65,6 +65,7 @@ REMOTE_OPERATIONS = frozenset(
         "fetch_commentary",
         "fetch_notes",
         "search_pools",
+        "list_related_posts",
     }
 )
 # Per-platform remote-operation registry (non-media-consumer spike F2,

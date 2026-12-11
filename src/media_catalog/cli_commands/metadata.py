@@ -34,6 +34,7 @@ OPERATIONS = {
     "pixiv-profile": False,
     "pixiv-artwork": False,
     "pixiv-account-artworks": True,
+    "pixiv-related": True,
     "danbooru-post": False,
     "danbooru-artist": False,
     "danbooru-pool": False,
@@ -293,6 +294,7 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
             "pixiv-profile": AdapterOperation.FETCH_ACCOUNT,
             "pixiv-artwork": AdapterOperation.FETCH_POST,
             "pixiv-account-artworks": AdapterOperation.LIST_ACCOUNT_POSTS,
+            "pixiv-related": AdapterOperation.LIST_RELATED_POSTS,
         }[command]
         with (
             CatalogDatabase(arguments.catalog) as database,
