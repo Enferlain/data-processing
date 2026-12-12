@@ -62,6 +62,32 @@ Rules:
   contentEditable).  Verified live in the browser: `Ctrl+C` and typing
   into the note field record zero decision requests.
 
+- **FxTwitter post-path terminal classification (live bug from the x-posts
+  residual, bead `data-processing-4wg`)** — `normalize_fxtwitter` raised a
+  generic retryable `ProviderError` for FxTwitter's terminal null-status
+  payloads: HTTP 404 `{"code": 404}` (deleted/suspended posts) and HTTP
+  401 `{"code": 401}` (protected posts — the second shape found during the
+  live verification), so the posts channel re-fetched dead posts until each
+  account's budget burned (42 accounts error-exhausted, ~116 transient
+  ledger runs across two passes).  Both shapes now raise
+  `ProviderUnavailable` (`post_not_found` / `post_protected`) — terminal,
+  provider-scoped, never proof of deletion or a dead author.  The old
+  `test_rejects_payload_without_tweet` pin (which asserted the wrong class
+  for the 404 shape) is deleted; three regressions pin the two terminal
+  shapes and the stays-retryable rest.  Verified live: residual passes 3+4
+  settled all 64 accounts terminal (`remaining_accounts = 0` — 60
+  no_live_candidates, 4 tombstone_exhausted), zero retries left.
+
+### Changed
+
+- **Sankaku transport cap raised to 8 MiB, measured (bead
+  `data-processing-hvs`, OPEN-INVESTIGATIONS A1)** — the heaviest observed
+  100-post listing page is 6.86 MiB (artist `demimond23`, whose pages
+  exceeded the former 2 MiB cap even at 50 posts/page — both probes
+  ledger-recorded), so `MAX_RESPONSE_BYTES` moves 2 MiB → 8 MiB: finite
+  (bounds accepted payload size), with headroom over the observed
+  maximum.  The listing page size stays 100.
+
 ## [2026-12-11]
 
 ### Added

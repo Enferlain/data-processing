@@ -12,21 +12,19 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
 
 ## A. Provider behavior — probe online, then a small decision
 
-### 1. Sankaku transport cap vs 100-post listing pages (live blocker: `demimond23`)
+### 1. Sankaku transport cap vs 100-post listing pages — RESOLVED (cap raised to 8 MiB)
 
-- **Evidence**: two runs failed honestly with `response_too_large` — a
-  100-post page with full tag arrays exceeds the 2 MiB `MAX_RESPONSE_BYTES`
-  (sankaku/config.py). The run ledger now records it (migration 0052, today);
-  the artist (25 held posts) stays unscannable at this page size.
-- **Online step**: one bounded probe — listing the same tag at
-  `MAX_PAGE_SIZE` 50 (or 25) and measuring response size. Sankaku's API
-  takes a `limit` param; the config already has the knob.
-- **Candidate solutions**: (a) smaller page size for sankaku listings
-  (more requests per name, still bounded); (b) raise the byte cap locally
-  (risk: unbounded provider payloads); (c) accept an unscannable set —
-  the ledger already fails honestly, so the catalog is correct either way.
-- **Owner**: operator decision after the probe; the probe itself is ~2
-  requests.
+- **Probe results (2026-12-12, ledger-recorded)**: 50-post pages for
+  `demimond23` still exceed the 2 MiB cap (run 6135, `response_too_large`),
+  while the full 100-post page fits an 8 MiB cap: **6.86 MiB**
+  (7,191,315 bytes), HTTP 200, 100 records — the heaviest page observed
+  across all 1,249 swept names.  `MAX_RESPONSE_BYTES` is now 8 MiB
+  (finite, bounds accepted payload size); page size stays 100.
+  `demimond23` re-enters the sweep population with batch 2.
+- Original evidence: two runs failed honestly with `response_too_large` —
+  a 100-post page with full tag arrays exceeded the old 2 MiB
+  `MAX_RESPONSE_BYTES` (sankaku/config.py). The run ledger recorded it
+  (migration 0052); the artist (25 held posts) was unscannable at that cap.
 
 ### 2. FxTwitter profile-lookup misses — ~196 handles that are LIVE (the big one)
 
@@ -43,11 +41,29 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
   Nitter-family mirrors, and any FxTwitter variants with a different
   backend. The oEmbed existence pass (bead fjf) is the template: measure
   first, then one bounded acquisition pass.
-- **Candidate solution**: a second-source profile acquisition operation
-  (same shape as `check_existence`: new op value, own adapter identity,
-  migration 0053+). Until a source is measured, nothing to build.
-- **Owner**: I run the survey/measurement once the sweep quota window
-  allows (it costs requests); op-value design follows the measured source.
+- **Measured (2026-12-12)**:
+  - **Post-first offline join (free)**: 44 of the 195 miss handles have
+    retained `x.com/<handle>/status/<id>` URLs in `external_links`
+    (12,030 distinct URLs held; e.g. `emmmerald_` 26, `le_thana` 13,
+    `benishake` 8) — recoverable through the existing FxTwitter post
+    channel with zero new profile-source work
+    (`tmp/post_first_join.json`).
+  - **Guest-client benchmark**: `twitter-username` 0.1.0 (PyPI) is dead
+    at bootstrap — X moved the webpack manifest out of its inlined pages;
+    every page-URL variant fails identically.  `rettiwt-api` 7.2.0 (npm)
+    guest mode WORKS: resolved 5 of 9 sampled misses to stable IDs
+    (`M_tomoyohi` → `96759835`, with bsky + Skeb bio links — reciprocal
+    material; `emmmerald_` → `479314673`, `benishake` → `69509776`,
+    `ideolo` → `81290793`, `nanasenao` → `1274529210871115776`) and 3 of
+    5 stable-ID controls matched.  Some handles fail consistently with a
+    silent `undefined` (logging stops at guest-credential acquisition) —
+    **never treat that as not-found**; it is an unclassified failure
+    needing retry semantics before any acquisition pass counts it.
+- **Candidate solution**: rettiwt guest as the measured second source
+  (guest auth, no key), with the post-first join as the zero-cost prefix
+  for its 44 handles; a `FETCH_ACCOUNT`-shaped acquisition op follows the
+  same design as `check_existence` (own adapter identity, migration
+  0053+).  Nothing binds or confirms automatically.
 
 ### 3. The 42 error-exhausted x-post accounts — RESOLVED as a code bug
 
@@ -65,10 +81,16 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
   errors, burns the per-account attempt budget re-fetching dead posts
   (~116 ledger runs across the two passes), and leaves the accounts
   error-exhausted instead of settled in the `no_live_candidates` class.
-- **Candidate solution**: classify the 404 payload as terminal in the post
-  path (mirror `fetch_profile`'s explicit `code == 404` handling); the 42
-  accounts then settle as dead posts alongside the existing 22, closing the
-  x-posts residual to zero retries.  Filed as a bug bead.
+- **FIXED and verified (bead `data-processing-4wg`, closed 2026-12-12)**:
+  the post path now classifies the null-status terminal shapes —
+  404 `post_not_found` AND 401 `post_protected` (the protected-post
+  shape surfaced during live verification: the last three accounts'
+  posts all answer HTTP 401) — as `ProviderUnavailable`, terminal and
+  provider-scoped.  The old test pin asserting the wrong class was
+  deleted; three regressions cover both shapes and the stays-retryable
+  rest.  Residual passes 3+4 settled all 64 accounts terminal:
+  **`remaining_accounts = 0`** (60 no_live_candidates, 4
+  tombstone_exhausted).  The x-posts channel is closed.
 
 ### 4. Gelbooru original-media fetch policy (bead 3xv)
 

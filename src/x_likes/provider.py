@@ -194,6 +194,21 @@ def normalize_fxtwitter(payload: dict[str, Any], *, expected_post_id: str) -> Po
     if not isinstance(status, dict):
         status = payload.get("tweet")
     if not isinstance(status, dict):
+        # FxTwitter answers an unresolvable post with HTTP 404 and a
+        # null-status ``{"code": 404}`` payload, and a protected post
+        # with HTTP 401 in the same shape — both are terminal lookup
+        # results (we never authenticate), never retryable errors.  The
+        # profile path classifies the 404 shape explicitly; missing the
+        # post-path classification made the posts channel re-fetch dead
+        # posts until each account's budget burned out (bead
+        # data-processing-4wg).
+        application_code = payload.get("code")
+        if application_code == 404:
+            not_found = payload.get("message") or "Post not found"
+            raise ProviderUnavailable(not_found, reason="post_not_found", raw=payload)
+        if application_code == 401:
+            protected = payload.get("message") or "Post requires authentication"
+            raise ProviderUnavailable(protected, reason="post_protected", raw=payload)
         message = payload.get("message") or payload.get("error") or "missing tweet data"
         raise ProviderError(f"FxTwitter could not resolve the post: {message}", raw=payload)
 

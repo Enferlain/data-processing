@@ -25,7 +25,11 @@ SANKAKU_USER_AGENT = "data-processing-tools/0.1 (metadata-only Sankaku catalog)"
 # floor this repo already enforces.  Callers may tighten but not weaken it.
 MAX_PAGE_SIZE = 100
 MINIMUM_INTERVAL_SECONDS = 2.0
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+# 8 MiB, measured (bead hvs / OPEN-INVESTIGATIONS A1 probe): the heaviest
+# observed 100-post listing page is 6.86 MiB (artist demimond23, whose pages
+# exceeded the former 2 MiB cap even at 50 posts/page).  The cap stays
+# finite — it bounds accepted payload size, not peak download memory.
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 REQUEST_TIMEOUT_SECONDS = 15.0
 
 # Captured tag `type` ids (live capture 2026-10-29; reference-corroborated by
