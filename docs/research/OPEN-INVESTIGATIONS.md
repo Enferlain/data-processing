@@ -64,6 +64,12 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
   for its 44 handles; a `FETCH_ACCOUNT`-shaped acquisition op follows the
   same design as `check_existence` (own adapter identity, migration
   0053+).  Nothing binds or confirms automatically.
+- **Implemented (2026-12-12)**: the post-first path is shipped as
+  `catalog x-enrich post-first` — bounded, ledger-recorded, resumable,
+  with the renamed-author honesty rule and no-bind guarantee tested.
+  Awaiting operator authorization for the live run (FxTwitter post
+  fetches, public); rettiwt second-source op design is ready to follow
+  the same template.
 
 ### 3. The 42 error-exhausted x-post accounts — RESOLVED as a code bug
 
@@ -122,9 +128,16 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
   card for the exact input contract (`pixel_values`, normalization, resize
   policy) — the one thing that silently ruins an embedding bake-off if
   guessed. DINOv2-S's contract is already documented in the triage.
-- **The bake-off itself**: staged (239-file corpus, 15 pair classes,
-  thresholds at fixed pair-level FMR 10⁻⁷ on labeled negatives); ~30 min
-  of CPU once downloads are permitted.
+- **The bake-off itself**: staged (239-file corpus, 15 pair classes);
+  thresholds frozen on a calibration split and evaluated on a holdout
+  grouped by original work/artist.  The fixture measures per-transform
+  recall, observed false matches, threshold curves, latency, and
+  descriptor size — it cannot substantiate a 10⁻⁷ pair-level FMR (the
+  operator's findings review, B7: 28,441 max independent pairs bounds
+  the zero-false-match upper bound at ~1.05×10⁻⁴); production
+  calibration needs a larger representative negative population, and
+  any similarity proposal stays reviewable, never an auto-merge
+  threshold.  ~30 min of CPU once downloads are permitted.
 
 ## C. Evidence only findable by hand (online, human-in-the-loop)
 
@@ -146,12 +159,30 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
 - **q71 — legacy `likes.sqlite3`**: the only unblock for historical
   rename evidence; the file is not on this machine (searched `/mnt/*`
   and home). The importer author-fallback path is ready for it.
-- **Media-harvest bound**: 95,799 new-to-catalog sankaku md5s are
-  metadata-only; no media pulled. The number is the decision input.
-- **Three stuck `running` rows** (x lock-crash residue 4919, the
-  demimond23 crash 5030, batch-2's killed in-flight run): left as crash
-  evidence; closing them is a call — a small `catalog remote reconcile`
-  command could mark interrupted runs failed if wanted.
-- **Sweep batch 2 relaunch (~218 names)**: resumable by design, but the
-  catalog is single-writer — while a sweep runs, review decisions cannot
-  commit. Sequence it around the operator's review pass, not alongside it.
+- **Media-harvest bound**: batch 2 raised the corpus to 123,958
+  new-to-catalog sankaku md5s (128,579 swept posts with declared md5,
+  4,621 known-elsewhere — the cross-platform identity signal);
+  metadata-only, no media pulled.  Byte estimate from retained raw
+  payloads: **114–258 GB** (median 1.19 MB / mean 2.69 MB per file).
+  The number is the decision input.
+- **Stuck `running` rows** (x lock-crash residue 4919, the demimond23
+  crash 5030, chubb from the killed retry): left as crash evidence;
+  closing them is a call — a small `catalog remote reconcile` command
+  could mark interrupted runs failed if wanted.
+- **Sweep population drift — scope decision (NEW, measured 2026-12-12)**:
+  the sweep's own materialization feeds back into the name ranking
+  (sankaku counts toward `held`), so the top-1,249 churns as it sweeps:
+  **437 of the current top-1,249 are pure-sankaku names** that exist only
+  because the sweep created their posts.  Consequence: 491 of the 1,239
+  original danbooru/e621-derived names (held ≥ 3) have been displaced
+  below the cutoff — 151 were swept before displacement, **340 were
+  never swept**.  Options: (a) declare the swept population final (the
+  ledger is honest either way); (b) one targeted bounded pass over the
+  340 unswept originals (~680 requests at 2 pages/name); (c) raise
+  `--discover-names` — rejected: the ranking keeps churning, so this
+  re-authorizes scope on every run.  A margin pass over the current
+  top-1,249's unswept entries is already running (300-request bound).
+  **DECIDED (operator, 2026-12-12): declare the population final.**  The
+  authorized top-1,249 is fully covered at the 2-page bound; the 340 stay
+  a recorded, queryable gap (resumable per-name anytime) — no targeted
+  pass, no limit raise.

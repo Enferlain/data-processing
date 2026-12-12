@@ -103,6 +103,40 @@ class FxClient(Protocol):
     def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata: ...
 
 
+def _handle_claims(
+    connection: sqlite3.Connection,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Retained artist-URL handle claims, deduped case-insensitively.
+
+    Route paths never reach the network (the segment vocabulary is a
+    superset of the link recognizer's reserved paths).  Returns the claim
+    map keyed by casefolded handle plus the first-seen claim order.
+    """
+    claims: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in connection.execute(
+        """SELECT u.attribution_url_id, u.attribution_entity_id, u.url
+             FROM attribution_urls u
+            WHERE u.url LIKE '%x.com/%' OR u.url LIKE '%twitter.com/%'
+            ORDER BY u.attribution_url_id"""
+    ):
+        match = _HANDLE_URL.match(str(row["url"]).strip())
+        if match is None:
+            continue
+        handle = match.group(1)
+        if handle.lower() in _ROUTE_SEGMENTS:
+            continue
+        key = handle.casefold()
+        entry = claims.setdefault(
+            key,
+            {"handle": handle, "claiming_entities": set()},
+        )
+        entry["claiming_entities"].add(int(row["attribution_entity_id"]))
+        if key not in order:
+            order.append(key)
+    return claims, order
+
+
 def _transport_report(client: FxClient) -> tuple[int, list[int | None]]:
     """What the last fetch actually did on the wire: its total HTTP
     attempt count (transport retries included) and one status code per
@@ -476,28 +510,7 @@ def resolve_x_profile_claims(
     """
     connection = caller_connection(database)
     writer = CatalogWriter(database)
-    claims: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for row in connection.execute(
-        """SELECT u.attribution_url_id, u.attribution_entity_id, u.url
-             FROM attribution_urls u
-            WHERE u.url LIKE '%x.com/%' OR u.url LIKE '%twitter.com/%'
-            ORDER BY u.attribution_url_id"""
-    ):
-        match = _HANDLE_URL.match(str(row["url"]).strip())
-        if match is None:
-            continue
-        handle = match.group(1)
-        if handle.lower() in _ROUTE_SEGMENTS:
-            continue
-        key = handle.casefold()
-        entry = claims.setdefault(
-            key,
-            {"handle": handle, "claiming_entities": set()},
-        )
-        entry["claiming_entities"].add(int(row["attribution_entity_id"]))
-        if key not in order:
-            order.append(key)
+    claims, order = _handle_claims(connection)
 
     outcomes = {
         "resolved": 0,
@@ -654,6 +667,344 @@ def resolve_x_profile_claims(
         "extracted_links": extracted,
         "requests_used": requests_used,
         "remaining_claims": max(0, len(eligible) - bounded),
+        "stopped_reason": stopped,
+        "refresh": refresh,
+    }
+
+
+_STATUS_URL = re.compile(
+    r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,20})/status/(\d+)/?$"
+)
+
+
+def _retained_status_posts(connection: sqlite3.Connection) -> dict[str, list[str]]:
+    """Post ids retained as external-link status URLs, per casefolded
+    handle, most recent first (snowflake-ordered).  Both spellings of
+    one status (x.com and twitter.com) dedupe to one post id; route
+    segments never name a claimable handle."""
+    retained: dict[str, dict[str, None]] = {}
+    for row in connection.execute(
+        "SELECT canonical_url FROM external_links WHERE canonical_url LIKE '%/status/%'"
+    ):
+        match = _STATUS_URL.match(str(row["canonical_url"]).strip())
+        if match is None:
+            continue
+        handle = match.group(1)
+        if handle.lower() in _ROUTE_SEGMENTS:
+            continue
+        retained.setdefault(handle.casefold(), {})[match.group(2)] = None
+    return {key: sorted(ids, key=int, reverse=True) for key, ids in retained.items()}
+
+
+def _recently_retained_author(connection: sqlite3.Connection, post_id: str, cutoff: str) -> bool:
+    """Did a recent fetch_post of this target RETAIN an author state?  A
+    complete run with records (any channel — posts enrichment or an
+    earlier post-first recovery) means the author's stable id and
+    today-snapshot are already retained; a completed run that retained
+    nothing (e.g. a stable-id mismatch the posts channel honestly
+    recorded) does NOT exclude the post — recovery has no expected
+    account, so the author it wants was not recorded."""
+    row = connection.execute(
+        """SELECT 1
+             FROM remote_runs
+            WHERE operation = 'fetch_post'
+              AND origin_kind = 'x_enrichment'
+              AND status = 'complete'
+              AND record_count > 0
+              AND target = ? COLLATE NOCASE
+              AND finished_at > ?
+            LIMIT 1""",
+        (post_id, cutoff),
+    ).fetchone()
+    return row is not None
+
+
+def recover_x_handle_posts(
+    database: CatalogDatabase,
+    client: FxClient,
+    *,
+    max_handles: int = 100,
+    posts_per_handle: int = 2,
+    max_requests: int = 100,
+    minimum_interval_seconds: float = _DEFAULT_MINIMUM_INTERVAL,
+    tombstone_cooldown_days: int = 7,
+    refresh: bool = False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Recover claimed handles' stable account ids through their own posts
+    (operator findings A2, the post-first recovery path).
+
+    The FxTwitter post endpoint resolves posts the profile endpoint
+    cannot (the measured population: 195 live handles the profile
+    lookup missed), and the artist's own cited status URLs are retained
+    in the catalog — so for each claimed handle with retained status
+    URLs, one bounded post fetch yields the live author, whose stable id
+    materializes the account with a today-observed snapshot and
+    reciprocal links.
+
+    Honesty rules: the URL's textual handle is the ARTIST's citation,
+    never proof of ownership.  A recovered author currently holding the
+    claimed handle is counted ``recovered_current_handle``; anything
+    else is ``recovered_renamed_handle`` evidence — and nothing is bound
+    either way: materializing an account moves no platform reference;
+    binding stays a reviewed handle-bind decision.  The returned post id
+    is validated against the request, and the live author must carry a
+    stable id before anything is retained.
+
+    Resumability: eligibility (posts with a recent terminal tombstone
+    stay excluded; posts whose author a recent fetch already retained
+    stay excluded unless ``refresh``) is computed over the WHOLE
+    population before the bounds slice it, so repeated bounded batches
+    advance through the population instead of stalling on a prefix.
+    """
+    connection = caller_connection(database)
+    writer = CatalogWriter(database)
+    claims, order = _handle_claims(connection)
+    retained = _retained_status_posts(connection)
+    cutoff = _cooldown_cutoff(tombstone_cooldown_days)
+    live_handle_set = {
+        str(row["handle"]).casefold()
+        for row in connection.execute(
+            """SELECT DISTINCT s.handle FROM account_snapshots s
+                 JOIN accounts a USING(account_id)
+                 JOIN platforms p USING(platform_id)
+                WHERE p.platform_key = 'x' AND s.handle IS NOT NULL"""
+        )
+    }
+
+    joined = [key for key in order if key in retained]
+    skipped_live = sum(1 for key in joined if key in live_handle_set)
+    eligible: list[tuple[str, list[str]]] = []
+    exhausted_no_candidates = 0
+    for key in joined:
+        if not refresh and key in live_handle_set:
+            # The claimed handle is already a live account's current
+            # spelling: nothing to recover that the catalog does not
+            # already hold under its stable id.
+            continue
+        posts = [
+            post_id
+            for post_id in retained[key]
+            if not _recently_tombstoned(connection, "fetch_post", post_id, cutoff)
+            and (refresh or not _recently_retained_author(connection, post_id, cutoff))
+        ]
+        if posts:
+            eligible.append((key, posts))
+        else:
+            exhausted_no_candidates += 1
+
+    outcomes = {
+        "recovered_current_handle": 0,
+        "recovered_renamed_handle": 0,
+        "recovered_without_handle": 0,
+        "already_satisfied": 0,
+        "post_id_mismatch": 0,
+        "tombstone_exhausted": 0,
+        "no_live_candidates": 0,
+        "errors_exhausted": 0,
+        "errors": 0,
+    }
+    requests_used = 0
+    stopped: str | None = None
+    extracted: list[dict[str, Any]] = []
+    examples: list[dict[str, Any]] = []
+    bounded_handles = max(0, max_handles)
+    planned = eligible[:bounded_handles]
+    for key, posts in planned:
+        claim = claims[key]
+        handle = str(claim["handle"])
+        attempts = 0
+        errored = False
+        handle_done = False
+        for post_id in posts[: max(1, posts_per_handle)]:
+            if requests_used >= max_requests:
+                stopped = "request budget reached"
+                break
+            attempts += 1
+            remaining = max_requests - requests_used
+            requests_used += 1
+            sleep(minimum_interval_seconds)
+            # The run row commits BEFORE the fetch: a crash mid-pass never
+            # erases the ledger of completed network calls.  Runs group
+            # per claimed handle (origin seed), so the ledger answers
+            # "what was tried for this handle" directly.
+            run_id = _begin_run(
+                writer,
+                "fetch_post",
+                post_id,
+                account_id=None,
+                request_budget=max(1, remaining),
+                origin_label="x-enrichment-postfirst",
+                origin_seed=handle,
+            )
+            connection.commit()
+            started = now()
+            try:
+                meta = client.fetch(post_id, attempts=remaining)
+            except ProviderUnavailable as error:
+                fetch_attempts, status_codes = _transport_report(client)
+                requests_used += fetch_attempts - 1
+                _ledger_fetch(
+                    writer,
+                    run_id,
+                    "fetch_post",
+                    post_id,
+                    _tombstone_outcome(error.reason),
+                    started,
+                    error.raw,
+                    post_id=post_id,
+                    status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
+                )
+                connection.commit()
+                continue
+            except ProviderError as error:
+                fetch_attempts, status_codes = _transport_report(client)
+                requests_used += fetch_attempts - 1
+                errored = True
+                outcomes["errors"] += 1
+                _ledger_fetch(
+                    writer,
+                    run_id,
+                    "fetch_post",
+                    post_id,
+                    "transient_provider",
+                    started,
+                    getattr(error, "raw", None),
+                    post_id=post_id,
+                    status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
+                )
+                connection.commit()
+                continue
+            fetch_attempts, status_codes = _transport_report(client)
+            requests_used += fetch_attempts - 1
+            if str(meta.post_id) != post_id:
+                # The provider answered a different post than requested —
+                # an anomaly, never an author recovery.
+                errored = True
+                outcomes["post_id_mismatch"] += 1
+                _ledger_fetch(
+                    writer,
+                    run_id,
+                    "fetch_post",
+                    post_id,
+                    "malformed_response",
+                    started,
+                    meta.raw,
+                    post_id=post_id,
+                    status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
+                )
+                connection.commit()
+                continue
+            author = meta.account
+            if author is None or not author.account_id:
+                errored = True
+                outcomes["errors"] += 1
+                _ledger_fetch(
+                    writer,
+                    run_id,
+                    "fetch_post",
+                    post_id,
+                    "malformed_response",
+                    started,
+                    meta.raw,
+                    post_id=post_id,
+                    status="failed",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
+                )
+                connection.commit()
+                continue
+            record = _account_record(author, observed_at=now())
+            if _profile_state_known(connection, record):
+                outcomes["already_satisfied"] += 1
+                _ledger_fetch(
+                    writer,
+                    run_id,
+                    "fetch_post",
+                    post_id,
+                    "success",
+                    started,
+                    meta.raw,
+                    post_id=post_id,
+                    status="complete",
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
+                )
+            else:
+                raw_id = _ledger_fetch(
+                    writer,
+                    run_id,
+                    "fetch_post",
+                    post_id,
+                    "success",
+                    started,
+                    meta.raw,
+                    post_id=post_id,
+                    status="complete",
+                    record_count=1,
+                    attempts=fetch_attempts,
+                    attempt_status_codes=status_codes,
+                )
+                writer.upsert_account(record, raw_observation_id=raw_id)
+                links = _profile_links(author)
+                if links:
+                    extracted.append(
+                        {
+                            "handle": handle,
+                            "native_account_id": record.native_id,
+                            "links": links,
+                            "claiming_entities": sorted(claim["claiming_entities"]),
+                        }
+                    )
+                if author.handle is None:
+                    outcomes["recovered_without_handle"] += 1
+                elif author.handle.casefold() == key:
+                    outcomes["recovered_current_handle"] += 1
+                else:
+                    outcomes["recovered_renamed_handle"] += 1
+            if len(examples) < 5:
+                examples.append(
+                    {
+                        "claimed_handle": handle,
+                        "author_handle": author.handle,
+                        "native_account_id": record.native_id,
+                    }
+                )
+            handle_done = True
+            connection.commit()
+            break
+        if stopped is not None:
+            break
+        if not handle_done:
+            if errored:
+                outcomes["errors_exhausted"] += 1
+            elif attempts == 0:
+                outcomes["no_live_candidates"] += 1
+            else:
+                outcomes["tombstone_exhausted"] += 1
+        connection.commit()
+    if stopped is None and len(eligible) > bounded_handles:
+        stopped = "handle bound reached"
+    connection.commit()
+    return {
+        "channel": "post-first",
+        "handles_total": len(joined),
+        "eligible_handles": len(eligible),
+        "planned_handles": len(planned),
+        "skipped_live_handles": skipped_live,
+        "exhausted_no_candidates": exhausted_no_candidates,
+        "outcomes": outcomes,
+        "extracted_links": extracted,
+        "examples": examples,
+        "requests_used": requests_used,
+        "request_budget": max_requests,
+        "remaining_handles": max(0, len(eligible) - bounded_handles),
         "stopped_reason": stopped,
         "refresh": refresh,
     }
@@ -838,12 +1189,18 @@ def _begin_run(
     request_budget: int = 1,
     adapter_version: str = ADAPTER_VERSION,
     schema_version: str = SCHEMA_VERSION,
+    origin_label: str = "x-enrichment",
+    origin_seed: str | None = None,
 ) -> int:
-    origin_reference = (
-        digest("x-enrichment", account_id)
-        if account_id is not None
-        else digest("x-enrichment-claim", target.casefold())
-    )
+    if account_id is not None:
+        origin_reference = digest(origin_label, account_id)
+    elif origin_seed is not None:
+        # A pass whose unit is not the target (post-first runs target a
+        # post id but group per claimed handle) seeds the origin digest
+        # with its own grouping key.
+        origin_reference = digest(origin_label, origin_seed.casefold())
+    else:
+        origin_reference = digest("x-enrichment-claim", target.casefold())
     return writer.begin_remote_run(
         RemoteRunRecord(
             platform="x",

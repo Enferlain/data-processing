@@ -42,6 +42,31 @@ Rules:
   question; plus the operator-gated blocks (q71's legacy likes file,
   the media-harvest bound, stuck-run reconciliation, batch-2 timing).
 
+- **X post-first stable-ID recovery channel (OPEN-INVESTIGATIONS A2,
+  operator findings v2)** — `catalog x-enrich post-first`: for each
+  artist-claimed handle with retained `x.com/<handle>/status/<id>` URLs
+  (the offline join measured 44 of the 195 live-lookup-miss handles),
+  one bounded `/2/status` fetch yields the live author, whose stable id
+  materializes the account with a today-observed snapshot and
+  reciprocal links — the artist's own cited posts resolve what the
+  profile endpoint misses.  Honesty rules are load-bearing: the URL's
+  textual handle is the artist's citation, never proof of ownership —
+  a recovered author currently holding the claimed handle counts
+  `recovered_current_handle`, a different handle counts
+  `recovered_renamed_handle` evidence, and NOTHING binds either way
+  (materializing an account moves no platform reference; binding stays
+  a reviewed handle-bind decision).  The returned post id is validated
+  against the request; dead posts fall back within a per-handle cap
+  (snowflake-newest first) and record terminal tombstones; run rows
+  group per claimed handle so the ledger answers "what was tried for
+  this handle" directly; resumability follows the whole-population
+  eligibility contract (recently-recovered handles are skipped so
+  bounded batches advance).  The claim collection was factored into
+  `_handle_claims` shared with the claims channel, unchanged in
+  behavior.  4 new pass tests: recovery+materialization+no-bind,
+  renamed-author evidence, join/bound/tombstone-fallback ordering,
+  CLI dispatch.
+
 ### Fixed
 
 - **A dossier visit no longer breaks the next confirm (operator-reported

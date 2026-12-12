@@ -23,6 +23,7 @@ from media_catalog.persistence.support import inserted_id
 from media_catalog.remote_sync.x_enrichment import (
     check_x_handle_existence,
     enrich_x_accounts,
+    recover_x_handle_posts,
     resolve_x_profile_claims,
 )
 from x_likes.provider import (
@@ -1161,3 +1162,200 @@ def test_existence_cli_dispatch(tmp_path: Path, capsys, monkeypatch) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert payload["channel"] == "existence"
     assert calls == [{"max_checks": 25, "minimum_interval_seconds": 0.0, "refresh": False}]
+
+
+# ── post-first recovery (operator findings A2) ─────────────────────────
+
+
+def _seed_status_link(connection: sqlite3.Connection, url: str) -> None:
+    connection.execute(
+        """INSERT INTO external_links (canonical_url, canonicalization_version,
+                                        resolution_state)
+           VALUES (?, 'url-canonicalizer-v1', 'recognized')""",
+        (url,),
+    )
+
+
+def test_post_first_recovers_author_and_materializes_account(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/recover_me", entity_id=1)
+        _seed_status_link(connection, "https://x.com/recover_me/status/1001")
+        connection.commit()
+
+        author = _author(
+            "479314673",
+            "recover_me",
+            website_url="https://bsky.app/profile/recover-me",
+        )
+        client = _StubClient(statuses={"1001": _status("1001", author)}, profiles={})
+        report = recover_x_handle_posts(database, client, sleep=_no_sleep)
+
+        assert report["channel"] == "post-first"
+        assert report["handles_total"] == 1
+        assert report["outcomes"]["recovered_current_handle"] == 1
+        assert report["examples"][0] == {
+            "claimed_handle": "recover_me",
+            "author_handle": "recover_me",
+            "native_account_id": "479314673",
+        }
+        # The author materialized under its stable id with a today snapshot.
+        row = connection.execute(
+            "SELECT a.native_account_id, s.handle FROM accounts a"
+            " JOIN account_snapshots s USING(account_id)"
+            " JOIN platforms p ON p.platform_id = a.platform_id"
+            " WHERE p.platform_key = 'x'"
+        ).fetchone()
+        assert (row["native_account_id"], row["handle"]) == ("479314673", "recover_me")
+        # Reciprocal links extracted with the claiming entity named.
+        assert report["extracted_links"][0]["links"] == ["https://bsky.app/profile/recover-me"]
+        assert report["extracted_links"][0]["claiming_entities"] == [1]
+        # Recovery binds NOTHING: no platform reference moved.
+        assert connection.execute("SELECT COUNT(*) FROM platform_references").fetchone()[0] == 0
+        # The run ledger recorded the post fetch under the handle's origin.
+        run = connection.execute("SELECT operation, status, target FROM remote_runs").fetchone()
+        assert (run["operation"], run["status"], run["target"]) == (
+            "fetch_post",
+            "complete",
+            "1001",
+        )
+
+        # Resumability: the recovered handle is now a live account's current
+        # spelling, so a rerun plans nothing.
+        rerun = recover_x_handle_posts(
+            database, _StubClient(statuses={}, profiles={}), sleep=_no_sleep
+        )
+        assert rerun["eligible_handles"] == 0
+        assert rerun["outcomes"]["recovered_current_handle"] == 0
+
+
+def test_post_first_records_renamed_author_as_evidence_never_a_bind(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        _seed_claim(connection, "https://x.com/old_spelling", entity_id=1)
+        _seed_status_link(connection, "https://x.com/old_spelling/status/2002")
+        connection.commit()
+
+        # The cited post's live author holds a DIFFERENT handle today: the
+        # URL's textual handle is the artist's citation, never proof of
+        # historical ownership.
+        author = _author("69509776", "new_spelling")
+        client = _StubClient(statuses={"2002": _status("2002", author)}, profiles={})
+        report = recover_x_handle_posts(database, client, sleep=_no_sleep)
+
+        assert report["outcomes"]["recovered_renamed_handle"] == 1
+        # The author still materializes (a real observation under its own
+        # stable id) — but nothing binds the claimed handle to it.
+        row = connection.execute(
+            "SELECT a.native_account_id, s.handle FROM accounts a"
+            " JOIN account_snapshots s USING(account_id)"
+            " JOIN platforms p ON p.platform_id = a.platform_id"
+            " WHERE p.platform_key = 'x'"
+        ).fetchone()
+        assert (row["native_account_id"], row["handle"]) == ("69509776", "new_spelling")
+        assert connection.execute("SELECT COUNT(*) FROM platform_references").fetchone()[0] == 0
+
+
+def test_post_first_join_plan_bounds_and_tombstone_fallback(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        # A claim WITHOUT retained status URLs never enters the join.
+        _seed_claim(connection, "https://x.com/never_joined", entity_id=1)
+        # A claimed handle with two retained posts: the NEWEST (snowflake
+        # order — the pass tries the most recent first) is a dead post
+        # (terminal 404); the older one recovers the author.
+        _seed_claim(connection, "https://x.com/fallback_handle", entity_id=2)
+        _seed_status_link(connection, "https://x.com/fallback_handle/status/3001")
+        _seed_status_link(connection, "https://twitter.com/fallback_handle/status/3002")
+        connection.commit()
+
+        author = _author("123", "fallback_handle")
+        client = _StubClient(
+            statuses={
+                "3002": ProviderUnavailable(
+                    "Post not found", reason="post_not_found", raw={"code": 404}
+                ),
+                "3001": _status("3001", author),
+            },
+            profiles={},
+        )
+        report = recover_x_handle_posts(database, client, posts_per_handle=2, sleep=_no_sleep)
+
+        # The join only counts handles with retained status URLs.
+        assert report["handles_total"] == 1
+        assert client.fetched_statuses == ["3002", "3001"]  # newest first, then fallback
+        assert report["outcomes"]["recovered_current_handle"] == 1
+        # The dead post recorded its terminal tombstone honestly.
+        outcomes = [
+            (row["status"], row["termination_outcome"])
+            for row in connection.execute(
+                "SELECT status, termination_outcome FROM remote_runs ORDER BY remote_run_id"
+            )
+        ]
+        assert outcomes == [("failed", "unavailable"), ("complete", "success")]
+
+        # The post bound caps fallback: with one candidate allowed, the
+        # dead post exhausts the handle (no recovery, no error class).
+        _seed_claim(connection, "https://x.com/capped_handle", entity_id=3)
+        _seed_status_link(connection, "https://x.com/capped_handle/status/4001")
+        _seed_status_link(connection, "https://x.com/capped_handle/status/4002")
+        connection.commit()
+        capped_client = _StubClient(
+            statuses={
+                "4002": ProviderUnavailable(
+                    "Post not found", reason="post_not_found", raw={"code": 404}
+                )
+            },
+            profiles={},
+        )
+        capped = recover_x_handle_posts(
+            database, capped_client, posts_per_handle=1, sleep=_no_sleep
+        )
+        assert capped["outcomes"]["tombstone_exhausted"] == 1
+        assert capped_client.fetched_statuses == ["4002"]  # newest only, then the cap
+
+
+def test_post_first_cli_dispatch(tmp_path: Path, capsys, monkeypatch) -> None:
+    """`catalog x-enrich post-first` wires the explicit bounds to the pass."""
+    import json
+
+    import media_catalog.remote_sync.x_enrichment as service_module
+    from media_catalog.cli import main
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_recover(_database, _client, **kwargs):
+        calls.append(kwargs)
+        return {"channel": "post-first", "stopped_reason": None}
+
+    monkeypatch.setattr(service_module, "recover_x_handle_posts", fake_recover)
+    catalog = _catalog(tmp_path)
+    main(
+        [
+            "x-enrich",
+            "post-first",
+            str(catalog),
+            "--max-handles",
+            "25",
+            "--posts-per-handle",
+            "3",
+            "--max-requests",
+            "60",
+            "--json",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["channel"] == "post-first"
+    assert calls == [
+        {
+            "max_handles": 25,
+            "posts_per_handle": 3,
+            "max_requests": 60,
+            "refresh": False,
+        }
+    ]

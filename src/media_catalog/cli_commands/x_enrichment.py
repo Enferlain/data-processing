@@ -77,6 +77,46 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(claims)
 
+    post_first = subcommands.add_parser(
+        "post-first",
+        description=(
+            "Recover claimed handles' stable account ids through their own"
+            " retained posts (operator findings A2): for each artist-claimed"
+            " handle with retained x status URLs, one bounded /2/status fetch"
+            " yields the live author — materializing the account with a"
+            " today-observed snapshot and reciprocal links.  A renamed"
+            " author is recorded as evidence, never a bind"
+        ),
+    )
+    post_first.add_argument("catalog", type=Path)
+    post_first.add_argument(
+        "--max-handles",
+        type=int,
+        default=100,
+        help="bounded distinct-claim budget for this run (default 100)",
+    )
+    post_first.add_argument(
+        "--posts-per-handle",
+        type=int,
+        default=2,
+        help="fallback post candidates per handle (default 2)",
+    )
+    post_first.add_argument(
+        "--max-requests",
+        type=int,
+        default=100,
+        help="bounded request budget for this run (default 100)",
+    )
+    post_first.add_argument(
+        "--refresh",
+        action="store_true",
+        help=(
+            "re-fetch posts whose author a recent fetch already retained"
+            " (ordinary runs skip them so bounded batches advance)"
+        ),
+    )
+    add_json(post_first)
+
     existence = subcommands.add_parser(
         "existence",
         description=(
@@ -108,6 +148,7 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
     from media_catalog.remote_sync.x_enrichment import (
         check_x_handle_existence,
         enrich_x_accounts,
+        recover_x_handle_posts,
         resolve_x_profile_claims,
     )
 
@@ -130,6 +171,15 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
     ):
         if arguments.x_enrich_command == "posts":
             result = enrich_x_accounts(database, client, max_requests=arguments.max_requests)
+        elif arguments.x_enrich_command == "post-first":
+            result = recover_x_handle_posts(
+                database,
+                client,
+                max_handles=arguments.max_handles,
+                posts_per_handle=arguments.posts_per_handle,
+                max_requests=arguments.max_requests,
+                refresh=getattr(arguments, "refresh", False),
+            )
         else:
             result = resolve_x_profile_claims(
                 database,
