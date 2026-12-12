@@ -65,7 +65,50 @@ Rules:
   `_handle_claims` shared with the claims channel, unchanged in
   behavior.  4 new pass tests: recovery+materialization+no-bind,
   renamed-author evidence, join/bound/tombstone-fallback ordering,
-  CLI dispatch.
+  CLI dispatch.  Live first pass (operator-unlocked window, 51
+  requests): **32 handles recovered to stable ids** (31
+  current-handle + 1 renamed-handle evidence — `ideolo` →
+  `81290793` independently agreeing with the rettiwt benchmark), 13
+  tombstone-exhausted, 0 errors, 28 reciprocal-link extractions
+  (fanbox/skeb/pixiv profiles) ready for the discovery scan.
+
+- **Rettiwt guest mode as the claims second source (bead
+  `data-processing-53v`, operator findings A2)** — `catalog x-enrich
+  claims --source rettiwt`: the npm `rettiwt-api` guest CLI (pinned
+  7.2.0, subprocess transport, no API key) resolves profile-lookup
+  misses the FxTwitter endpoint cannot see (benchmark: 5 of 9
+  sampled).  Honesty rules are load-bearing and tested: the CLI's
+  silent `undefined` failures raise the RETRYABLE error class — never
+  `ProviderUnavailable`, so a live handle can never be tombstoned by a
+  guest-mode glitch; only a parsed user object with a stable id
+  resolves.  The claims machinery gained `skip_recent_tombstones`
+  (default on): the second source disables it explicitly — the
+  recently-tombstoned handles ARE its population, one source's miss is
+  the other's mandate — while the first source keeps skipping them.
+  Run, request, and raw rows all carry the rettiwt transport identity
+  (`rettiwt-guest-v1`), so provenance distinguishes the second source
+  from the FxTwitter probes it supplements; the client protocol split
+  (`ProfileLookupClient` for claims, `FxClient` for post-fetching
+  passes) keeps the type surface honest.  5 new tests: measured-shape
+  normalization, undefined-is-retryable, transport-failure mapping,
+  tombstoned-population probing with own identity + first-source
+  skip, CLI dispatch with the no-silent-fallback default.
+
+- **Interrupted-run reconciliation (operator findings D)** — `catalog
+  remote-reconcile`: stale `running` remote runs (a process died
+  without recording a finish — killed batches, lock collisions) flip
+  to `failed`/`interrupted` with a diagnostic naming the local
+  interruption; migration `0053` widens the `remote_runs` /
+  `remote_requests` outcome vocabulary with `interrupted` via the
+  CHECK-rebuild idiom.  Runs younger than the staleness threshold
+  (default 1h — sync time budgets are minutes) are left alone: they
+  may belong to a live process; terminal states are never revisited;
+  requests, checkpoints, and raw observations stay exactly as
+  recorded — reconciliation is ledger maintenance, not data repair,
+  and it is idempotent.  Live against the catalog: the 3 stuck rows
+  (x lock-collision residue 4919, the demimond23 ledger-crash 5030,
+  chubb from the killed retry) all reconciled — zero `running` rows
+  remain.  Backup/doctor pins follow migration 0053 (52 → 53).
 
 ### Fixed
 

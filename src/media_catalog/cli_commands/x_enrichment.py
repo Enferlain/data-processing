@@ -75,6 +75,17 @@ def register(commands: argparse._SubParsersAction) -> None:
             " batches advance through the population)"
         ),
     )
+    claims.add_argument(
+        "--source",
+        choices=("fxtwitter", "rettiwt"),
+        default="fxtwitter",
+        help=(
+            "profile-lookup transport: fxtwitter (default) or rettiwt"
+            " guest mode — the measured second source for profile-lookup"
+            " misses; its silent failures record as retryable transient"
+            " errors, never as not-found"
+        ),
+    )
     add_json(claims)
 
     post_first = subcommands.add_parser(
@@ -179,6 +190,22 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 posts_per_handle=arguments.posts_per_handle,
                 max_requests=arguments.max_requests,
                 refresh=getattr(arguments, "refresh", False),
+            )
+        elif getattr(arguments, "source", "fxtwitter") == "rettiwt":
+            from media_catalog.remote_sync.rettiwt import (
+                RETTIWT_ADAPTER_VERSION,
+                RETTIWT_SCHEMA_VERSION,
+                RettiwtGuestClient,
+            )
+
+            result = resolve_x_profile_claims(
+                database,
+                RettiwtGuestClient(),
+                max_claims=arguments.max_claims,
+                refresh=getattr(arguments, "refresh", False),
+                adapter_version=RETTIWT_ADAPTER_VERSION,
+                schema_version=RETTIWT_SCHEMA_VERSION,
+                skip_recent_tombstones=False,
             )
         else:
             result = resolve_x_profile_claims(

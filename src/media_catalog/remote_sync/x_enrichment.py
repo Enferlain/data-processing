@@ -91,16 +91,23 @@ _HANDLE_URL = re.compile(
 )
 
 
-class FxClient(Protocol):
-    """The transport surface the enrichment passes need: the FxTwitter
-    client's own shape, so tests stub it without inheriting it."""
+class ProfileLookupClient(Protocol):
+    """The profile-lookup surface the claims passes need — the FxTwitter
+    client and the rettiwt guest client both implement it, so the claims
+    machinery runs over either transport unchanged."""
 
     last_request_attempts: int
     last_status_codes: list[int | None]
 
-    def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata: ...
-
     def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata: ...
+
+
+class FxClient(ProfileLookupClient, Protocol):
+    """The full transport surface the post-fetching passes need: profile
+    lookups plus post fetches (the FxTwitter client's own shape, so tests
+    stub it without inheriting it)."""
+
+    def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata: ...
 
 
 def _handle_claims(
@@ -137,7 +144,7 @@ def _handle_claims(
     return claims, order
 
 
-def _transport_report(client: FxClient) -> tuple[int, list[int | None]]:
+def _transport_report(client: ProfileLookupClient) -> tuple[int, list[int | None]]:
     """What the last fetch actually did on the wire: its total HTTP
     attempt count (transport retries included) and one status code per
     attempt (None for transport errors).  A request budget counts real
@@ -482,12 +489,15 @@ def enrich_x_accounts(
 
 def resolve_x_profile_claims(
     database: CatalogDatabase,
-    client: FxClient,
+    client: ProfileLookupClient,
     *,
     max_claims: int = _DEFAULT_MAX_CLAIMS,
     minimum_interval_seconds: float = _DEFAULT_MINIMUM_INTERVAL,
     tombstone_cooldown_days: int = 7,
     refresh: bool = False,
+    adapter_version: str = ADAPTER_VERSION,
+    schema_version: str = SCHEMA_VERSION,
+    skip_recent_tombstones: bool = True,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Resolve retained artist-URL handle claims through profile lookup.
@@ -542,9 +552,13 @@ def resolve_x_profile_claims(
     excluded_fresh = 0
     for key in order:
         handle = str(claims[key]["handle"])
-        if _recently_tombstoned(connection, "fetch_account", handle, cutoff):
+        if skip_recent_tombstones and _recently_tombstoned(
+            connection, "fetch_account", handle, cutoff
+        ):
             # A recent user-not-found stays unprobed: the handle is dead
-            # TODAY, and hammering it changes nothing.
+            # TODAY, and hammering it changes nothing.  A second-source
+            # pass disables this — the recently tombstoned handles ARE
+            # its population (one source's miss is the other's mandate).
             excluded_tombstones += 1
             continue
         if not refresh and _recently_resolved(connection, "fetch_account", handle, cutoff):
@@ -577,6 +591,8 @@ def resolve_x_profile_claims(
             handle,
             account_id=None,
             request_budget=max(1, remaining),
+            adapter_version=adapter_version,
+            schema_version=schema_version,
         )
         connection.commit()
         started = now()
@@ -597,6 +613,8 @@ def resolve_x_profile_claims(
                 status="failed",
                 attempts=fetch_attempts,
                 attempt_status_codes=status_codes,
+                raw_adapter_version=adapter_version,
+                raw_schema_version=schema_version,
             )
             connection.commit()
             continue
@@ -615,6 +633,8 @@ def resolve_x_profile_claims(
                 status="failed",
                 attempts=fetch_attempts,
                 attempt_status_codes=status_codes,
+                raw_adapter_version=adapter_version,
+                raw_schema_version=schema_version,
             )
             connection.commit()
             continue
@@ -633,6 +653,8 @@ def resolve_x_profile_claims(
             record_count=1,
             attempts=fetch_attempts,
             attempt_status_codes=status_codes,
+            raw_adapter_version=adapter_version,
+            raw_schema_version=schema_version,
         )
         outcomes["resolved"] += 1
         if _profile_state_known(connection, record):
@@ -1233,6 +1255,8 @@ def _ledger_fetch(
     record_count: int = 0,
     attempts: int = 1,
     attempt_status_codes: list[int | None] | None = None,
+    raw_adapter_version: str = ADAPTER_VERSION,
+    raw_schema_version: str = SCHEMA_VERSION,
 ) -> int | None:
     """Record one completed fetch — every HTTP attempt it consumed, the
     response's raw when the client held one, and the run's finish — in
@@ -1278,6 +1302,8 @@ def _ledger_fetch(
             post_id,
             payload,
             request_id=final_request_id,
+            adapter_version=raw_adapter_version,
+            schema_version=raw_schema_version,
         )
     writer.finish_remote_run(
         run_id,
@@ -1305,6 +1331,8 @@ def _store_raw(
     payload: dict,
     *,
     request_id: int | None = None,
+    adapter_version: str = ADAPTER_VERSION,
+    schema_version: str = SCHEMA_VERSION,
 ) -> int:
     return writer.store_raw(
         RawRecord(
@@ -1313,10 +1341,10 @@ def _store_raw(
             object_kind=object_kind,
             native_id=native_id,
             observed_at=now(),
-            source_schema=SCHEMA_VERSION,
+            source_schema=schema_version,
             platform="x",
-            adapter_version=ADAPTER_VERSION,
-            schema_version=SCHEMA_VERSION,
+            adapter_version=adapter_version,
+            schema_version=schema_version,
         ),
         remote_run_id=run_id,
         remote_request_id=request_id,

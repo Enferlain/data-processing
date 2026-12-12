@@ -107,6 +107,7 @@ REMOTE_OUTCOMES = frozenset(
         "malformed_response",
         "budget_exhausted",
         "local_persistence",
+        "interrupted",
     }
 )
 BUDGET_BOUNDARIES = frozenset({"request", "page", "record", "time"})

@@ -40,6 +40,7 @@ COMMANDS = (
     "timeline",
     "index",
     "backfill",
+    "remote-reconcile",
 )
 
 
@@ -263,6 +264,24 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(backfill)
 
+    reconcile = commands.add_parser(
+        "remote-reconcile",
+        description=(
+            "Mark interrupted remote runs as failed/interrupted: runs still"
+            " 'running' after the staleness threshold died without recording"
+            " a finish (killed batches, lock collisions). Ledger maintenance"
+            " — requests, checkpoints, and raw observations stay untouched"
+        ),
+    )
+    reconcile.add_argument("catalog", type=Path)
+    reconcile.add_argument(
+        "--stale-hours",
+        type=float,
+        default=1.0,
+        help="a 'running' run older than this many hours is interrupted (default 1)",
+    )
+    add_json(reconcile)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     catalog_label = public_path(arguments.catalog)
@@ -284,6 +303,14 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                     raw_observation_ids=arguments.raw_id,
                     clock=utc_now,
                 ),
+            }
+    if arguments.command == "remote-reconcile":
+        from media_catalog.remote_sync.reconcile import reconcile_interrupted_runs
+
+        with CatalogDatabase(arguments.catalog) as database:
+            return {
+                "catalog": catalog_label,
+                **reconcile_interrupted_runs(database, stale_hours=arguments.stale_hours),
             }
     if arguments.command == "backfill":
         from media_catalog.imports.backfill import backfill_x_account_profiles

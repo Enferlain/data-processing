@@ -60,16 +60,23 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
     **never treat that as not-found**; it is an unclassified failure
     needing retry semantics before any acquisition pass counts it.
 - **Candidate solution**: rettiwt guest as the measured second source
-  (guest auth, no key), with the post-first join as the zero-cost prefix
-  for its 44 handles; a `FETCH_ACCOUNT`-shaped acquisition op follows the
-  same design as `check_existence` (own adapter identity, migration
-  0053+).  Nothing binds or confirms automatically.
-- **Implemented (2026-12-12)**: the post-first path is shipped as
-  `catalog x-enrich post-first` — bounded, ledger-recorded, resumable,
-  with the renamed-author honesty rule and no-bind guarantee tested.
-  Awaiting operator authorization for the live run (FxTwitter post
-  fetches, public); rettiwt second-source op design is ready to follow
-  the same template.
+  (guest auth, no key), with the post-first join as the zero-cost
+  prefix for its 44 handles.  Nothing binds or confirms automatically.
+- **Implemented + run live (2026-12-12, operator-unlocked window)**:
+  - **Post-first** is shipped as `catalog x-enrich post-first` and ran
+    its first live pass: 51 requests over 45 eligible handles —
+    **32 stable ids recovered** (31 current-handle + 1 renamed-handle
+    evidence; `ideolo` → `81290793` agrees with the rettiwt benchmark
+    independently), 13 tombstone-exhausted, 0 errors, 28 reciprocal
+    links extracted (fanbox/skeb/pixiv) as discovery evidence.
+  - **Rettiwt** is shipped as `catalog x-enrich claims --source
+    rettiwt` (pinned `rettiwt-api@7.2.0` subprocess, `rettiwt-guest-v1`
+    transport identity, no migration needed — `fetch_account` already
+    in x's op set).  Honesty rules tested: silent `undefined` failures
+    are retryable, NEVER tombstones; `skip_recent_tombstones=False`
+    makes the tombstoned population the second source's explicit
+    mandate.  Next: a bounded live batch over the ~151 remaining
+    miss handles.
 
 ### 3. The 42 error-exhausted x-post accounts — RESOLVED as a code bug
 
@@ -180,9 +187,10 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
   ledger is honest either way); (b) one targeted bounded pass over the
   340 unswept originals (~680 requests at 2 pages/name); (c) raise
   `--discover-names` — rejected: the ranking keeps churning, so this
-  re-authorizes scope on every run.  A margin pass over the current
-  top-1,249's unswept entries is already running (300-request bound).
+  re-authorizes scope on every run.  The margin pass over the current
+  top-1,249's unswept entries completed (45 names, 84 requests, zero
+  failures): the authorized top-1,249 is fully covered at the 2-page
+  bound.
   **DECIDED (operator, 2026-12-12): declare the population final.**  The
-  authorized top-1,249 is fully covered at the 2-page bound; the 340 stay
-  a recorded, queryable gap (resumable per-name anytime) — no targeted
-  pass, no limit raise.
+  340 displaced originals stay a recorded, queryable gap (resumable
+  per-name anytime) — no targeted pass, no limit raise.
