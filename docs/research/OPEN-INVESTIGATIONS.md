@@ -75,8 +75,16 @@ signal), 95,799 new to the catalog (phase-4 harvest candidates).
     in x's op set).  Honesty rules tested: silent `undefined` failures
     are retryable, NEVER tombstones; `skip_recent_tombstones=False`
     makes the tombstoned population the second source's explicit
-    mandate.  Next: a bounded live batch over the ~151 remaining
-    miss handles.
+    mandate.  Live measurement (2 batches, 17 lookups): **2 stable ids
+    recovered** (`RMNRTE` → `968292943588200449`, `kitoside`), 15
+    silent-undefined failures honestly recorded as retryable (zero
+    glitch-tombstones; `D_rex_art` among the undefined stays eligible,
+    correctly NOT recorded dead).  Yield ~12% vs the benchmark's 5/9 —
+    rettiwt's per-invocation guest-credential acquisition appears
+    throttled under rapid sequential calls (a 2-minute pause did not
+    help).  The 299 remaining eligible handles stay resumable;
+    space lookouts widely or investigate credential reuse before
+    scaling.
 
 ### 3. The 42 error-exhausted x-post accounts — RESOLVED as a code bug
 
