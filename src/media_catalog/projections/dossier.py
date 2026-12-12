@@ -451,7 +451,14 @@ def _load_scratch(
     tag_ids: list[int],
 ) -> None:
     """TEMP scratch tables for the artist's posts and works (connection-local;
-    never catalog rows), so downstream sections stay single bounded queries."""
+    never catalog rows), so downstream sections stay single bounded queries.
+
+    The scratch writes open an implicit sqlite3 transaction; it is committed
+    here unless the caller owns one — otherwise a scratch load would leak an
+    open transaction onto the shared connection and the NEXT reviewed
+    decision would fail the nested-transaction guard (live bug from the
+    operator's review pass: every confirm after visiting the dossier)."""
+    caller_owned = connection.in_transaction
     connection.execute(
         "CREATE TEMP TABLE IF NOT EXISTS _dossier_posts (post_id INTEGER PRIMARY KEY)"
     )
@@ -495,6 +502,8 @@ def _load_scratch(
              JOIN media_occurrences mo ON mo.media_occurrence_id = wr.media_occurrence_id
              JOIN _dossier_posts p ON p.post_id = mo.post_id"""
     )
+    if not caller_owned:
+        connection.commit()
 
 
 def _marks(ids: list[int]) -> str:

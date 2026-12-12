@@ -199,7 +199,7 @@ document.addEventListener('keydown', e => {{
       );
     }}
     return;
-  }}
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === '1') submit('same');
   if (e.key === '2') submit('variant');
   if (e.key === '3') submit('different');

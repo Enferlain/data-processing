@@ -474,6 +474,146 @@ def _candidate_id_of(connection: sqlite3.Connection, subject_id: int) -> int:
     )
 
 
+def test_dossier_confirms_claims_of_one_artist_in_place(tmp_path: Path) -> None:
+    """The dossier lists every pending claim of its artist (operator
+    follow-up): a claim the operator knows is correct is confirmable right
+    there through the same reviewed /decide contract, a bind-needed claim
+    links into the queue instead of a button, and the subject pin keeps
+    the dossier on one artist across decisions."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        subject = _seed_entity(connection, "danbooru", "d:1", "dualartist", [])
+        run_id = _seed_discovery_run(connection)
+        account = _seed_account(connection, "x", "900")
+        _seed_snapshot(
+            connection,
+            account,
+            observed_at=NOW,
+            handle="dualartist",
+            display_name="Dual Artist",
+        )
+        resolved = _seed_handle_reference(connection, "dualartist", resolved_account_id=account)
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/dualartist",
+            subject_attribution_id=subject,
+        )
+        clean_obs = _reference_observation(
+            connection,
+            run_id,
+            resolved,
+            link,
+            source_context="attribution.url",
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(
+            connection,
+            subject,
+            target_account_id=account,
+            target_reference_id=resolved,
+            evidence_observations=[(clean_obs, link)],
+        )
+        # A second claim of the same artist on a bare handle an account
+        # demonstrably held historically — confirm cannot land on it yet.
+        holder = _seed_account(connection, "x", "901")
+        _seed_snapshot(connection, holder, observed_at=LATER, handle="dual_handle")
+        bare = _seed_handle_reference(connection, "dual_handle")
+        _obs2, link2 = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/dual_handle",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        bare_obs = _reference_observation(
+            connection,
+            run_id,
+            bare,
+            link2,
+            source_context="attribution.url",
+            observed_at=NOW,
+            subject_attribution_id=subject,
+        )
+        _seed_candidate(
+            connection, subject, target_reference_id=bare, evidence_observations=[(bare_obs, link2)]
+        )
+        # A claim of a different artist — the pin must hold the dossier on
+        # the first artist even while the cursor sits on this one.
+        other_subject = _seed_entity(connection, "danbooru", "d:2", "other_artist", [])
+        dead = _seed_handle_reference(connection, "unrelated_handle")
+        _seed_candidate(connection, other_subject, target_reference_id=dead)
+        connection.commit()
+
+        state = IdentityReviewState(database, _media_root(tmp_path))
+        claims = [
+            (index, proposition)
+            for index, proposition in enumerate(state.queue["propositions"])
+            if proposition["subject"]["entity_id"] == subject
+        ]
+        assert len(claims) == 2
+        confirmable = [entry for entry in claims if entry[1].get("confirmable")]
+        bindable = [entry for entry in claims if not entry[1].get("confirmable")]
+        assert len(confirmable) == 1 and len(bindable) == 1
+        confirm_index, confirm_proposition = confirmable[0]
+        bind_index = bindable[0][0]
+        match_refs = [row["match_ref"] for row in confirm_proposition["candidate_rows"]]
+        refs_map = {str(confirm_index): match_refs}
+
+        page = state.dossier_page()
+        assert page is not None
+        # The confirmable claim carries the reviewed confirm button keyed to
+        # its queue index; the script posts exactly the queue-page payload.
+        assert f'<button class="hot" data-index="{confirm_index}">confirm</button>' in page
+        assert f"var claimRefs = {json.dumps(refs_map)};" in page
+        assert "records the reviewed confirm on this claim only" in page
+        # The bind-needed claim gets no button — the honest block text and a
+        # link into the queue where the reviewed bind is.
+        assert f'<button class="hot" data-index="{bind_index}">confirm</button>' not in page
+        assert f'<a href="/goto?i={bind_index}">review in queue</a>' in page
+        assert "confirmation needs the reviewed bind first" in page
+        # Confirming from the dossier stays on this artist's dossier.
+        assert f'"/dossier?subject={subject}"' in page
+        # The dossier's temp-scratch writes must not leak an open
+        # transaction — the next reviewed decision would fail the
+        # nested-transaction guard (live bug from the operator's pass:
+        # every confirm after visiting the dossier 500'd once).
+        assert not connection.in_transaction
+
+        # The subject pin holds the dossier on one artist even when the
+        # cursor points at another proposition.
+        other = next(
+            index
+            for index, proposition in enumerate(state.queue["propositions"])
+            if proposition["subject"]["entity_id"] != subject
+        )
+        state.cursor = other
+        pinned = state.dossier_page(subject_id=subject)
+        assert pinned is not None
+        assert f"artist dossier · attribution:{subject}" in pinned
+
+        # The dossier button's exact decision path: the same record() call
+        # the queue page's decide() makes.  After it lands, the dossier
+        # re-renders with only the bind-needed claim remaining.
+        result = state.record(
+            confirm_index,
+            "confirm",
+            "known correct from the dossier",
+            expected_match_refs=match_refs,
+        )
+        assert all(row["ok"] for row in result["results"])
+        after = state.dossier_page(subject_id=subject)
+        assert after is not None
+        assert "review in queue" in after
+        assert "data-index=" not in after
+        end = _confirmed_end_state(database.connection)
+        assert [decision for decision, _generation in end["decisions"]] == ["confirmed"]
+        assert subject in [row[1] for row in end["membership"]]
+
+
 def test_stale_decision_is_rejected_and_records_nothing(tmp_path: Path) -> None:
     catalog = _review_catalog(tmp_path)
     with CatalogDatabase(catalog) as database:

@@ -411,7 +411,11 @@ def create_identity_review_handler(state: Any, media_root: Path) -> type[BaseHTT
                 # ordering included, nothing re-sorted.
                 self._send(json.dumps(state.queue).encode(), "application/json")
             elif parsed.path == "/dossier":
-                page = state.dossier_page()
+                # The subject pin keeps the operator on one artist's
+                # dossier across decisions recorded from that page.
+                raw_subject = query.get("subject", [""])[0]
+                subject_id = int(raw_subject) if raw_subject.isdigit() else None
+                page = state.dossier_page(subject_id)
                 if page is None:
                     self._send(b"no current proposition", "text/plain", 404)
                     return

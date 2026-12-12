@@ -16,6 +16,7 @@ routes, separate decision ledgers.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -264,17 +265,36 @@ class IdentityReviewState:
             related=self.related_in_group(proposition),
         )
 
-    def dossier_page(self) -> str | None:
+    def dossier_page(self, subject_id: int | None = None) -> str | None:
         """The composed artist dossier for the current proposition's
-        subject, server-rendered with a link back."""
+        subject, server-rendered with a link back.
+
+        ``subject_id`` pins the dossier to one artist across decisions:
+        a confirm recorded from the dossier redirects back with the
+        subject held, so the operator works one artist's claims in place
+        instead of being bounced to whatever the cursor next points at.
+        A subject with no pending propositions left falls back to the
+        current proposition (its queue work is done)."""
         proposition = self.current()
+        if subject_id is not None:
+            for index, other in enumerate(self.queue["propositions"]):
+                if int(other["subject"]["entity_id"]) == subject_id:
+                    self.cursor = index
+                    proposition = other
+                    break
         if proposition is None:
             return None
         from media_catalog.projections.dossier import build_artist_dossier
 
-        entry = f"attribution:{proposition['subject']['entity_id']}"
+        subject_entity = int(proposition["subject"]["entity_id"])
+        entry = f"attribution:{subject_entity}"
         dossier = build_artist_dossier(self.connection, entry)
-        return render_dossier_page(dossier, entry)
+        pending = [
+            {"queue_index": index, "proposition": other}
+            for index, other in enumerate(self.queue["propositions"])
+            if int(other["subject"]["entity_id"]) == subject_entity
+        ]
+        return render_dossier_page(dossier, entry, pending=pending)
 
     def _artwork_views(self, post_ids: list[int]) -> list[dict[str, str]]:
         """Media-usable artwork views for the given posts — resolved through
@@ -475,6 +495,12 @@ _STYLE = """
  a.back { color: #8ab4f8; text-decoration: underline; }
  .dossier h2 { font-size: 15px; color: #8ab4f8; margin: 16px 16px 4px 16px; }
  .dossier .section { padding: 4px 16px 8px 16px; font-size: 13px; color: #ccc; }
+ .claim-action { padding: 6px 16px; display: flex; gap: 10px; align-items: center; }
+ .claim-action .section { color: #9aa4b2; font-size: 12px; padding: 0; }
+ .claim-action button { font-size: 13px; padding: 6px 14px; }
+ .dossier input#note { margin: 8px 16px; padding: 8px 10px; font-size: 13px;
+                       background: #181818; color: #eee; border: 1px solid #444;
+                       border-radius: 6px; width: calc(100% - 32px); box-sizing: border-box; }
 """
 
 _KEY_HANDLER = """
@@ -560,7 +586,13 @@ function doBind() {{
 }}
 function navigate(delta) {{ window.location.href = (delta > 0 ? '/next' : '/prev') + viewQuery; }}
 document.addEventListener('keydown', function (event) {{
-  if (event.target && event.target.tagName === 'INPUT') return;
+  // Modifier-held keys are never review shortcuts: Ctrl+C must stay copy,
+  // and Ctrl+X/D must not confirm/reject under an operator's terminal
+  // reflexes.  Typed text in any editable field is the operator's, too.
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  var tag = event.target && event.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (event.target && event.target.isContentEditable) return;
   if (event.key === 'j') navigate(1);
   else if (event.key === 'k') navigate(-1);
   else if (event.key === 'c') decide('confirm');
@@ -1180,7 +1212,6 @@ def render_identity_page(
     group_label = group["label"] if group else proposition["subject"]["label"]
     group_count = group["proposition_count"] if group else 1
     match_refs = [row["match_ref"] for row in proposition["candidate_rows"]]
-    import json
 
     target = proposition["target"]
     bindable = (
@@ -1298,9 +1329,14 @@ def render_identity_queue_empty(
 </body></html>"""
 
 
-def render_dossier_page(dossier: dict[str, Any], entry: str) -> str:
+def render_dossier_page(
+    dossier: dict[str, Any], entry: str, *, pending: list[dict[str, Any]] | None = None
+) -> str:
     """The composed artist dossier rendered in the app's style with a link
-    back to the current proposition."""
+    back to the current proposition — plus the artist's pending claims with
+    the operator's confirm affordance (operator follow-up: claims the
+    operator knows are correct must be confirmable from the identity view,
+    not only from the queue's one-proposition-at-a-time page)."""
 
     def section_rows(items: list[Any]) -> str:
         if not items:
@@ -1331,5 +1367,116 @@ def render_dossier_page(dossier: dict[str, Any], entry: str) -> str:
         elif isinstance(value, list):
             parts.append(f"<h2>{_esc(key)}</h2>")
             parts.append(section_rows(value))
-    parts.append("</div></body></html>")
+    parts.append("</div>")
+    subject_raw = entry.partition(":")[2]
+    parts.append(
+        f'<div class="dossier">{_dossier_claims_section(pending or [], subject_raw)}</div>'
+    )
+    parts.append("</body></html>")
     return "".join(parts)
+
+
+_DOSSIER_CLAIMS_SCRIPT = """
+<script>
+var inFlight = false;
+var claimRefs = CLAIM_REFS_JSON;
+function confirmClaim(index) {
+  var bar = document.getElementById('status-bar');
+  if (inFlight) return;
+  var refs = claimRefs[index];
+  if (!refs) return;
+  inFlight = true;
+  var note = document.getElementById('note');
+  bar.textContent = 'recording confirm\\u2026';
+  bar.className = 'status-bar success';
+  bar.style.display = 'block';
+  fetch('/decide', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({proposition: index, decision: 'confirm',
+                              match_refs: refs,
+                              note: note ? note.value : null})})
+    .then(async function (response) {
+      if (response.ok) {
+        window.location.href = REDIRECT_URL;
+      } else {
+        inFlight = false;
+        bar.textContent = await response.text();
+        bar.className = 'status-bar error';
+        bar.style.display = 'block';
+      }
+    })
+    .catch(function (error) {
+      inFlight = false;
+      bar.textContent = 'request failed: ' + error;
+      bar.className = 'status-bar error';
+      bar.style.display = 'block';
+    });
+}
+var buttons = document.querySelectorAll('button[data-index]');
+for (var i = 0; i < buttons.length; i++) {
+  buttons[i].addEventListener('click', function () {
+    confirmClaim(parseInt(this.getAttribute('data-index'), 10));
+  });
+}
+</script>
+"""
+
+
+def _dossier_claims_section(pending: list[dict[str, Any]], subject_raw: str) -> str:
+    """This artist's pending claims, each with the action its target shape
+    honestly supports (operator follow-up): a confirmable proposition gets
+    the same reviewed /decide confirm the queue page records; a bare-handle
+    claim names why confirmation cannot land yet and links into the queue
+    where the reviewed bind is.  Nothing here bypasses the review
+    contracts — no shortcut, no auto-confirm."""
+    if not pending:
+        return ""
+    rows: list[str] = []
+    refs_map: dict[str, list[str]] = {}
+    for entry in pending:
+        proposition = entry["proposition"]
+        match_refs = [row["match_ref"] for row in proposition["candidate_rows"]]
+        deferred_badge = (
+            ' <span class="badge temporal">previously deferred</span>'
+            if proposition["deferred"]
+            else ""
+        )
+        row = (
+            '<div class="statement">'
+            f"{_proposition_statement(proposition)}"
+            f' <span class="badge">{_esc(proposition["lane"])}</span>{deferred_badge}'
+            "</div>"
+        )
+        if proposition.get("confirmable", True):
+            # The refs map mirrors the buttons exactly — a queue index is
+            # confirmable from the dossier iff it has an entry here.
+            refs_map[str(entry["queue_index"])] = match_refs
+            row += (
+                '<div class="claim-action">'
+                f'<button class="hot" data-index="{entry["queue_index"]}">confirm</button>'
+                '<span class="section">records the reviewed confirm on this claim only</span>'
+                "</div>"
+            )
+        else:
+            row += (
+                '<div class="claim-action">'
+                f'<a href="/goto?i={entry["queue_index"]}">review in queue</a>'
+                '<span class="section">confirmation needs the reviewed bind first</span>'
+                "</div>"
+            )
+        reason = _confirm_reason(proposition)
+        if reason:
+            row += f'<div class="reason">{_esc(reason)}</div>'
+        rows.append(row)
+    script = _DOSSIER_CLAIMS_SCRIPT.replace("CLAIM_REFS_JSON", json.dumps(refs_map)).replace(
+        "REDIRECT_URL", json.dumps(f"/dossier?subject={subject_raw}")
+    )
+    return (
+        "<h2>pending claims</h2>"
+        '<div class="section">Confirm here records the same reviewed decision as the'
+        " queue page — nothing auto-confirms, and a note can be attached to each"
+        " decision.</div>"
+        + "".join(rows)
+        + '<input type="text" id="note" placeholder="decision note (optional)">'
+        + '<div id="status-bar" class="status-bar" style="display:none;"></div>'
+        + script
+    )

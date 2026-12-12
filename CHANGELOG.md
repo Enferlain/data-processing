@@ -13,6 +13,55 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-12]
+
+### Added
+
+- **Pending claims confirmable from the artist dossier (operator
+  follow-up, bead `data-processing-2bd`)** — the dossier now lists every
+  pending claim of its artist with the action its target shape honestly
+  supports: a confirmable claim carries the same reviewed `/decide`
+  confirm button the queue page records (own optional note), a
+  bind-needed claim shows its honest block reason and a `review in
+  queue` link where the reviewed bind is.  A subject pin
+  (`/dossier?subject=<id>`) holds the dossier on one artist across
+  decisions recorded from it — the operator works an artist's claims in
+  place instead of walking the queue one proposition at a time.
+  Nothing bypasses the review contracts; the refs payload mirrors the
+  buttons exactly, and pins are integration-tested end to end.
+
+- **Open-investigations report (`docs/research/OPEN-INVESTIGATIONS.md`)** —
+  what needs a solution only findable online, each with live-catalog
+  evidence, the online step, and candidate solutions: sankaku
+  transport-cap vs 100-post listing pages (live blocker `demimond23`),
+  a second X profile source for the 196 `live_lookup_miss` claims
+  (195 of 260 tombstones measured LIVE by oEmbed), the 42
+  error-exhausted x-post accounts, gelbooru original-media header
+  policy, deferred model tooling (RDCD export availability, DINOv3-S
+  input contract), and the hand-only `d_rex_too` vs `D_rex_art`
+  question; plus the operator-gated blocks (q71's legacy likes file,
+  the media-harvest bound, stuck-run reconciliation, batch-2 timing).
+
+### Fixed
+
+- **A dossier visit no longer breaks the next confirm (operator-reported
+  live bug, bead `data-processing-2bd`)** — the dossier's TEMP
+  scratch-table writes opened an implicit sqlite transaction nothing
+  committed, so the NEXT `/decide` POST hit the nested-transaction guard
+  and failed with a 500 — the operator could not confirm claims after
+  browsing the dossier, and the error handler's rollback cleared the
+  leak, making the failure intermittent and easy to misread.  The
+  scratch load now commits unless the caller owns the transaction;
+  integration test pins `connection.in_transaction` stays clean.
+
+- **Review shortcuts never fire under modifier keys (operator-reported,
+  bead `data-processing-2bd`)** — `Ctrl+C` stayed copy instead of
+  confirming, and `Ctrl+X`/`Ctrl+D` no longer reject/defer: both the
+  identity-review and pair-labeling keydown handlers now ignore
+  Ctrl/Cmd/Alt-held keys and any editable field (INPUT/TEXTAREA/SELECT,
+  contentEditable).  Verified live in the browser: `Ctrl+C` and typing
+  into the note field record zero decision requests.
+
 ## [2026-12-11]
 
 ### Added
@@ -85,6 +134,7 @@ Rules:
   invariant pins the whole class: **every `AdapterOutcome` value is
   recordable in the run ledger**. Backup/doctor schema-version pins
   follow migration 0052 (51 → 52).
+
 
 ### Changed
 
