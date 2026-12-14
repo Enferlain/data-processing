@@ -33,11 +33,13 @@ from media_catalog.resolution.policy import (
     R3_CURRENT_HANDLE_BIND,
     R4_HISTORICAL_WINDOW,
     R6_CURRENT_PROFILE_ALIAS,
+    R7_CURRENT_PROFILE_RECIPROCAL,
     evaluate_r1,
     evaluate_r2,
     evaluate_r3_bind,
     evaluate_r4,
     evaluate_r6_bind,
+    evaluate_r7_bind,
     materialize_portfolio_overlap,
 )
 
@@ -142,18 +144,25 @@ def run_resolution(
             }
         )
         if not bind_outcome.accepted:
-            # R6 handles the temporally-unresolved shape R3 must reject:
-            # current profile ownership + differing-value alias agreement.
-            r6_outcome = evaluate_r6_bind(connection, service, candidate_id)
-            bind_would.append(
-                {
-                    "rule_id": r6_outcome.rule_id,
-                    "candidate_id": candidate_id,
-                    "accepted": r6_outcome.accepted,
-                    "reason": r6_outcome.reason,
-                    **({"inputs": r6_outcome.inputs} if r6_outcome.accepted else {}),
-                }
-            )
+            # R6/R7 handle the temporally-unresolved shape R3 must
+            # reject: current profile ownership + differing-value alias
+            # agreement (R6), or + reciprocal declaration where no
+            # display value reaches a rung (R7).
+            for fallback in (evaluate_r6_bind, evaluate_r7_bind):
+                fallback_outcome = fallback(connection, service, candidate_id)
+                bind_would.append(
+                    {
+                        "rule_id": fallback_outcome.rule_id,
+                        "candidate_id": candidate_id,
+                        "accepted": fallback_outcome.accepted,
+                        "reason": fallback_outcome.reason,
+                        **(
+                            {"inputs": fallback_outcome.inputs} if fallback_outcome.accepted else {}
+                        ),
+                    }
+                )
+                if fallback_outcome.accepted:
+                    break
 
         confirmed_by: str | None = None
         for rule_id, evaluator in (
@@ -310,6 +319,12 @@ def _build_report(
         },
         R6_CURRENT_PROFILE_ALIAS: {
             "label": "R6 current-profile bind (differing-value alias agreement)",
+            "would_accept": 0,
+            "abstained": 0,
+            "examples": [],
+        },
+        R7_CURRENT_PROFILE_RECIPROCAL: {
+            "label": "R7 current-profile bind (reciprocal declaration)",
             "would_accept": 0,
             "abstained": 0,
             "examples": [],

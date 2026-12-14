@@ -21,7 +21,11 @@ from media_catalog.discovery.support import now
 from media_catalog.lexical import RUNGS, normalize_compact, normalize_nfkc, normalize_separator
 from media_catalog.scoring import score_candidate_evidence
 
-POLICY_VERSION = "resolution-policy-v1"
+# The EVIDENCE FORMAT version, hashed into every evidence row's digest —
+# bumping it re-materializes all rows as duplicates.  It is independent of
+# the rule-policy version (policy.POLICY_VERSION): the materialized row
+# format (kind + components + strength) has not changed since v1.
+EVIDENCE_FORMAT_VERSION = "resolution-policy-v1"
 DETECTOR = "resolution-policy"
 
 _JOIN_TABLE = "attribution_candidate_evidence"
@@ -58,7 +62,7 @@ def _insert_evidence(
             "direction": "subject_to_target",
             "strength": strength,
             "detector": DETECTOR,
-            "detector_version": POLICY_VERSION,
+            "detector_version": EVIDENCE_FORMAT_VERSION,
             "components": components,
         },
         ensure_ascii=False,
@@ -77,7 +81,7 @@ def _insert_evidence(
             evidence_kind,
             strength,
             DETECTOR,
-            POLICY_VERSION,
+            EVIDENCE_FORMAT_VERSION,
             observed_at,
             explanation,
             json.dumps(components, ensure_ascii=False, sort_keys=True),
@@ -286,6 +290,76 @@ def materialize_temporal_windows(
     return materialized
 
 
+def account_reciprocal_reference(
+    connection: sqlite3.Connection, account_id: int, entity_id: int
+) -> sqlite3.Row | None:
+    """The account's retained external links resolving to one of the
+    subject entity's own claimed platform records — the reciprocal
+    declaration.  Shared by the evidence materializer and the policy's
+    reciprocal rules so the two can never drift.  The account side joins
+    through the discovery ledger (``link_observations`` with
+    ``subject_account_id``): the profile-acquisition channel's own link
+    rows carry ``provider-metadata-v1`` canonicalization and never get
+    reference rows, so they cannot resolve.
+
+    SELF-REFERENCE EXCLUSION (the circularity guard for reciprocals): a
+    link resolving to the account's OWN identity — its platform's
+    reference for its native id or its latest observed handle, or any
+    reference already resolved to this account — restates the claim, not
+    the artist.  A squatter's profile satisfies it exactly as well as
+    the artist's, so it is not corroboration.  Only declarations of the
+    artist's OTHER claimed records count (the danbooru artist page, a
+    declared pixiv profile, another platform's handle)."""
+    account = connection.execute(
+        """SELECT a.native_account_id, p.platform_key
+             FROM accounts a JOIN platforms p ON p.platform_id = a.platform_id
+            WHERE a.account_id = ?""",
+        (account_id,),
+    ).fetchone()
+    if account is None:
+        return None
+    latest = connection.execute(
+        """SELECT handle FROM account_snapshots
+            WHERE account_id = ? AND handle IS NOT NULL
+            ORDER BY observed_at DESC, account_snapshot_id DESC LIMIT 1""",
+        (account_id,),
+    ).fetchone()
+    self_identifiers = {str(account["native_account_id"]).casefold()}
+    if latest is not None and latest["handle"]:
+        self_identifiers.add(str(latest["handle"]).casefold())
+    placeholders = ",".join("?" for _ in self_identifiers)
+    return connection.execute(
+        f"""SELECT pr.platform_reference_id, pr.native_identifier, p.platform_key
+             FROM link_observations lo
+             JOIN external_link_references elr
+               ON elr.external_link_id = lo.external_link_id
+             JOIN platform_references pr
+               ON pr.platform_reference_id = elr.platform_reference_id
+             JOIN platforms p ON p.platform_id = pr.platform_id
+            WHERE lo.subject_account_id = ?
+              AND NOT EXISTS (  -- the account's own identity is not a reciprocal
+                    SELECT 1
+                      FROM platform_references self_pr
+                      JOIN platforms self_p ON self_p.platform_id = self_pr.platform_id
+                     WHERE self_pr.platform_reference_id = pr.platform_reference_id
+                       AND (self_pr.resolved_account_id IS NOT NULL
+                            AND self_pr.resolved_account_id = ?
+                            OR (self_p.platform_key = ?
+                                AND lower(self_pr.native_identifier) IN ({placeholders})))
+              )
+              AND EXISTS (
+                    SELECT 1
+                      FROM link_observations subject_lo
+                      JOIN external_link_references subject_elr
+                        ON subject_elr.external_link_id = subject_lo.external_link_id
+                     WHERE subject_lo.subject_attribution_id = ?
+                       AND subject_elr.platform_reference_id = pr.platform_reference_id
+              )
+            LIMIT 1""",
+        (account_id, account_id, str(account["platform_key"]), *self_identifiers, entity_id),
+    ).fetchone()
+
+
 def materialize_reciprocal_links(
     connection: sqlite3.Connection, candidate_ids: list[int]
 ) -> list[dict[str, Any]]:
@@ -316,26 +390,7 @@ def materialize_reciprocal_links(
             continue
         entity_id = int(row["subject_attribution_id"])
         account_id = int(row["target_account_id"])
-        reciprocal = connection.execute(
-            """SELECT pr.platform_reference_id, pr.native_identifier, p.platform_key
-                 FROM link_observations lo
-                 JOIN external_link_references elr
-                   ON elr.external_link_id = lo.external_link_id
-                 JOIN platform_references pr
-                   ON pr.platform_reference_id = elr.platform_reference_id
-                 JOIN platforms p ON p.platform_id = pr.platform_id
-                WHERE lo.subject_account_id = ?
-                  AND EXISTS (
-                        SELECT 1
-                          FROM link_observations subject_lo
-                          JOIN external_link_references subject_elr
-                            ON subject_elr.external_link_id = subject_lo.external_link_id
-                         WHERE subject_lo.subject_attribution_id = ?
-                           AND subject_elr.platform_reference_id = pr.platform_reference_id
-                  )
-                LIMIT 1""",
-            (account_id, entity_id),
-        ).fetchone()
+        reciprocal = account_reciprocal_reference(connection, account_id, entity_id)
         if reciprocal is None:
             continue
         components = {

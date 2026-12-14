@@ -34,7 +34,7 @@ New module, three parts:
 - `policy.py` — rules R1–R5 (see below), each a pure function over (candidate row, evidence rows, context queries) returning `Accept(inputs) | Abstain(reason, detail) | Bind(...)`. Conflict evaluation reuses the same SQL as `_attribution_confirm_conflicts` (factored, not duplicated) plus same-platform-competition and ambiguity checks from the queue projection.
 - `report.py` — dry-run/apply run reports: per-rule counts, abstention reasons, examples with evidence, conflicts.
 
-### D3 — Rule set v2 (`resolution-policy-v2`)
+### D3 — Rule set v4 (`resolution-policy-v4`)
 
 - **R1 declared-link+alias**: `official_link` on candidate AND target account materialized with an observed snapshot AND INDEPENDENT alias agreement (differing value when the candidate's reference restates the claimed handle — the circularity guard) AND no conflicts AND declaration is the entity's latest for that URL family → confirm identity.
 - **R2 reciprocal corroboration**: `reciprocal_link` evidence (target profile links back to the subject's platform record) AND no conflicts → confirm identity. Outranks lexical; does not require alias agreement.
@@ -42,6 +42,8 @@ New module, three parts:
 - **R4 historical claim**: corroboration exists but only outside the claim window → materialize temporal-window evidence, abstain from binding; the claim stays TEMPORALLY UNRESOLVED — never classified as a demonstrated rename, dead account, or squatter (a dead handle is not proof a claim was false).
 - **R5 portfolio overlap**: ≥2 shared md5s (declared provider md5s or file-verified asset md5s — x posts declare none) between entity-attributed works and target-platform posts → evidence only, never standalone acceptance (mirror aggregators make account-level attribution ambiguous).
 - **R6 current-profile bind (v2)**: for a temporally-unresolved claim — exactly one account in history, latest handle == claim, current display name is a DIFFERING value matching a retained entity name at exact/NFKC rung, conflicts gate → bind; retargeted candidates re-evaluate next run. Resolves claims whose observed windows opened after the claim time because platform acquisition is young.
+
+- **R7 current-profile reciprocal bind (v3)**: the temporally-unresolved shape corroborated by a RECIPROCAL declaration instead of a display-name match — the account's retained links (joined through the discovery ledger, the same `account_reciprocal_reference` the R2 materializer uses) resolve to one of the artist's own claimed platform records. Strictly more evidence than R2's confirm (current handle ownership + reciprocal), applied to the bind shape; fires where display names are annotated past rung reach ('name | commissions open'). The v3 application bound 122 claims; the v4 audit showed 97 of them rested on SELF-REFERENTIAL profile links (excluded since — see the retraction note in docs/plans/automated-resolution.md §6); 25 genuine bindings stand.
 
 Regression anchors: murakami_suigun→pixiv 6756759 (R1); butterchalk (R5 as supporting); d-rex (`d_rex_too` alias bridge = R4-recorded; `D_rex_art` must never resolve from the dead-handle claim alone).
 

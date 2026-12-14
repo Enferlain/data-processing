@@ -78,7 +78,7 @@ conservative — abstain on any doubt; machine decisions are recorded with
 policy provenance and are reversible; human decisions outrank machine ones
 deterministically.
 
-### Rule set v2 (`resolution-policy-v2`)
+### Rule set v4 (`resolution-policy-v4`)
 
 **R1 — provider-declared stable profile + alias agreement + no conflicts**
 (auto-confirm identity, account targets):
@@ -151,6 +151,35 @@ account's first observation of the handle — young acquisition history is
 the normal case, not rename evidence.  Effect: bind; the retargeted
 candidate re-evaluates under R1/R2 next run.  Live: 87 of the 235
 temporally-unresolved claims qualify.
+
+**R7 — current profile + reciprocal declaration** (auto-bind,
+handle-reference targets, v3): the same temporally-unresolved shape,
+corroborated by a RECIPROCAL declaration instead of a display-name match
+— the sole current handle holder's retained links resolve to one of the
+artist's own claimed platform records (the same `account_reciprocal_reference`
+join R2's materializer uses, factored so the two cannot drift).  This is
+strictly more evidence than R2's confirm (current ownership + reciprocal),
+applied to the bind shape; it fires where R6 cannot — real artists whose
+display names are annotated past rung reach ('name | commissions open').
+The circularity guard for reciprocals is the v4 self-reference
+exclusion (below): without it, the account's own profile link "corroborates"
+the claim.  Live at v3: 122 of the 148 temporally-unresolved claims
+remaining after the v2 apply — of which 97 were later retracted as
+self-referential.
+
+**Self-referential reciprocal exclusion (v4, the circularity guard for
+R2/R7)**: a link resolving to the account's OWN identity — its
+platform's reference for its native id or latest observed handle, or any
+reference resolved to the account — restates the claim, not the artist:
+a squatter's profile satisfies it exactly as well.  The v2/v3
+applications fired on this shape (156 of 232 R2 confirmations, 97 of 122
+R7 bindings); v4 excludes it in the SHARED query, and the retraction
+pass reverted exactly the unsound subset through policy-authored
+append-only rows (156 confirmations retracted to `pending`, 97 bindings
+released with provenance) while keeping every genuine declaration.  Both
+R2 and R7 now run the LIVE shared query — materialized evidence rows are
+append-only, so a rule that read them could fire on a stale circular row
+the fixed query would no longer produce.
 
 **Conflicts always gate**: same-platform competition, merge conflicts,
 ambiguous corroborating accounts, or multiple entities claiming the same
@@ -251,7 +280,39 @@ without differing-value corroboration) and 51 account-targeted candidates
 awaiting reciprocal or hash evidence (beads `62s`, `xux` for the
 acquisition follow-ups).
 
+The v3 application then added 122 R7 binds + 122 chained R2 confirms;
+the v4 soundness retraction below reverted the self-referential subset
+of both.
+
 The remaining queue is genuinely ambiguous or evidence-starved — exactly
 the population the human-review surface exists for. Routine operation:
 acquisition passes → `catalog resolve run --auto` → review queue for the
 abstentions.
+
+## 6. resolution-policy-v4: soundness retraction (2026-12-14)
+
+Post-application audit of the reciprocal rules found the account-side
+join admitted SELF-REFERENTIAL links: the account's own profile URL on
+its own platform resolves to the very reference the claim asserts, so
+156 of 232 R2 confirmations and 97 of 122 R7 bindings were "corroborated"
+by a restatement of the claim — a shape a squatter's profile satisfies
+exactly as well.  v4 fixes the shared query (self-reference exclusion:
+same-platform native-id/latest-handle matches and references resolved to
+the account never count), switches R2 to the live shared query
+(append-only materialized rows could otherwise keep a stale circular row
+fireable), and retracts exactly the unsound subset through the same
+reviewed machinery that wrote it — policy-authored append-only rows:
+156 confirmations retracted to `pending` (identity components rebuilt
+from remaining confirmed candidates), 97 bindings released (their
+retargeted candidates returned to the reference-targeted shape).
+
+Post-retraction state: **342 policy confirmations stand** (R1 266,
+R2 76 — every one with a genuine cross-platform declaration), **116
+policy bindings stand** (R3 4, R6 87, R7 25); 235 entity memberships
+across 232 identities; **474 pending** (356 handle claims no retained
+account corroborates, 110 account-targeted, 8 without any target); 156
+retraction rows + 97 release rows carry full provenance naming the
+retracted decision.  The retraction was validated mechanically: the
+reclassification used the same fixed query the rules now run, and a v4
+`--auto` run over the result fires nothing new (7e531827d1e145f4) — the
+genuine decisions were never touched.

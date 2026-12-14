@@ -1150,7 +1150,12 @@ def _annotate_policy_resolutions(
              WHERE c.subject_attribution_id IN ({placeholders})
                AND d.decision = 'confirmed'
                AND dp.decision_author = 'policy'
-               AND dp.rule_id IS NOT NULL""",
+               AND dp.rule_id IS NOT NULL
+               AND d.attribution_decision_id = (
+                    SELECT max(d2.attribution_decision_id)
+                      FROM attribution_candidate_decisions d2
+                     WHERE d2.attribution_candidate_id = c.attribution_candidate_id
+               )""",
         tuple(sorted(subjects)),
     ):
         resolved.setdefault(int(row["subject"]), set()).add(str(row["rule"]))

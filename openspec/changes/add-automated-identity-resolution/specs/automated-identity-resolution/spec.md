@@ -55,17 +55,22 @@ The policy SHALL distinguish current handle ownership (the claimed handle is the
 
 ### Requirement: Current profile ownership resolves temporally-unresolved claims with independent corroboration
 
-The policy MAY automatically bind a handle claim whose observed window does not contain the claim time when ALL of the following hold: exactly one account's history shows the claimed handle, that account's latest observed handle equals the claim (current ownership), and its current display name — a DIFFERING value from the claimed handle — matches one of the subject entity's retained names at a conservative lexical rung (exact or NFKC). The differing-value requirement is the circularity guard: a display name that merely restates the claimed handle is not independent corroboration. Conflicts SHALL gate this rule as every other. The observed window remains SUPPORTING evidence — never proof of uninterrupted ownership — and the bind SHALL carry the window, the display name, the matched name, and the rung as provenance.
+The policy MAY automatically bind a handle claim whose observed window does not contain the claim time when ALL of the following hold: exactly one account's history shows the claimed handle, that account's latest observed handle equals the claim (current ownership), and ONE of two independent artist-side corroborations holds — EITHER its current display name (a DIFFERING value from the claimed handle; the circularity guard) matches one of the subject entity's retained names at a conservative lexical rung (exact or NFKC), OR its retained external links resolve to one of the subject entity's own claimed platform records (a reciprocal declaration — the same evidence family the reciprocal identity rule confirms on). SELF-REFERENTIAL LINKS DO NOT COUNT as reciprocal declarations in any rule: a link resolving to the account's own identity — its platform's reference for its native identifier or latest observed handle, or any reference resolved to the account — restates the claim rather than corroborating it, and a squatter's profile satisfies it exactly as well as the artist's. Conflicts SHALL gate this rule as every other. The observed window remains SUPPORTING evidence — never proof of uninterrupted ownership — and the bind SHALL carry the window and the corroboration values (display name, matched name, and rung; or the reciprocal platform and identifier) as provenance.
 
 #### Scenario: Current-profile alias agreement binds a temporally-unresolved claim
 
 - **WHEN** the sole corroborating account currently holds the claimed handle but its observed window opened after the claim time, and the account's current display name differs from the claim and matches a retained entity name at a conservative rung
 - **THEN** the policy binds the reference through the existing binding machinery with decision author `policy`, the retargeted candidate re-evaluates under the identity rules on the next run, and the provenance names the display name, matched name, rung, and window
 
-#### Scenario: A restating display name never binds
+#### Scenario: A restating display name never binds alone
 
-- **WHEN** the current display name is absent or merely restates the claimed handle
+- **WHEN** the current display name is absent or merely restates the claimed handle, and no reciprocal declaration exists
 - **THEN** the policy abstains and the claim remains in the temporally-unresolved review band
+
+#### Scenario: A reciprocal declaration binds where the display name cannot
+
+- **WHEN** the sole corroborating account currently holds the claimed handle, its display name merely restates the claim or is annotated past conservative rung reach, and its retained links resolve to one of the subject entity's own claimed platform records
+- **THEN** the policy binds the reference with decision author `policy` and the provenance names the reciprocal platform, identifier, and window; the retargeted candidate re-evaluates under the identity rules on the next run
 
 ### Requirement: Machine decisions are recorded with provenance and outranked by operators
 
@@ -92,7 +97,7 @@ The system SHALL materialize machine-consumable evidence rows on candidates from
 
 #### Scenario: Reciprocal link becomes corroboration evidence
 
-- **WHEN** the target account's retained external links contain a reference resolving to the subject entity's own platform record
+- **WHEN** the target account's retained external links contain a reference resolving to the subject entity's own platform record — other than a self-referential link resolving to the account's own identity, which restates the claim rather than corroborating it
 - **THEN** the resolution run records reciprocal-link evidence on the candidate, and the identity rule for reciprocal corroboration may fire when all its other conditions hold
 
 ### Requirement: Resolution runs report a dry-run simulation before application

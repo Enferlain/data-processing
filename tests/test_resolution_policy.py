@@ -39,6 +39,7 @@ from media_catalog.resolution.policy import (
     R3_CURRENT_HANDLE_BIND,
     R4_HISTORICAL_WINDOW,
     R6_CURRENT_PROFILE_ALIAS,
+    R7_CURRENT_PROFILE_RECIPROCAL,
 )
 from media_catalog.resolution.report import run_resolution
 
@@ -172,7 +173,7 @@ def test_r1_resolves_the_murakami_shape(tmp_path: Path) -> None:
                   AND dp.decision_id = d.attribution_decision_id"""
         ).fetchone()
         assert row["decision_author"] == "policy"
-        assert row["policy_version"] == "resolution-policy-v2"
+        assert row["policy_version"] == "resolution-policy-v4"
         assert row["rule_id"] == R1_DECLARED_LINK_ALIAS
         assert json.loads(row["inputs_json"])["observed_value"] == "msuigun"
         # The identity exists and holds both members — downstream works.
@@ -348,6 +349,70 @@ def test_r2_reciprocal_declaration_resolves(tmp_path: Path) -> None:
         applied = run_resolution(database, apply=True, acknowledge_dry_run=dry["report_digest"])
         assert len(applied["applied_confirms"]) == 1
         assert applied["applied_confirms"][0]["rule_id"] == R2_RECIPROCAL_LINK
+
+
+def test_r2_self_referential_profile_link_is_not_corroboration(tmp_path: Path) -> None:
+    """The squatter shape for reciprocals: the artist claims @handle, the
+    account currently holds @handle, and the account's only 'reciprocal'
+    is its own profile URL on its own platform — which resolves to the
+    very reference the claim asserts.  A squatter's profile satisfies it
+    exactly as well as the artist's, so it must not confirm; only the
+    artist's OTHER claimed records (bio/website links to a different
+    platform) count."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:13", "squatter_target_artist", [])
+        account = _seed_account(connection, "x", "980")
+        _seed_snapshot(connection, account, observed_at=NOW, handle="claimed_handle")
+        run_id = _seed_discovery_run(connection)
+        # The artist claims @claimed_handle on x (the claim under evaluation).
+        _claim_obs, claim_link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/claimed_handle",
+            subject_attribution_id=entity,
+        )
+        handle_reference = _seed_handle_reference(connection, "claimed_handle")
+        _reference_observation(
+            connection,
+            run_id,
+            handle_reference,
+            claim_link,
+            source_context="attribution.url",
+            subject_attribution_id=entity,
+        )
+        # The account's ONLY link is its own profile URL: the same external
+        # link row resolving to the same handle reference.
+        connection.execute(
+            """INSERT INTO link_observations
+                   (external_link_id, discovery_run_id, subject_kind, subject_account_id,
+                    source_context, original_url, observed_at, extractor_version,
+                    occurrence_digest)
+               VALUES (?, ?, 'account', ?, 'account.profile', ?, ?, 'catalog-links-v1', ?)""",
+            (
+                claim_link,
+                run_id,
+                account,
+                "https://x.com/claimed_handle",
+                LATER,
+                f"obs-{claim_link}-account.profile",
+            ),
+        )
+        _seed_candidate(
+            connection,
+            entity,
+            target_account_id=account,
+            evidence_observations=[(_claim_obs, claim_link)],
+        )
+        connection.commit()
+
+        dry = run_resolution(database, apply=False)
+        assert dry["rules"][R2_RECIPROCAL_LINK]["would_accept"] == 0
+        assert dry["would_confirm"] == 0
+        # The circular profile link produces no reciprocal evidence at all.
+        assert dry["evidence_materialized"]["reciprocal_link"] == 0
 
 
 def test_r3_binds_current_handle_ownership(tmp_path: Path) -> None:
@@ -866,6 +931,179 @@ def test_r6_leaves_temporal_claims_to_r3(tmp_path: Path) -> None:
         assert report["would_bind"] == 1
 
 
+def test_r7_binds_temporally_unresolved_claim_from_reciprocal(tmp_path: Path) -> None:
+    """Annotated display names ('name | commissions open') leave R6 nothing
+    to corroborate with at rung reach; the account's reciprocal declaration
+    — its retained links resolve to the artist's own claimed record —
+    binds instead, and the retargeted claim confirms under R2 next run."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:11", "commissions_artist", [])
+        account = _seed_account(connection, "x", "992")
+        # Display merely restates the claimed handle: R6 must abstain.
+        _seed_snapshot(
+            connection,
+            account,
+            observed_at=LATER,
+            handle="commissions_art",
+            display_name="commissions_art",
+        )
+        run_id = _seed_discovery_run(connection)
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/commissions_art",
+            subject_attribution_id=entity,
+        )
+        reference = _seed_handle_reference(connection, "commissions_art")
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            subject_attribution_id=entity,
+            observed_at=NOW,
+        )
+        # The artist's danbooru page: claimed by the entity...
+        page_url = "https://danbooru.donmai.us/artists/2002"
+        artist_reference = _seed_artist_reference(connection, page_url)
+        _page_obs, page_link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url=page_url,
+            subject_attribution_id=entity,
+        )
+        _reference_observation(
+            connection,
+            run_id,
+            artist_reference,
+            page_link,
+            source_context="attribution.url",
+            subject_attribution_id=entity,
+        )
+        # ...and linked from the account's profile (the reciprocal half).
+        connection.execute(
+            """INSERT INTO link_observations
+                   (external_link_id, discovery_run_id, subject_kind, subject_account_id,
+                    source_context, original_url, observed_at, extractor_version,
+                    occurrence_digest)
+               VALUES (?, ?, 'account', ?, 'account.profile', ?, ?, 'catalog-links-v1', ?)""",
+            (page_link, run_id, account, page_url, LATER, f"obs-{page_link}-account.profile"),
+        )
+        candidate_id = _seed_candidate(
+            connection,
+            entity,
+            target_reference_id=reference,
+            evidence_observations=[(_obs, link), (_page_obs, page_link)],
+        )
+        connection.commit()
+
+        dry = run_resolution(database, apply=False)
+        assert dry["rules"][R6_CURRENT_PROFILE_ALIAS]["would_accept"] == 0
+        assert dry["rules"][R7_CURRENT_PROFILE_RECIPROCAL]["would_accept"] == 1
+        assert dry["would_bind"] == 1
+        assert dry["would_confirm"] == 0
+
+        applied = run_resolution(database, apply=True, acknowledge_dry_run=dry["report_digest"])
+        assert len(applied["applied_binds"]) == 1
+        binding = connection.execute(
+            """SELECT dp.decision_author, dp.rule_id, dp.inputs_json
+                 FROM handle_binding_decisions d
+                 JOIN decision_provenance dp
+                   ON dp.ledger = 'handle_binding_decisions'
+                  AND dp.decision_id = d.handle_binding_decision_id"""
+        ).fetchone()
+        assert binding["decision_author"] == "policy"
+        assert binding["rule_id"] == R7_CURRENT_PROFILE_RECIPROCAL
+        inputs = json.loads(binding["inputs_json"])
+        assert inputs["claimed_handle"] == "commissions_art"
+        assert inputs["reciprocal_identifier"] == "2002"
+        # The claim retargeted to the account; the next run materializes the
+        # reciprocal evidence on the account-targeted shape and R2 confirms.
+        assert (
+            connection.execute(
+                "SELECT target_account_id FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()[0]
+            == account
+        )
+        after = run_resolution(database, apply=False)
+        assert after["rules"][R2_RECIPROCAL_LINK]["would_accept"] == 1
+        assert after["would_confirm"] == 1
+
+
+def test_r7_without_reciprocal_abstains(tmp_path: Path) -> None:
+    """Current ownership alone binds nothing: without a reciprocal
+    declaration a restating display name is not corroboration — and the
+    account's OWN profile URL (a self-referential link resolving to the
+    claimed handle) is not one either: a squatter's profile satisfies it
+    exactly as well."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:12", "bare_artist", [])
+        account = _seed_account(connection, "x", "993")
+        _seed_snapshot(
+            connection,
+            account,
+            observed_at=LATER,
+            handle="bare_handle",
+            display_name="bare_handle",
+        )
+        run_id = _seed_discovery_run(connection)
+        _obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/bare_handle",
+            subject_attribution_id=entity,
+        )
+        reference = _seed_handle_reference(connection, "bare_handle")
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            subject_attribution_id=entity,
+            observed_at=NOW,
+        )
+        # The account's own profile URL: a self-referential 'reciprocal'
+        # that resolves to the very reference the claim asserts.
+        connection.execute(
+            """INSERT INTO link_observations
+                   (external_link_id, discovery_run_id, subject_kind, subject_account_id,
+                    source_context, original_url, observed_at, extractor_version,
+                    occurrence_digest)
+               VALUES (?, ?, 'account', ?, 'account.profile', ?, ?, 'catalog-links-v1', ?)""",
+            (
+                link,
+                run_id,
+                account,
+                "https://x.com/bare_handle",
+                LATER,
+                f"obs-{link}-account.profile",
+            ),
+        )
+        _seed_candidate(
+            connection, entity, target_reference_id=reference, evidence_observations=[(_obs, link)]
+        )
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        assert report["would_bind"] == 0
+        assert report["rules"][R6_CURRENT_PROFILE_ALIAS]["abstained"] >= 1
+        assert report["rules"][R7_CURRENT_PROFILE_RECIPROCAL]["abstained"] >= 1
+        assert (
+            connection.execute("SELECT count(*) FROM handle_binding_decisions").fetchone()[0] == 0
+        )
+
+
 def test_operator_reversal_outranks_the_policy(tmp_path: Path) -> None:
     """An operator decision on a policy-confirmed candidate rebuilds the
     identity component; the machine decision row remains as history."""
@@ -1020,7 +1258,7 @@ def test_resolution_cli_dispatch(monkeypatch, tmp_path: Path, capsys) -> None:
     def fake_run(_database, **kwargs):
         calls.append(kwargs)
         return {
-            "policy_version": "resolution-policy-v2",
+            "policy_version": "resolution-policy-v4",
             "mode": "apply" if kwargs.get("apply") else "dry-run",
             "report_digest": "abc123",
         }

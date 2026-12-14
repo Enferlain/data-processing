@@ -1,4 +1,4 @@
-"""The automated identity-resolution policy (`resolution-policy-v2`).
+"""The automated identity-resolution policy (`resolution-policy-v4`).
 
 Conservative, explainable acceptance rules over evidence COMBINATIONS —
 never bare score thresholds.  Every rule names the inputs it consumed; the
@@ -25,6 +25,11 @@ Rules (see docs/plans/automated-resolution.md §3 and the change's spec):
   conservative rung → bind.  Resolves temporally-unresolved claims
   (thin acquisition history) from current-profile evidence; the claim
   time may predate the observed window.
+- R7 current_profile_reciprocal — the same temporally-unresolved shape,
+  corroborated by a RECIPROCAL declaration instead of a display-name
+  match: the account's retained links resolve to one of the artist's own
+  claimed platform records (the evidence family R2 confirms on).  Fires
+  where R6 cannot — annotated display names past rung reach.
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ from media_catalog.lexical import RUNGS, strongest_rung
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.resolution import evidence as evidence_module
 
-POLICY_VERSION = "resolution-policy-v2"
+POLICY_VERSION = "resolution-policy-v4"
 
 R1_DECLARED_LINK_ALIAS = "R1_declared_link_alias"
 R2_RECIPROCAL_LINK = "R2_reciprocal_link"
@@ -47,6 +52,7 @@ R3_CURRENT_HANDLE_BIND = "R3_current_handle_bind"
 R4_HISTORICAL_WINDOW = "R4_historical_window"
 R5_PORTFOLIO_OVERLAP = "R5_portfolio_overlap"
 R6_CURRENT_PROFILE_ALIAS = "R6_current_profile_alias"
+R7_CURRENT_PROFILE_RECIPROCAL = "R7_current_profile_reciprocal"
 
 
 @dataclass(slots=True)
@@ -226,7 +232,10 @@ def evaluate_r2(
 ) -> RuleOutcome:
     """R2: reciprocal declaration — the target profile links back to the
     subject's own platform record — + no conflicts.  Outranks lexical
-    agreement; does not require it."""
+    agreement; does not require it.  The decision runs the SHARED live
+    reciprocal query (self-referential links excluded): materialized
+    evidence rows are append-only, so a rule that read them could fire on
+    a stale circular row the fixed query would no longer produce."""
     row = connection.execute(
         """SELECT subject_attribution_id, target_account_id
              FROM attribution_match_candidates
@@ -236,10 +245,16 @@ def evaluate_r2(
     if row is None or row["target_account_id"] is None:
         return RuleOutcome(R2_RECIPROCAL_LINK, candidate_id, False, "no stable account target")
     account_id = int(row["target_account_id"])
-    evidence = _candidate_evidence(connection, candidate_id)
-    reciprocal = evidence.get("reciprocal_link") or []
-    if not reciprocal:
-        return RuleOutcome(R2_RECIPROCAL_LINK, candidate_id, False, "no reciprocal link evidence")
+    reciprocal = evidence_module.account_reciprocal_reference(
+        connection, account_id, int(row["subject_attribution_id"])
+    )
+    if reciprocal is None:
+        return RuleOutcome(
+            R2_RECIPROCAL_LINK,
+            candidate_id,
+            False,
+            "no reciprocal declaration (self-referential links do not count)",
+        )
     conflicts = service.evaluation_conflicts(candidate_id)
     if conflicts:
         return RuleOutcome(
@@ -256,11 +271,10 @@ def evaluate_r2(
             False,
             "same-platform competition for the target account",
         )
-    components = reciprocal[0]["components"]
     inputs = {
-        "reciprocal_evidence": reciprocal[0]["evidence_id"],
-        "reciprocal_platform": components.get("platform"),
-        "reciprocal_identifier": components.get("native_identifier"),
+        "reciprocal_platform": str(reciprocal["platform_key"]),
+        "reciprocal_identifier": str(reciprocal["native_identifier"]),
+        "reciprocal_reference": int(reciprocal["platform_reference_id"]),
         "subject_entity": int(row["subject_attribution_id"]),
         "target_account": account_id,
     }
@@ -420,17 +434,16 @@ def _entity_retained_names(connection: sqlite3.Connection, entity_id: int) -> li
     ]
 
 
-def evaluate_r6_bind(
-    connection: sqlite3.Connection,
-    service: MatchReviewService,
-    candidate_id: int,
-) -> RuleOutcome:
-    """R6: bind a temporally-unresolved handle claim from CURRENT profile
-    ownership plus INDEPENDENT artist-side corroboration — the rule that
-    resolves claims without historical snapshots.  The observed handle
-    window is SUPPORTING evidence, never proof of uninterrupted
-    ownership: the claim time may predate the account's first observation
-    of the handle simply because platform acquisition is young."""
+def _unresolved_claim_current_owner(
+    connection: sqlite3.Connection, candidate_id: int, rule_id: str
+) -> RuleOutcome | dict[str, Any]:
+    """Shared bind-rule preconditions (R6/R7): the candidate is an
+    unbound handle-reference claim whose SOLE corroborating account
+    currently holds the claimed handle, with the claim time OUTSIDE the
+    observed window (the temporally-unresolved shape R3 must reject —
+    young acquisition history, not rename evidence).  Returns the
+    abstain RuleOutcome at the first failed gate, else the common input
+    fields as a dict."""
     row = connection.execute(
         """SELECT subject_attribution_id, target_reference_id, target_account_id
              FROM attribution_match_candidates
@@ -438,25 +451,23 @@ def evaluate_r6_bind(
         (candidate_id,),
     ).fetchone()
     if row is None or row["target_reference_id"] is None:
-        return RuleOutcome(R6_CURRENT_PROFILE_ALIAS, candidate_id, False, "not a handle reference")
+        return RuleOutcome(rule_id, candidate_id, False, "not a handle reference")
     if row["target_account_id"] is not None:
-        return RuleOutcome(R6_CURRENT_PROFILE_ALIAS, candidate_id, False, "already retargeted")
+        return RuleOutcome(rule_id, candidate_id, False, "already retargeted")
     reference_id = int(row["target_reference_id"])
     resolved = connection.execute(
         "SELECT resolved_account_id FROM platform_references WHERE platform_reference_id = ?",
         (reference_id,),
     ).fetchone()
     if resolved is not None and resolved[0] is not None:
-        return RuleOutcome(R6_CURRENT_PROFILE_ALIAS, candidate_id, False, "reference already bound")
+        return RuleOutcome(rule_id, candidate_id, False, "reference already bound")
     corroboration = reference_corroboration(connection, reference_id)
     candidates = list(corroboration.get("candidates") or [])
     if not candidates:
-        return RuleOutcome(
-            R6_CURRENT_PROFILE_ALIAS, candidate_id, False, "no account history shows the handle"
-        )
+        return RuleOutcome(rule_id, candidate_id, False, "no account history shows the handle")
     if len(candidates) != 1:
         return RuleOutcome(
-            R6_CURRENT_PROFILE_ALIAS,
+            rule_id,
             candidate_id,
             False,
             f"ambiguous: {len(candidates)} accounts' history shows the handle",
@@ -464,9 +475,9 @@ def evaluate_r6_bind(
     sole = candidates[0]
     if sole.get("corroboration") == "temporal":
         # The claim time falls inside the observed window — that is R3's
-        # shape; R6 is only for the temporally-unresolved claims.
+        # shape; these rules handle only the temporally-unresolved claims.
         return RuleOutcome(
-            R6_CURRENT_PROFILE_ALIAS,
+            rule_id,
             candidate_id,
             False,
             "claim time falls inside the observed window — R3's shape",
@@ -478,19 +489,49 @@ def evaluate_r6_bind(
         (reference_id,),
     ).fetchone()
     if snapshot is None or claimed is None or not snapshot["handle"] or not claimed[0]:
-        return RuleOutcome(
-            R6_CURRENT_PROFILE_ALIAS, candidate_id, False, "no latest observed handle"
-        )
+        return RuleOutcome(rule_id, candidate_id, False, "no latest observed handle")
     if str(claimed[0]).casefold() != str(snapshot["handle"]).casefold():
         return RuleOutcome(
-            R6_CURRENT_PROFILE_ALIAS,
+            rule_id,
             candidate_id,
             False,
             "claimed handle is not the account's latest observed handle"
             f" (claimed {claimed[0]!r}, latest {snapshot['handle']!r})",
         )
-    display = str(snapshot["display_name"] or "")
-    if not display or display.casefold() == str(claimed[0]).casefold():
+    return {
+        "platform_reference_id": reference_id,
+        "account_id": account_id,
+        "claimed_handle": str(claimed[0]),
+        "latest_handle": str(snapshot["handle"]),
+        "first_observed_at": sole.get("first_observed_at"),
+        "last_observed_at": sole.get("last_observed_at"),
+        "classification": str(corroboration.get("classification")),
+        "subject_entity": int(row["subject_attribution_id"]),
+    }
+
+
+def evaluate_r6_bind(
+    connection: sqlite3.Connection,
+    service: MatchReviewService,
+    candidate_id: int,
+) -> RuleOutcome:
+    """R6: bind a temporally-unresolved handle claim from CURRENT profile
+    ownership plus INDEPENDENT artist-side corroboration — the rule that
+    resolves claims without historical snapshots.  The observed handle
+    window is SUPPORTING evidence, never proof of uninterrupted
+    ownership: the claim time may predate the account's first observation
+    of the handle simply because platform acquisition is young."""
+    precondition = _unresolved_claim_current_owner(
+        connection, candidate_id, R6_CURRENT_PROFILE_ALIAS
+    )
+    if isinstance(precondition, RuleOutcome):
+        return precondition
+    inputs: dict[str, Any] = precondition
+    account_id = int(inputs["account_id"])
+    claimed_handle = str(inputs["claimed_handle"])
+    snapshot = _materialized_with_snapshot(connection, account_id)
+    display = str(snapshot["display_name"] or "") if snapshot is not None else ""
+    if not display or display.casefold() == claimed_handle.casefold():
         # The circularity guard: handle restatements are not independent
         # corroboration; a squatter showing the bare handle proves nothing.
         return RuleOutcome(
@@ -500,7 +541,7 @@ def evaluate_r6_bind(
             "no differing-value corroboration on the current profile",
         )
     best: tuple[int, str] | None = None
-    for name in _entity_retained_names(connection, int(row["subject_attribution_id"])):
+    for name in _entity_retained_names(connection, int(inputs["subject_entity"])):
         rung = strongest_rung(display, name)
         if rung is None:
             continue
@@ -531,23 +572,81 @@ def evaluate_r6_bind(
             False,
             "same-platform competition for the target account",
         )
-    inputs = {
-        "platform_reference_id": reference_id,
-        "account_id": account_id,
-        "claimed_handle": str(claimed[0]),
-        "latest_handle": str(snapshot["handle"]),
-        "display_name": display,
-        "matched_name": best[1],
-        "alias_rung": RUNGS[best[0]],
-        "first_observed_at": sole.get("first_observed_at"),
-        "last_observed_at": sole.get("last_observed_at"),
-        "classification": str(corroboration.get("classification")),
-    }
+    inputs.update(
+        {
+            "display_name": display,
+            "matched_name": best[1],
+            "alias_rung": RUNGS[best[0]],
+        }
+    )
     return RuleOutcome(
         R6_CURRENT_PROFILE_ALIAS,
         candidate_id,
         True,
         "current profile ownership + differing-value alias agreement"
+        " (temporally unresolved claim; window is supporting evidence)",
+        inputs,
+    )
+
+
+def evaluate_r7_bind(
+    connection: sqlite3.Connection,
+    service: MatchReviewService,
+    candidate_id: int,
+) -> RuleOutcome:
+    """R7: bind a temporally-unresolved handle claim from CURRENT profile
+    ownership plus RECIPROCAL declaration — the account's retained links
+    resolve to one of the artist's own claimed platform records.  The same
+    evidence family R2 confirms identity on (R2 requires the reciprocal
+    declaration alone; this rule adds current handle ownership), applied to
+    the bind shape.  Fires where R6 cannot: real artists whose display
+    names are annotated past lexical rung reach ('name | commissions
+    open') — the reciprocal link is the artist-side corroboration."""
+    precondition = _unresolved_claim_current_owner(
+        connection, candidate_id, R7_CURRENT_PROFILE_RECIPROCAL
+    )
+    if isinstance(precondition, RuleOutcome):
+        return precondition
+    inputs: dict[str, Any] = precondition
+    account_id = int(inputs["account_id"])
+    reciprocal = evidence_module.account_reciprocal_reference(
+        connection, account_id, int(inputs["subject_entity"])
+    )
+    if reciprocal is None:
+        return RuleOutcome(
+            R7_CURRENT_PROFILE_RECIPROCAL,
+            candidate_id,
+            False,
+            "no reciprocal declaration from the current handle holder",
+        )
+    conflicts = service.evaluation_conflicts(candidate_id)
+    if conflicts:
+        return RuleOutcome(
+            R7_CURRENT_PROFILE_RECIPROCAL,
+            candidate_id,
+            False,
+            "conflicts: " + "; ".join(kind for kind, _ in conflicts),
+            {"conflicts": [kind for kind, _ in conflicts]},
+        )
+    if _same_platform_competition(connection, candidate_id, account_id):
+        return RuleOutcome(
+            R7_CURRENT_PROFILE_RECIPROCAL,
+            candidate_id,
+            False,
+            "same-platform competition for the target account",
+        )
+    inputs.update(
+        {
+            "reciprocal_platform": str(reciprocal["platform_key"]),
+            "reciprocal_identifier": str(reciprocal["native_identifier"]),
+            "reciprocal_reference": int(reciprocal["platform_reference_id"]),
+        }
+    )
+    return RuleOutcome(
+        R7_CURRENT_PROFILE_RECIPROCAL,
+        candidate_id,
+        True,
+        "current profile ownership + reciprocal declaration"
         " (temporally unresolved claim; window is supporting evidence)",
         inputs,
     )

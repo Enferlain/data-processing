@@ -107,9 +107,14 @@ its own; the review queue stays for what it abstains on. One pass materializes m
 evidence (alias agreement between acquired profile metadata and retained names, temporal
 handle-window classifications, reciprocal links, portfolio md5 overlap) and evaluates conservative
 rules: R1 declared link + independent alias agreement + no conflicts → confirm; R2 reciprocal
-declaration → confirm; R3 current handle ownership with the claim inside the observed window → bind;
+declaration → confirm (self-referential profile links never count: a link resolving to the
+account's own identity restates the claim, and a squatter satisfies it as well as the artist);
+R3 current handle ownership with the claim inside the observed window → bind;
 R4 historical claims stay temporally unresolved (never classified); R5 portfolio overlap is
-evidence only. Conflicts always gate.
+evidence only; R6 current-profile bind — the sole current handle holder's display name matches a
+retained artist name — and R7 current-profile reciprocal — the current holder's links resolve to
+the artist's own claimed record — bind temporally-unresolved claims (acquisition history too
+young for a window). Conflicts always gate.
 
 ```bash
 # Simulate: reports per-rule resolutions with evidence, writes no decisions

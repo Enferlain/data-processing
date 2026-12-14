@@ -738,11 +738,19 @@ class MatchReviewService:
         }
 
     def release_handle_reference(
-        self, reference_id: int, *, note: str | None = None
+        self,
+        reference_id: int,
+        *,
+        note: str | None = None,
+        decision_author: str = "operator",
+        policy_version: str | None = None,
+        rule_id: str | None = None,
+        inputs: dict[str, Any] | None = None,
     ) -> dict[str, object]:
         """Reverse a handle binding's live state; the decision ledger stays
         append-only.  Confirmed candidates keep their own decisions and
         membership — their reversal goes through candidate review."""
+        _validate_decision_author(decision_author)
         reference = self.connection.execute(
             """SELECT * FROM platform_references WHERE platform_reference_id = ?""",
             (reference_id,),
@@ -769,6 +777,15 @@ class MatchReviewService:
                 (reference_id, account_id, note, timestamp),
             )
             decision_id = int(cursor.lastrowid)
+            _record_decision_provenance(
+                self.connection,
+                "handle_binding_decisions",
+                decision_id,
+                decision_author,
+                policy_version,
+                rule_id,
+                _serialize_decision_inputs(inputs) if decision_author == "policy" else None,
+            )
             self.connection.execute(
                 """UPDATE platform_references SET resolved_account_id = NULL
                     WHERE platform_reference_id = ?""",

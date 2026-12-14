@@ -49,6 +49,18 @@ Rules:
   showed, 3 restating display names.  4 new tests (R5 verified-md5, R6
   bind/circularity/R3-exclusivity).
 
+- **`resolution-policy-v3`: R7 — current-profile + reciprocal-declaration
+  bind** — the rule the operator's follow-up asked for: a
+  temporally-unresolved claim (observed window opened after the claim —
+  young acquisition history) binds when the sole current handle holder's
+  retained links resolve to one of the artist's own claimed platform
+  records, corroborated without historical snapshots and without display
+  names (annotated past rung reach: 'name | commissions open').  The
+  reciprocal lookup is factored into ONE shared query
+  (`account_reciprocal_reference`) used by the evidence materializer and
+  both reciprocal rules; `release_handle_reference` gained policy
+  provenance kwargs.  2 new tests (reciprocal bind + abstention).
+
 - **Integrated workflow mode for identity resolution — `catalog resolve
   run --auto`** — one run evaluates the policy and applies its accepted
   decisions without the per-batch dry-run acknowledgement.  The
@@ -60,6 +72,31 @@ Rules:
   provenance, conflict gates, bounding, and idempotence are identical in
   all apply modes.  Spec delta and operator guide updated; CLI dispatch
   and functional tests cover the new mode.
+
+### Fixed
+
+- **`resolution-policy-v4`: self-referential reciprocal links excluded,
+  unsound decisions retracted with provenance** — the post-application
+  audit of the v2/v3 reciprocal rules found the account-side join
+  admitted the account's OWN profile URL (same platform, resolving to
+  the claimed handle or a reference bound to the account): a restatement
+  of the claim, not artist-side corroboration — a squatter's profile
+  satisfies it exactly as well.  156 of 232 R2 confirmations and 97 of
+  122 R7 bindings rested on it.  v4 excludes self-references in the
+  shared query, R2 now runs the live query (append-only materialized
+  rows could keep a stale circular row fireable), and the retraction
+  pass reverted exactly the unsound subset through the same reviewed
+  machinery that wrote it: 156 confirmations retracted to `pending`
+  (components rebuilt), 97 bindings released (claims returned to their
+  reference-targeted shape) — every retraction row carries author
+  `policy`, rule id, and the retracted decision id, and the genuine
+  76 R2 confirms + 25 R7 binds were never touched.  A v4 run over the
+  result is a clean fixpoint.  Post-retraction standing state: 342
+  policy confirmations (R1 266, R2 76), 116 policy bindings (R3 4,
+  R6 87, R7 25), 235 entity memberships across 232 identities, 474
+  pending; review-queue sibling annotations now read only the LATEST
+  decision per candidate.  Squatter-shape regression tests cover R2 and
+  R7 (a self-referential profile link corroborates nothing).
 
 ### Changed
 
