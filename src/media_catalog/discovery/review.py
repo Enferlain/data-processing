@@ -1,10 +1,53 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from media_catalog.discovery.support import now, parse_match_ref
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.records import validate_review_state
+
+DECISION_AUTHORS = frozenset({"operator", "policy"})
+
+
+def _validate_decision_author(author: str) -> str:
+    if author not in DECISION_AUTHORS:
+        raise ValueError(f"unsupported decision author: {author}")
+    return author
+
+
+def _serialize_decision_inputs(inputs: dict[str, Any] | None) -> str | None:
+    """Snapshot the evidence a policy decision consumed (its ids and the
+    observed input values), bounded to the provenance row's inputs_json."""
+    if not inputs:
+        return None
+    return json.dumps(inputs, ensure_ascii=False, sort_keys=True, default=str)[:20000]
+
+
+def _record_decision_provenance(
+    connection: Any,
+    ledger: str,
+    decision_id: int,
+    decision_author: str,
+    policy_version: str | None,
+    rule_id: str | None,
+    inputs_json: str | None,
+) -> None:
+    """Append the provenance row for a decision made by the policy (the
+    ledger row itself is the operator record, so non-operator decisions
+    carry a decision_provenance side row: author, policy version, rule,
+    and the observed inputs that fired it — replay-safe storage, since
+    repairs rewind and replay migrations and a side table never gets
+    rebuilt)."""
+    if decision_author == "operator":
+        return
+    connection.execute(
+        """INSERT INTO decision_provenance
+           (ledger, decision_id, decision_author, policy_version, rule_id,
+            inputs_json, recorded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (ledger, decision_id, decision_author, policy_version, rule_id, inputs_json, now()),
+    )
 
 
 class MatchReviewService:
@@ -22,8 +65,13 @@ class MatchReviewService:
         note: str | None = None,
         expected_generation: int | None = None,
         expected_revision: int | None = None,
+        decision_author: str = "operator",
+        policy_version: str | None = None,
+        rule_id: str | None = None,
+        inputs: dict[str, Any] | None = None,
     ) -> dict[str, object]:
         state = validate_review_state(decision)
+        _validate_decision_author(decision_author)
         kind, candidate_id = parse_match_ref(match_ref)
         table = f"{kind}_match_candidates"
         id_column = f"{kind}_candidate_id"
@@ -59,11 +107,28 @@ class MatchReviewService:
                 raise ValueError("stale review: candidate changed concurrently")
             cursor = self.connection.execute(
                 f"""INSERT INTO {decision_table}
-                    ({id_column}, prior_state, decision, evidence_generation, note, decided_at)
+                    ({id_column}, prior_state, decision, evidence_generation, note,
+                     decided_at)
                     VALUES (?, ?, ?, ?, ?, ?)""",
-                (candidate_id, row["current_state"], state, generation, note, now()),
+                (
+                    candidate_id,
+                    row["current_state"],
+                    state,
+                    generation,
+                    note,
+                    now(),
+                ),
             )
             decision_id = int(cursor.lastrowid)
+            _record_decision_provenance(
+                self.connection,
+                decision_table,
+                decision_id,
+                decision_author,
+                policy_version,
+                rule_id,
+                _serialize_decision_inputs(inputs) if decision_author == "policy" else None,
+            )
             identity_id = None
             if (
                 kind == "account"
@@ -530,6 +595,12 @@ class MatchReviewService:
             )
         return conflicts
 
+    def evaluation_conflicts(self, candidate_id: int) -> list[tuple[str, str]]:
+        """The conflicts that would fail a confirm of this candidate, WITHOUT
+        recording or raising — the evaluation surface the resolution policy
+        shares with the fail-closed confirm path (one implementation)."""
+        return self._attribution_confirm_conflicts(candidate_id)
+
     def _fail_closed_attribution_conflicts(self, candidate_id: int) -> None:
         """Record conflicts in their own committed transaction, then fail the
         confirm so no hollow confirmation is written (design D4)."""
@@ -547,7 +618,15 @@ class MatchReviewService:
         raise ValueError("identity conflict: " + "; ".join(detail for _, detail in conflicts))
 
     def bind_handle_reference(
-        self, reference_id: int, account_id: int, *, note: str | None = None
+        self,
+        reference_id: int,
+        account_id: int,
+        *,
+        note: str | None = None,
+        decision_author: str = "operator",
+        policy_version: str | None = None,
+        rule_id: str | None = None,
+        inputs: dict[str, Any] | None = None,
     ) -> dict[str, object]:
         """Bind a handle-kind account reference to a stable account through a
         reviewed decision backed by temporal evidence (bead ql8; the
@@ -560,6 +639,7 @@ class MatchReviewService:
         and retargets pending attribution candidates so the normal
         confirmation path can proceed; the decision records the evidence.
         """
+        _validate_decision_author(decision_author)
         reference = self.connection.execute(
             """SELECT pr.*, p.platform_key FROM platform_references pr
                JOIN platforms p USING (platform_id)
@@ -624,6 +704,15 @@ class MatchReviewService:
                 ),
             )
             decision_id = int(cursor.lastrowid)
+            _record_decision_provenance(
+                self.connection,
+                "handle_binding_decisions",
+                decision_id,
+                decision_author,
+                policy_version,
+                rule_id,
+                _serialize_decision_inputs(inputs) if decision_author == "policy" else None,
+            )
             self.connection.execute(
                 """UPDATE platform_references SET resolved_account_id = ?
                     WHERE platform_reference_id = ?""",

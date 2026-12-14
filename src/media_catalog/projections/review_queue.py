@@ -114,7 +114,7 @@ def build_review_queue(
     for proposition in propositions:
         proposition["lane"] = _lane(proposition)
     _annotate_bind_impact(propositions)
-
+    _annotate_policy_resolutions(connection, propositions)
     propositions.sort(key=_ordering_key)
     artists = _artist_groups(propositions)
 
@@ -1124,6 +1124,40 @@ def _annotate_bind_impact(propositions: list[dict[str, Any]]) -> None:
                 ),
                 key=lambda entry: str(entry["label"]),
             )
+
+
+def _annotate_policy_resolutions(
+    connection: sqlite3.Connection, propositions: list[dict[str, Any]]
+) -> None:
+    """Which of each artist's OTHER claims the automated resolution policy
+    already settled (add-automated-identity-resolution): a pending
+    proposition whose subject has policy-confirmed siblings carries their
+    rule ids, so the operator sees what automation settled beside it —
+    and can reverse any of them by deciding the same candidate."""
+    subjects = {int(p["subject"]["entity_id"]) for p in propositions}
+    if not subjects:
+        return
+    placeholders = ",".join("?" for _ in subjects)
+    resolved: dict[int, set[str]] = {}
+    for row in connection.execute(
+        f"""SELECT c.subject_attribution_id AS subject, dp.rule_id AS rule
+              FROM attribution_match_candidates c
+              JOIN attribution_candidate_decisions d
+                ON d.attribution_candidate_id = c.attribution_candidate_id
+              JOIN decision_provenance dp
+                ON dp.ledger = 'attribution_candidate_decisions'
+               AND dp.decision_id = d.attribution_decision_id
+             WHERE c.subject_attribution_id IN ({placeholders})
+               AND d.decision = 'confirmed'
+               AND dp.decision_author = 'policy'
+               AND dp.rule_id IS NOT NULL""",
+        tuple(sorted(subjects)),
+    ):
+        resolved.setdefault(int(row["subject"]), set()).add(str(row["rule"]))
+    for proposition in propositions:
+        rules = resolved.get(int(proposition["subject"]["entity_id"]))
+        if rules:
+            proposition["policy_resolved_siblings"] = sorted(rules)
 
 
 _LANE_ORDER = {"confirmable": 0, "needs_binding": 1, "conflict": 2, "unresolved": 3}

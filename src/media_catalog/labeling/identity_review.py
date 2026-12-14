@@ -1188,6 +1188,22 @@ def _related_line(related: list[dict[str, Any]]) -> str:
     return f'<div class="related">also pending for this artist: {" · ".join(links)}</div>'
 
 
+def _policy_resolved_line(proposition: dict[str, Any]) -> str:
+    """Names the artist's OTHER claims the automated resolution policy
+    already settled (add-automated-identity-resolution): the operator sees
+    what automation concluded beside this pending claim, with the rule
+    that fired — and every one of them is reversible by deciding the same
+    candidate through this review flow."""
+    rules = proposition.get("policy_resolved_siblings") or []
+    if not rules:
+        return ""
+    return (
+        '<div class="related">policy already settled other claim(s) of this artist under'
+        f" rule(s) {_esc(', '.join(rules))} — machine decisions carry provenance and"
+        " reverse through this review flow</div>"
+    )
+
+
 def render_identity_page(
     proposition: dict[str, Any],
     *,
@@ -1259,6 +1275,7 @@ def render_identity_page(
 <div class="group-line">artist group: {_esc(group_label)} — {group_count} proposition(s);
   candidate rows: {len(match_refs)}</div>
 {_related_line(related)}
+{_policy_resolved_line(proposition)}
 <div class="statement">{_proposition_statement(proposition)}</div>
 {_flag_badges(proposition)}
 {_flag_legend(proposition)}
@@ -1473,7 +1490,8 @@ def _dossier_claims_section(pending: list[dict[str, Any]], subject_raw: str) -> 
     return (
         "<h2>pending claims</h2>"
         '<div class="section">Confirm here records the same reviewed decision as the'
-        " queue page — nothing auto-confirms, and a note can be attached to each"
+        " queue page — the resolution policy settles well-supported cases on its"
+        " own, this surface is for the rest — and a note can be attached to each"
         " decision.</div>"
         + "".join(rows)
         + '<input type="text" id="note" placeholder="decision note (optional)">'

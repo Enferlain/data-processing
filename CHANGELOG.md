@@ -13,6 +13,118 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-14]
+
+### Added
+
+- **`resolution-policy-v2`: reciprocal links resolve, and current-profile
+  ownership resolves temporally-unresolved claims** (bead
+  `data-processing-iuc`, follow-ups to the first apply) — the R2/R5
+  zero-yield trace found the breaks: R2's account-side join ran through
+  `account_external_links → external_link_references`, an edge no writer
+  creates (the profile-acquisition channel's link rows carry
+  `provider-metadata-v1` canonicalization and never get reference rows;
+  the discovery scan re-resolves the same URLs under its own rows), and
+  R5's account arm had no md5 source (x posts declare none; pixiv has no
+  posts).  R2 now joins through the discovery ledger
+  (`link_observations` with `subject_account_id`) — live yield: 75
+  reciprocal evidence rows, 71 confirmations; R5's account arm also reads
+  file-verified asset md5s (coverage still 0 until x-post hash
+  verification acquisition runs — recorded as follow-up).  **R6
+  (new)**: a temporally-unresolved claim binds when exactly one account
+  in history currently holds the claimed handle and its current display
+  name — a DIFFERING value (the circularity guard: a squatter showing
+  the bare handle proves nothing) — matches a retained artist name at
+  exact/NFKC rung; conflicts gate as everywhere.  This is the
+  current-profile rule for claims whose observed windows opened after
+  the claim time because platform acquisition is young — the window stays
+  supporting evidence, never proof of uninterrupted ownership.  Applied
+  to the fixpoint through the integrated mode: **71 R2 + 80 follow-on
+  confirms and 87 R6 binds written** (the retargeted claims re-evaluated
+  under R1/R2 on the next run, exactly the designed loop); pending
+  propositions fell 591 → **440** (381 handle claims no retained account
+  corroborates — 233 never observed, 148 still temporally unresolved —
+  plus 51 account-targeted awaiting reciprocal or hash evidence).
+  R6's remaining abstentions: 233 handles no retained account ever
+  showed, 3 restating display names.  4 new tests (R5 verified-md5, R6
+  bind/circularity/R3-exclusivity).
+
+- **Integrated workflow mode for identity resolution — `catalog resolve
+  run --auto`** — one run evaluates the policy and applies its accepted
+  decisions without the per-batch dry-run acknowledgement.  The
+  acknowledgement gate remains the initial-validation protocol (the
+  operator's stratified-sample sign-off binds an ad-hoc `--apply` to the
+  validated decision shape); once the policy itself is validated, the
+  normal acquisition/discovery workflow runs `--auto` after its passes
+  and review keeps only what the policy abstains on.  Reports,
+  provenance, conflict gates, bounding, and idempotence are identical in
+  all apply modes.  Spec delta and operator guide updated; CLI dispatch
+  and functional tests cover the new mode.
+
+### Changed
+
+- **Temporal-claim semantics sharpened per the operator's apply
+  conditions**: R3's observed handle window is recorded explicitly as
+  SUPPORTING evidence for a reviewed, reversible bind — never proof of
+  uninterrupted ownership — and R4's temporally uncorroborated claims
+  are recorded as TEMPORALLY UNRESOLVED, never classified as
+  demonstrated renames, dead accounts, or squatters.  The review CLI
+  description and the dossier's pending-claims banner dropped their
+  stale "nothing auto-confirms" wording (the policy settles
+  well-supported cases; review is for the rest).
+
+## [2026-12-13]
+
+### Added
+
+- **Automated identity-resolution policy, `resolution-policy-v1` (bead
+  `data-processing-iuc`, OpenSpec change
+  `add-automated-identity-resolution`)** — entity resolution is the
+  catalog's purpose, not a manual workflow: the audit traced the
+  "never automatically confirm" spec clauses to component safeguards
+  (no SILENT promotion) incorrectly elevated into system-wide
+  automation bans — the calibrated selective gate the research base
+  prescribes was never built.  This change restores it.  `catalog
+  resolve run` materializes the policy's evidence (alias agreement
+  between acquired profile metadata and retained entity names with
+  rung + both raw spellings; temporal handle-window classifications;
+  reciprocal declarations; portfolio md5 overlap — all through the same
+  evidence tables and provenance shape as every detector, idempotent)
+  and evaluates conservative, explainable rules over evidence
+  COMBINATIONS, never bare score thresholds: R1 declared link +
+  independent alias agreement + no conflicts → confirm; R2 reciprocal
+  declaration → confirm; R3 current handle ownership (claim INSIDE the
+  handle window, single corroborating account) → bind; R4 historical
+  claims record their temporal evidence and never resolve; R5 portfolio
+  overlap is evidence-only.  Two guards the regression anchors forced
+  into existence are load-bearing: circular handle agreement that
+  merely restates the claim is not independent corroboration (57 live
+  catches), and current-equality after a rename is historical, not
+  proven ownership (239 naive binds collapse to 4 genuine).  Machine
+  decisions write through the SAME confirm/bind machinery with author
+  `policy`, policy version, rule id, and inputs (migration `0054` adds an
+  append-only `decision_provenance` side table — replay-safe storage:
+  repairs rewind `user_version` and replay the migration chain, and ledger
+  columns would fail that replay or silently reset provenance to operator
+  defaults); operator decisions outrank them
+  deterministically through the existing append-only replay, and
+  reversal is one operator decision on the same candidate.  `--apply`
+  is gated on the acknowledged digest of a validated dry-run report.
+  Live dry-run over the catalog's 816 pending propositions (evidence
+  committed, zero decisions written): **223 R1 confirmations + 4 R3
+  binds available**, 593 honest abstentions (480 no stable account
+  target, 57 circular-restate, 54 no declared link, 2 same-platform
+  competition); operator validated the stratified sample and the apply
+  executed under digest `488f52262af97287`: **223 policy confirms + 4
+  binds written**, 213 entity memberships across 210 identities, 593
+  propositions remain pending (358 no-rule, 235 temporally unresolved).
+  The review queue now names what the policy
+  settled per artist (rule ids) beside what it abstained on; 15 new
+  tests pin the regression anchors: murakami_suigun→pixiv resolves
+  under R1, d-rex's dead-handle claim NEVER resolves, ambiguous handles
+  never bind, and the operator-reversal path rebuilds identities with
+  the machine decision retained as history.
+
 ## [2026-12-12]
 
 ### Added

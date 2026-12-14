@@ -24,8 +24,8 @@ def register(commands: argparse._SubParsersAction) -> None:
     review = commands.add_parser(
         "review",
         description=(
-            "Operator review of artist identity propositions: the shared"
-            " review-queue projection — nothing auto-confirms"
+            "Operator review of what the resolution policy left ambiguous:"
+            " the shared review-queue projection"
         ),
     )
     subcommands = review.add_subparsers(dest="review_command", required=True)

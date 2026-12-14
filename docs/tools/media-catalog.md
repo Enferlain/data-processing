@@ -100,6 +100,37 @@ mutable `handle` or `slug` values and `hash`/`opaque` identifiers remain typed r
 except as attribution candidates: an artist-record URL recognizing to a handle creates a reviewable
 `attribution:ID` candidate (artist claims that account identity) without materializing an account.
 
+## Run automated identity resolution
+
+The resolution policy resolves well-supported identity propositions from evidence combinations on
+its own; the review queue stays for what it abstains on. One pass materializes machine-consumable
+evidence (alias agreement between acquired profile metadata and retained names, temporal
+handle-window classifications, reciprocal links, portfolio md5 overlap) and evaluates conservative
+rules: R1 declared link + independent alias agreement + no conflicts → confirm; R2 reciprocal
+declaration → confirm; R3 current handle ownership with the claim inside the observed window → bind;
+R4 historical claims stay temporally unresolved (never classified); R5 portfolio overlap is
+evidence only. Conflicts always gate.
+
+```bash
+# Simulate: reports per-rule resolutions with evidence, writes no decisions
+uv run catalog resolve run catalog-output/catalog.sqlite3 --dry-run --json
+
+# Operator-gated apply: the digest binds the apply to the validated report
+uv run catalog resolve run catalog-output/catalog.sqlite3 --apply \
+  --acknowledge-dry-run <digest-from-the-dry-run-report> --json
+
+# Integrated workflow: evaluate and apply in one run (no per-batch
+# acknowledgement; for use after the policy's initial operator validation)
+uv run catalog resolve run catalog-output/catalog.sqlite3 --auto --json
+```
+
+Run it after acquisition and discovery passes — before review. Machine decisions write through the
+same reviewed confirm/bind machinery as operator decisions, carry author `policy`, the policy
+version, the rule id, and the consumed inputs as provenance, and are outranked by any later
+operator decision on the same candidate (append-only replay; reversal costs one decision). The
+pending queue shrinks to the genuinely ambiguous; queue pages name which siblings the policy
+settled and with which rule.
+
 ## Inspect and review matches
 
 Profile links can produce account candidates; links from posts to artworks/posts can produce post

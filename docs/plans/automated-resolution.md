@@ -1,0 +1,257 @@
+# Automated identity-resolution policy (2026-12-13)
+
+Operator directive: entity resolution is the catalog's purpose, not a manual
+workflow. This document audits where component-level safeguards became
+system-wide automation bans, and specifies the resolution policy that
+restores the intended pipeline: acquisition → discovery → evidence
+aggregation → **automated resolution for well-supported cases** → downstream
+propagation, with human review reserved for ambiguous, contradictory, or
+insufficiently supported cases.
+
+## 1. Audit: where the restriction came from
+
+The lineage, source documents first:
+
+1. **`docs/plans/raw_requirements.md`** (the user's requirement set all work
+   must support): "items matched against sources from other databases (both
+   recorded and non recorded items)" — matching is a core requirement; it says
+   nothing about manual confirmation.
+2. **`docs/research/Abstention-First Entity Resolution.md`** (the research
+   base): defines a THREE-TIER calibrated gate — "θ₁ auto-merge, θ₂
+   clerical review, θ₃ auto-non-match" (lines 15, 45, and the recommended
+   pipeline step 4: "Calibrated Selective Gate (NP / SCRC)"). Auto-merge at
+   calibrated high confidence is PART OF THE RECOMMENDED PIPELINE. The
+   document's thesis is anti-false-merge — it even cites Spotify's 45%
+   relocation precision as unsafe for auto-merge, i.e., the bar is
+   *calibration*, not prohibition.
+3. **`ROADMAP.md`**: "A matching name, uploader, tag, source URL, hash, or
+   similar-looking image can be evidence, but none of those facts **silently**
+   becomes identity" — the operative word is *silently*: a provenance
+   requirement (no unrecorded promotion), not an automation ban.
+4. **`docs/research/TRIAGE.md`** (2026-11-14): "Rejected: EM/posterior
+   auto-merge gates (miscalibration risk)" — correctly rejected the
+   *uncalibrated EM-posterior* gate mechanism specifically.
+5. **The capability specs** (written per-change during implementation):
+   `cross-platform-match-review/spec.md` — "never automatically confirm,
+   resolve, or create any identity" (line 348) and its scenario gates;
+   `bounded-candidate-lookup/spec.md` — "MUST NOT auto-confirm a candidate
+   regardless of score or evidence count" (line 49). **Here the elevation
+   happened**: the component safeguard (do not promote raw lookup results
+   with uncalibrated scores) hardened "no *silent* promotion" into "no
+   automated resolution *ever*, regardless of evidence." The calibrated
+   selective gate the research prescribed was never built — the triage
+   rejected its unsafe variant, and nothing replaced it with the
+   conservative rule-based version.
+6. **Implementation**: `MatchReviewService.confirm_*` requires one decision
+   row per candidate and the decision ledger
+   (`attribution_candidate_decisions`) has no author/policy columns at all —
+   there is no mechanism that COULD record a machine decision. 816
+   propositions pend; 6 are confirmed (all operator-clicked).
+
+**Conclusion**: the missing piece is not permission but machinery — the
+calibrated gate (rule-based, per this directive), evidence materialization
+of collected-but-unused signals, and decision provenance. The specs'
+"never automatically" clauses are superseded by this directive and must be
+amended through the OpenSpec flow as part of this change.
+
+## 2. Audit: signals collected but unused in resolution
+
+Candidate surface today (816 pending): all carry `official_link`; only 62
+add `lexical_name`. Shapes: 468 entity→x-handle-reference, 281
+entity→pixiv-account, 54 entity→x-account, 13 other.
+
+| Signal | Collected? | Used as candidate evidence? | Gap |
+| --- | --- | --- | --- |
+| Provider-declared official link | yes (45,972 rows) | yes (`official_link`) | — |
+| Lexical name agreement | yes (pass exists) | partially (62 rows) | stale: runs before acquisition materializes profiles; not recomputed |
+| Acquired profile metadata (handle, display_name) | yes (account_snapshots; 256/281 pixiv targets) | **NO** | entity-alias vs observed-handle/display agreement is computed nowhere — the murakami_suigun case: pixiv handle `msuigun` + display `村上水軍` match two of the entity's five aliases, invisible to resolution |
+| Reciprocal profile links | yes (account_external_links, 1,374) | **NO** | a profile linking back to the artist's other platform page is strong corroboration; consumed only by the discovery scan as new leads, never as evidence on the claiming candidate |
+| Portfolio/media overlap | yes (media_occurrences md5s; 4,626 sankaku↔other matches) | **NO** (4 weak rows only) | shared md5s between the entity's attributed works and the target account's platform posts — the butterchalk/d-rex shape |
+| Temporal handle windows | yes (snapshots + claim times) | as a *flag* only (468 temporal_uncertainty) | temporal validity gates resolution nowhere; current-vs-historical ownership distinction exists in the bind machinery but is manual |
+| Conflict signals | computed in the queue projection | as flags only | conflicts must gate automation (they do gate lanes), but also record as decision context |
+
+## 3. Policy design
+
+Principles: evidence COMBINATIONS, not bare score thresholds (a score
+summarizes; it does not decide); explainable rules with named inputs;
+conservative — abstain on any doubt; machine decisions are recorded with
+policy provenance and are reversible; human decisions outrank machine ones
+deterministically.
+
+### Rule set v2 (`resolution-policy-v2`)
+
+**R1 — provider-declared stable profile + alias agreement + no conflicts**
+(auto-confirm identity, account targets):
+- `official_link` evidence on the candidate (the provider artist record
+  declares the profile URL), AND
+- the linked account is materialized under a stable platform id with an
+  observed snapshot (acquisition confirmed the profile exists today), AND
+- alias agreement: the account's observed handle OR display_name matches a
+  retained entity name/alias at any lexical-ladder rung (exact →
+  NFKC-casefold → separator-normalized → compact), AND
+- no conflicts: no same-platform competition for the target, no merge
+  conflict, the account is not already a member of a different confirmed
+  identity, and no other pending candidate claims the same account from a
+  different entity, AND
+- temporal validity: the official-link observation is the entity's latest
+  for that URL family (not superseded by a newer artist-record reading that
+  dropped the link).
+- murakami_suigun→pixiv 6756759 is the canonical case: declared link +
+  observed handle `msuigun`/display `村上水軍` matching two aliases +
+  zero conflicts. The *pixiv web-dialect* profiles that served zero external
+  links still qualify — the declaration direction is provider→profile.
+
+**R2 — reciprocal link corroboration** (auto-confirm identity): the target
+account's retained external links contain a reference resolving to the
+subject entity's own platform record (e.g., the pixiv profile links the
+artist's X handle which the entity also claims, or the danbooru artist
+page).  The account side joins through the DISCOVERY LEDGER
+(`link_observations` with `subject_account_id`): the profile-acquisition
+channel's `account_external_links` rows carry `provider-metadata-v1`
+canonicalization and never get reference rows, so they cannot resolve —
+the discovery scan's re-resolution of the same URLs is the joinable edge.
+Reciprocal declaration outranks lexical agreement; conflicts still gate.
+
+**R3 — current handle ownership bind** (auto-bind, handle-reference
+targets): the claimed handle is the observed CURRENT handle of an account
+whose stable id is retained (latest snapshot handle == claimed handle,
+case-insensitive) AND the claim time falls INSIDE the account's observed
+handle window.  The window is supporting evidence for a reviewed,
+reversible bind — not proof of uninterrupted ownership.  Effect: bind the
+reference to the account (same machinery as the reviewed bind); the
+retargeted candidate then re-evaluates under R1/R4.
+
+**R4 — historical handle claim** (record, do not resolve): the corroborating
+account held the handle only in a past window.  The policy materializes the
+temporal-window evidence and leaves the claim for review as TEMPORALLY
+UNRESOLVED — the window neither proves nor disproves ownership at claim
+time, and the policy never classifies these claims as demonstrated
+renames, dead accounts, or squatters.
+
+**R5 — portfolio overlap** (auto-confirm only with another rule's
+declaration, never alone): ≥N shared md5s between works attributed to the
+entity and the target account's platform posts — declared provider md5s or
+file-VERIFIED asset md5s (the verification channel's hashes, for platforms
+that declare none, e.g. x). Alone it is supporting evidence (same-artist ≠
+same-account); combined with R1 it raises confidence but R1 already
+suffices; combined with a bare lexical match it is NOT sufficient
+(danbooru/sankaku mirror aggregators make account-level attribution
+ambiguous). Record as evidence, never a standalone accept.
+
+**R6 — current profile + differing-value alias agreement** (auto-bind,
+handle-reference targets, v2): resolves TEMPORALLY-UNRESOLVED claims
+(R4's band) from current-profile evidence when acquisition history is too
+thin for a temporal window.  Conditions: exactly one account in history
+shows the handle; that account's LATEST handle is the claimed handle
+(current ownership); its current display name is a DIFFERING value (the
+circularity guard — a squatter showing the bare handle proves nothing)
+that matches a retained entity name at a conservative rung (exact or
+NFKC); conflicts gate as everywhere.  The claim time may predate the
+account's first observation of the handle — young acquisition history is
+the normal case, not rename evidence.  Effect: bind; the retargeted
+candidate re-evaluates under R1/R2 next run.  Live: 87 of the 235
+temporally-unresolved claims qualify.
+
+**Conflicts always gate**: same-platform competition, merge conflicts,
+ambiguous corroborating accounts, or multiple entities claiming the same
+target → no rule fires; the proposition stays in the human queue with the
+policy's abstention reason recorded.
+
+**R6 abstention bands (live)**: 233 no account history shows the handle
+(the handle was never observed on any retained account — unacquired or
+renamed-away), 121 not a handle reference, 3 no differing-value
+corroboration.
+
+
+### Machine decision provenance (schema)
+
+Provenance lives in an append-only `decision_provenance` side table
+(migration 0054), keyed by (ledger, decision_id): a row exists only for
+non-operator decisions carrying `decision_author` ('policy'),
+`policy_version`, `rule_id`, and `inputs_json` (the evidence ids +
+observed values the rule consumed) — the ledger row itself is the
+operator record. Side-table storage is a replay-safety requirement, not
+a taste choice: the repair path rewinds `user_version` and replays the
+migration chain, `ALTER TABLE ADD COLUMN` fails that replay ("duplicate
+column"), and the 0025/0026/0027/0048 rebuild copy would reset added
+columns to defaults on replay — silently relabeling policy decisions as
+operator decisions and destroying their evidence after the first live
+apply. `CREATE TABLE IF NOT EXISTS` is replay-safe forever. Machine
+decisions write through the SAME confirm/bind machinery (identity
+membership, component rebuild) so downstream functionality works
+unchanged — no provisional state. Reversal: an operator decision on the
+same candidate always supersedes (later row wins by the existing
+append-only replay). The identity itself remains append-only and
+splittable by the existing component machinery.
+
+### Workflow (requirement 7)
+
+`catalog resolve run --policy resolution-policy-v1 [--apply|--dry-run]`:
+one command that runs discovery-scan deltas → evidence materialization
+(alias agreement, reciprocal links, portfolio overlap, temporal windows)
+→ rule evaluation → machine decisions (in `--apply`) or a simulation
+report (in `--dry-run`). Wired to run after acquisition passes complete
+(the same way the review queue refreshes); evidence never waits for an
+operator instruction to exist.
+
+### Validation (requirement 8)
+
+The dry-run reports per-rule counts, representative examples, conflict
+abstentions with reasons, and the sampled evidence behind each accept. A
+stratified sample (per rule × platform) is presented for operator
+validation before bulk `--apply`. Regression cases: murakami_suigun (R1),
+butterchalk (R5 as supporting), d-rex (R4 historical: `d_rex_too` alias
+bridge confirmed; `D_rex_art` claim must STAY unresolved — dead handle,
+historical bio only), plus negatives: an ambiguous handle (two accounts'
+history) must NOT bind (R3 abstains), a same-platform competition must
+NOT confirm (conflict gate).
+
+## 4. Live dry-run #4 (2026-12-13, report digest `488f52262af97287`)
+
+Over the catalog's 816 pending propositions, after evidence
+materialization committed (279 alias_agreement, 472 temporal_window;
+idempotent by digest + join):
+
+| Band | Count | Notes |
+|------|-------|-------|
+| R1 would_confirm | 223 | All pixiv targets; exact-rung alias agreement between acquired profile metadata (handle or display name) and retained entity names. Stratified 10-sample clean (msuigun, metadora, korican_mos, m_tomoyohi, …). |
+| R3 would_bind | 4 | Claim time INSIDE the single corroborating account's handle window — supporting evidence for a reversible bind, not proof of uninterrupted ownership. The temporal guard cut 239 naive binds to 4. |
+| R4 historical | 235 | Temporally unresolved: the account shows the handle only outside the claim window, so ownership at claim time is neither proven nor disproven — NOT a demonstrated rename, dead account, or squatter. Recorded as evidence, never auto-resolves. |
+| abstained_no_rule | 358 | 480 no stable account target (rettiwt/post-first population), 54 no declared link, 57 circular-restate (the squatter guard), 2 same-platform competition (overlaps other bands). |
+| R2 reciprocal | 0 | Reciprocal-link materialization found no shared references — the x-profile acquisition channel never materialized external links. Follow-up after apply. |
+| R5 portfolio overlap | 0 | Needs account-tag joins; butterchalk's case has no platform posts yet. Follow-up after apply. |
+
+The apply command is gated on the digest of this validated report:
+`catalog resolve run catalog-output/catalog.sqlite3 --apply
+--acknowledge-dry-run 488f52262af97287`. Zero decisions were written by
+any dry-run; the operator's sign-off precedes any apply.
+
+## 5. resolution-policy-v2 application (2026-12-14)
+
+Operator validated v1 and applied it (223 R1 confirms + 4 R3 binds; 213
+entity memberships across 210 identities; 593 remained). The follow-up
+asks traced R2/R5's zero yield (dead join edge; missing md5 arm), fixed
+R2 through the discovery ledger, added R6 for temporally-unresolved
+claims, and applied v2 through the integrated `--auto` mode to the
+fixpoint (three runs: binds retarget, retargets confirm on the next run):
+
+| Written | Count | Rule |
+|---------|-------|------|
+| Confirms | 266 | R1 (declared link + independent alias agreement) |
+| Confirms | 110 | R2 (reciprocal declaration) |
+| Binds | 4 | R3 (claim inside observed window) |
+| Binds | 87 | R6 (current profile + differing-value alias agreement) |
+
+Final state: **376 policy decisions + 91 policy bindings**, all with
+provenance, all reversible by one operator decision; 237 entity
+memberships across 234 identities; 382 candidates confirmed of 822;
+**440 pending remain** — 381 handle claims no retained account
+corroborates (233 unilateral/never observed, 148 temporally unresolved
+without differing-value corroboration) and 51 account-targeted candidates
+awaiting reciprocal or hash evidence (beads `62s`, `xux` for the
+acquisition follow-ups).
+
+The remaining queue is genuinely ambiguous or evidence-starved — exactly
+the population the human-review surface exists for. Routine operation:
+acquisition passes → `catalog resolve run --auto` → review queue for the
+abstentions.
