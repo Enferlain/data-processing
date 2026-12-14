@@ -46,7 +46,7 @@ The system SHALL persist immutable run limits, sanitized request attempts, retai
 - **THEN** raw observations and run provenance remain auditable while candidate and evidence identities are not duplicated
 
 ### Requirement: Existing review decisions remain authoritative
-Lookup SHALL feed compatible results into the existing typed account/post candidate and evidence ledger. It MUST preserve prior pending, confirmed, and rejected decisions, MUST NOT auto-confirm a candidate regardless of score or evidence count, and MUST NOT recreate a rejected candidate under a new identity from unchanged evidence.
+Lookup SHALL feed compatible results into the existing typed account/post candidate and evidence ledger. It MUST preserve prior pending, confirmed, and rejected decisions, and MUST NOT recreate a rejected candidate under a new identity from unchanged evidence. A lookup-fed candidate is resolved either by the automated identity-resolution policy when one of its rules' full evidence combinations holds and no conflict exists, or by an operator decision through explicit confirmation; lookup itself never resolves, and the policy never overrides a recorded operator decision.
 
 #### Scenario: Lookup strengthens a rejected candidate
 - **WHEN** a later run adds new evidence to a previously rejected post candidate
@@ -55,6 +55,10 @@ Lookup SHALL feed compatible results into the existing typed account/post candid
 #### Scenario: Lookup finds an artist profile URL
 - **WHEN** a booru artist record contains a stable Pixiv account URL
 - **THEN** that URL may produce a typed account reference and review candidate, while the artist record itself remains attribution evidence rather than an account
+
+#### Scenario: The policy resolves a lookup-fed candidate only under its rules
+- **WHEN** a lookup-fed candidate's evidence satisfies a resolution rule's full combination and no conflict exists
+- **THEN** the policy confirms it through the reviewed-confirm machinery with machine-decision provenance; otherwise the candidate remains pending for operator review
 
 ### Requirement: Lookup does not become expansion or acquisition
 The system SHALL NOT recursively follow result links, enumerate a discovered account's posts, download media, calculate similarity, select a preferred occurrence, or label newly found posts liked or bookmarked. A confirmed stable account or post target MAY be handed explicitly to existing metadata synchronization in a separate operation.

@@ -110,6 +110,19 @@ Rules:
   stale "nothing auto-confirms" wording (the policy settles
   well-supported cases; review is for the rest).
 
+- **OpenSpec change `add-automated-identity-resolution` archived and its
+  delta specs synced into the main specs** (operator's v4 validation
+  passed all five checks): new main spec `automated-identity-resolution`
+  (7 requirements — evidence-combination resolution, conflict gates,
+  temporal ownership, current-profile binds, machine-decision
+  provenance, evidence materialization, dry-run/apply/auto workflow);
+  `artist-identity-review-queue` gains the policy-abstention requirement;
+  `bounded-candidate-lookup` and `cross-platform-match-review` carry the
+  supersession — a lookup- or lexical-fed candidate resolves by the
+  policy's rules or operator decision, never by the score alone, and
+  the policy never overrides a recorded operator decision.  All 33 main
+  specs validate.
+
 ## [2026-12-13]
 
 ### Added
