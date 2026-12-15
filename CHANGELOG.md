@@ -66,6 +66,16 @@ Rules:
   account); the real activation population is the operator-bound
   media-harvest.
 
+### Changed
+
+- **OpenSpec change `add-portfolio-link-resolution` archived and its delta
+  synced into the main spec**: the acceptance-combination requirement of
+  `automated-identity-resolution` now names verified work overlap
+  corroborating a provider-declared link, with the resolves/below-threshold
+  scenarios; all 33 main specs validate.  Beads `62s` (x media policy +
+  byte verification) and `xux` (pixiv portfolio ingestion probe) closed
+  with honest outcomes recorded on the change's plan document.
+
 ## [2026-12-14]
 
 ### Added
