@@ -24,10 +24,16 @@ def _platform(connection, key: str) -> int:  # type: ignore[no-untyped-def]
 
 def _seed_occurrences(database: CatalogDatabase) -> None:
     connection = database.connection
+    # The unsupported-provider fixture needs a platform with NO media request
+    # policy — every default platform (including x, since x-media-v1) has one.
+    connection.execute(
+        """INSERT INTO platforms (platform_key, display_name, base_url)
+           VALUES ('fixture-unsupported', 'Fixture Unsupported', 'https://example.invalid/')"""
+    )
     for post_id, platform, native_id in (
         (1, "pixiv", "100"),
         (2, "danbooru", "200"),
-        (3, "x", "300"),
+        (3, "fixture-unsupported", "300"),
     ):
         connection.execute(
             """INSERT INTO posts (
@@ -108,7 +114,7 @@ def _seed_occurrences(database: CatalogDatabase) -> None:
         """INSERT INTO media_occurrences (
                media_occurrence_id, post_id, source_key, media_index, media_type,
                remote_url, availability, observed_at
-           ) VALUES (4, 3, '300:0', 0, 'image', 'https://pbs.twimg.com/media/example',
+           ) VALUES (4, 3, '300:0', 0, 'image', 'https://media.example.invalid/example',
                      'available', ?)""",
         (NOW,),
     )

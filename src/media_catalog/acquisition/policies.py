@@ -294,6 +294,35 @@ class PixivMediaPolicy(MediaRequestPolicy):
         return "download-ugoira-archive" if variant_key == "archive" else "download-image"
 
 
+class XMediaPolicy(MediaRequestPolicy):
+    """X photo media from the public pbs CDN (bead data-processing-62s).
+
+    The archive-imported occurrences carry ``pbs.twimg.com`` URLs with no
+    credentials; the CDN serves them without a Referer.  Only the photo
+    host observed on retained occurrences is admitted — video hosts join
+    after a live capture shows them (the family's convention).
+    """
+
+    identity = PolicyIdentity("x-media", "x-media-v1")
+    provider = "x"
+    allowed_hosts = frozenset({"pbs.twimg.com"})
+    redirect_hosts = allowed_hosts
+    headers = MappingProxyType(
+        {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36"
+            )
+        }
+    )
+    response_expectations = ResponseExpectations(("image/",), allow_missing_content_type=False)
+
+    def operation_for_variant(self, variant_key: str) -> str:
+        if variant_key not in {"primary", "original", "sample", "preview"}:
+            raise RequestPolicyError("invalid_variant", "X media variant is not supported")
+        return "download-photo"
+
+
 class SankakuMediaPolicy(MediaRequestPolicy):
     """Observed signed CDN, with the media User-Agent used by native clients."""
 
@@ -424,9 +453,12 @@ SAFEBOORU_MEDIA_POLICY = DanbooruMediaPolicy(
     media_hosts=("safebooru.org",),
 )
 
+X_MEDIA_POLICY = XMediaPolicy()
+
 _BUILTIN_POLICIES: dict[str, MediaRequestPolicy] = {
     "sankaku": SankakuMediaPolicy(),
     "pixiv": PIXIV_MEDIA_POLICY,
+    "x": X_MEDIA_POLICY,
     "danbooru": DANBOORU_MEDIA_POLICY,
     "aibooru": AIBOORU_MEDIA_POLICY,
     "e621": E621_MEDIA_POLICY,

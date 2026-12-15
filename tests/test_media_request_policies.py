@@ -14,6 +14,7 @@ from media_catalog.acquisition.policies import (
     PIXIV_MEDIA_POLICY,
     RULE34_MEDIA_POLICY,
     SAFEBOORU_MEDIA_POLICY,
+    X_MEDIA_POLICY,
     CredentialReference,
     MediaRequestPolicy,
     PolicyIdentity,
@@ -207,6 +208,69 @@ def test_e621_policy_rejects_untrusted_media_destinations(url: str, category: st
     assert captured.value.category == category
     assert "secret" not in str(captured.value)
     assert url not in repr(captured.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://pbs.twimg.com/media/HKDHWLbbwAEmnEf.jpg?format=jpg&name=orig",
+        "https://pbs.twimg.com/media/HNf3cvuaMAA045R.png?format=png&name=small",
+    ],
+)
+@pytest.mark.parametrize("variant", ["primary", "original"])
+def test_x_policy_accepts_pbs_photo_urls(url: str, variant: str) -> None:
+    recipe = X_MEDIA_POLICY.recipe(
+        media_occurrence_id=120,
+        variant_key=variant,
+        selected_url=url,
+    )
+
+    assert recipe.provider == "x"
+    assert recipe.policy.version == "x-media-v1"
+    assert recipe.operation == "download-photo"
+    # The public pbs CDN needs no Referer; the policy sends only a UA.
+    assert set(recipe.headers) == {"User-Agent"}
+    assert recipe.response.accepts("image/jpeg")
+    assert not recipe.response.accepts("video/mp4")
+    assert not recipe.response.accepts("text/html")
+    assert not recipe.response.accepts(None)
+
+
+@pytest.mark.parametrize(
+    ("url", "category"),
+    [
+        ("https://video.twimg.com/tweet_video/file.mp4", "host_not_allowed"),
+        ("https://ton.twimg.com/1.1/ton/base/file.jpg", "host_not_allowed"),
+        ("https://pbs.evil.example/media/file.jpg", "host_not_allowed"),
+        ("http://pbs.twimg.com/media/file.jpg", "scheme_not_allowed"),
+        ("https://pbs.twimg.com:8443/media/file.jpg", "port_not_allowed"),
+        ("https://user:secret@pbs.twimg.com/media/file.jpg", "userinfo_not_allowed"),
+    ],
+)
+def test_x_policy_rejects_untrusted_media_destinations(url: str, category: str) -> None:
+    with pytest.raises(RequestPolicyError) as captured:
+        X_MEDIA_POLICY.recipe(
+            media_occurrence_id=120,
+            variant_key="primary",
+            selected_url=url,
+        )
+
+    assert captured.value.category == category
+    assert "secret" not in str(captured.value)
+    assert url not in repr(captured.value)
+
+
+def test_x_policy_rejects_unknown_variant() -> None:
+    with pytest.raises(RequestPolicyError, match="variant"):
+        X_MEDIA_POLICY.recipe(
+            media_occurrence_id=120,
+            variant_key="archive",
+            selected_url="https://pbs.twimg.com/media/file.jpg?format=jpg&name=orig",
+        )
+
+
+def test_x_policy_is_registered_for_the_x_platform() -> None:
+    assert media_request_policy_for_platform("x") is X_MEDIA_POLICY
 
 
 def test_e621_policy_validates_each_redirect_without_deriving_urls() -> None:

@@ -13,6 +13,39 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-15]
+
+### Added
+
+- **`resolution-policy-v5`: R8 — declared link + verified work overlap**
+  (bead `data-processing-iuc`, OpenSpec change
+  `add-portfolio-link-resolution`) — the operator's follow-up: portfolio
+  overlap must be able to contribute to automatic resolution, not only
+  accumulate.  R8 confirms a candidate whose provider-declared link (the
+  trust anchor R1 rests on) is corroborated by >=3 distinct works shared
+  between the entity's attributed works and the target account's
+  author-participating posts, the account side file-VERIFIED — fires where
+  R1's alias agreement fails (renamed handles) and R2's reciprocal is
+  absent; a faithful mirror satisfies the overlap exactly as well as the
+  artist, so the declaration always carries the identity.  R5 stays
+  evidence-only standalone and feeds this rule.  Live: dormant over the
+  standing 474 pending (digest `717d94f6fc0adc70`) until verified
+  account-side hashes exist.  2 new tests (3-shared-works confirms with
+  provenance; 2 works abstain below threshold).
+
+- **X media request policy `x-media-v1` + x byte-verification pass (bead
+  `62s`)** — the acquisition channel previously had no platform policy
+  for x, so every x occurrence failed at planning (`policy_failure`).
+  `XMediaPolicy` admits exactly the public `pbs.twimg.com` photo CDN
+  (video hosts join after a live capture shows them), no Referer,
+  fail-closed destination validation, registered for platform `x`.  The
+  verification pass then byte-verified 42/42 unverified occurrences on
+  pending-target accounts (69 assets with verified md5s).  Honest yield:
+  R5/R8 coverage stays 0 — 0 of the verified md5s appear as declared
+  md5s anywhere (liked x posts and booru-mirrored attributed works are
+  different files); activation needs pixiv work ingestion (bead `xux`)
+  or the broader media-harvest population.  8 new policy tests.
+
 ## [2026-12-14]
 
 ### Added
@@ -72,6 +105,7 @@ Rules:
   provenance, conflict gates, bounding, and idempotence are identical in
   all apply modes.  Spec delta and operator guide updated; CLI dispatch
   and functional tests cover the new mode.
+
 
 ### Fixed
 

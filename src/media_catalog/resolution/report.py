@@ -34,12 +34,14 @@ from media_catalog.resolution.policy import (
     R4_HISTORICAL_WINDOW,
     R6_CURRENT_PROFILE_ALIAS,
     R7_CURRENT_PROFILE_RECIPROCAL,
+    R8_PORTFOLIO_LINK,
     evaluate_r1,
     evaluate_r2,
     evaluate_r3_bind,
     evaluate_r4,
     evaluate_r6_bind,
     evaluate_r7_bind,
+    evaluate_r8,
     materialize_portfolio_overlap,
 )
 
@@ -168,6 +170,7 @@ def run_resolution(
         for rule_id, evaluator in (
             (R1_DECLARED_LINK_ALIAS, evaluate_r1),
             (R2_RECIPROCAL_LINK, evaluate_r2),
+            (R8_PORTFOLIO_LINK, evaluate_r8),
         ):
             outcome = evaluator(connection, service, candidate_id)
             entry: dict[str, Any] = {
@@ -307,6 +310,12 @@ def _build_report(
         },
         R2_RECIPROCAL_LINK: {
             "label": "R2 reciprocal declaration",
+            "would_accept": 0,
+            "abstained": 0,
+            "examples": [],
+        },
+        R8_PORTFOLIO_LINK: {
+            "label": "R8 declared link + verified work overlap",
             "would_accept": 0,
             "abstained": 0,
             "examples": [],

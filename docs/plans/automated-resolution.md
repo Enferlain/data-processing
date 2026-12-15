@@ -181,6 +181,23 @@ R2 and R7 now run the LIVE shared query — materialized evidence rows are
 append-only, so a rule that read them could fire on a stale circular row
 the fixed query would no longer produce.
 
+**R8 — declared link + verified work overlap** (auto-confirm, account
+targets, v5): the provider-declared link (the trust anchor R1 rests on)
+corroborated by WORK overlap instead of name matching — ≥3 distinct md5s
+shared between the entity's attributed works (provider-declared) and the
+target account's author-participating posts, the account side
+file-VERIFIED by the acquisition channel (x posts declare none, so
+verification is the only path to account-side hashes).  The declaration
+carries the identity — a faithful mirror satisfies the overlap exactly
+as well as the artist, so the works corroborate the declaration rather
+than replace it: the same trust shape as R1 with byte-level
+corroboration instead of lexical.  Fires where R1's alias agreement
+fails (renamed handles) and R2's reciprocal is absent; R5 stays
+evidence-only standalone and feeds this rule.  Live at introduction:
+dormant (0 accepts over 474 pending) until the x byte-verification
+acquisition pass (bead `62s`) lands account-side hashes.
+
+
 **Conflicts always gate**: same-platform competition, merge conflicts,
 ambiguous corroborating accounts, or multiple entities claiming the same
 target → no rule fires; the proposition stays in the human queue with the
@@ -316,3 +333,39 @@ retracted decision.  The retraction was validated mechanically: the
 reclassification used the same fixed query the rules now run, and a v4
 `--auto` run over the result fires nothing new (7e531827d1e145f4) — the
 genuine decisions were never touched.
+
+## 7. R8 investigation and the x media policy (2026-12-14)
+
+The operator's follow-up: portfolio overlap must be able to CONTRIBUTE to
+automatic resolution, not only accumulate as evidence.  The investigation
+(read-only, live) found the marginal population: 68 pending candidates
+carry a provider-declared link but fail R1 (no alias agreement — renamed
+handles) and R2 (no reciprocal); only 4 of their targets have any
+author-participating posts, and 0 of the entity-attributed works carry x
+source URLs — so the declaration must carry the identity and the works
+corroborate it (R1's trust shape, byte-level instead of lexical).
+
+**R8 (v5)**: official_link + >=3 distinct shared md5s (entity-declared
+INTERSECT account file-verified) + conflicts gate → confirm.  R5 stays
+evidence-only standalone and feeds this rule.  A faithful mirror
+satisfies the overlap exactly as well as the artist, so the rule never
+runs without the declaration.
+
+**The x media policy (bead `62s`)**: the acquisition channel had no
+platform policy for x, so every x occurrence failed at planning
+(`policy_failure`).  `XMediaPolicy` (`x-media-v1`) admits exactly
+`pbs.twimg.com` (photo hosts only; video hosts join after a live capture
+shows them), no Referer, fail-closed destination validation.  The
+verification pass then byte-verified 42/42 unverified occurrences on
+pending-target accounts (69 assets with verified md5s).
+
+**Honest yield**: R5/R8 coverage remains 0 — 0 of the 42 verified md5s
+appear as declared md5s anywhere in the catalog (the liked x posts and
+the booru-mirrored attributed works are different files; booru re-encodes
+are not byte-identical).  The rule and channel are proven end-to-end by
+tests and the verification run; activation needs the other side of the
+overlap — pixiv work ingestion (`xux`: the artist's own portfolio,
+mirrored byte-identically on boorus) or the broader media-harvest
+population.  Two account-targeted candidates with genuine reciprocal
+declarations stay pending behind the same-platform competition gate
+(fail-closed, correct).

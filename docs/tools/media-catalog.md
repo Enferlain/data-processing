@@ -111,7 +111,9 @@ declaration → confirm (self-referential profile links never count: a link reso
 account's own identity restates the claim, and a squatter satisfies it as well as the artist);
 R3 current handle ownership with the claim inside the observed window → bind;
 R4 historical claims stay temporally unresolved (never classified); R5 portfolio overlap is
-evidence only; R6 current-profile bind — the sole current handle holder's display name matches a
+evidence standalone but feeds R8 — declared link + verified work overlap → confirm (≥3 distinct
+works shared between the entity's attributed works and the account's posts, the account side
+file-verified); R6 current-profile bind — the sole current handle holder's display name matches a
 retained artist name — and R7 current-profile reciprocal — the current holder's links resolve to
 the artist's own claimed record — bind temporally-unresolved claims (acquisition history too
 young for a window). Conflicts always gate.

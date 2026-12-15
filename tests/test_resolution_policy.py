@@ -40,6 +40,7 @@ from media_catalog.resolution.policy import (
     R4_HISTORICAL_WINDOW,
     R6_CURRENT_PROFILE_ALIAS,
     R7_CURRENT_PROFILE_RECIPROCAL,
+    R8_PORTFOLIO_LINK,
 )
 from media_catalog.resolution.report import run_resolution
 
@@ -173,7 +174,7 @@ def test_r1_resolves_the_murakami_shape(tmp_path: Path) -> None:
                   AND dp.decision_id = d.attribution_decision_id"""
         ).fetchone()
         assert row["decision_author"] == "policy"
-        assert row["policy_version"] == "resolution-policy-v4"
+        assert row["policy_version"] == "resolution-policy-v5"
         assert row["rule_id"] == R1_DECLARED_LINK_ALIAS
         assert json.loads(row["inputs_json"])["observed_value"] == "msuigun"
         # The identity exists and holds both members — downstream works.
@@ -777,6 +778,241 @@ def test_r5_verified_asset_md5s_count_as_portfolio_overlap(tmp_path: Path) -> No
         assert dry["would_confirm"] == 0  # still evidence only
 
 
+def test_r8_declared_link_plus_verified_work_overlap_confirms(tmp_path: Path) -> None:
+    """The operator's follow-up shape: the provider-declared link corroborated
+    by VERIFIED WORK OVERLAP instead of name matching.  The account's handle
+    and display match nothing (R1 abstains), no reciprocal exists (R2
+    abstains), but three attributed works share file-verified md5s with the
+    account's posts — R8 confirms where no other rule can."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:14", "portfolio_artist", [])
+        account = _seed_account(connection, "x", "970")
+        # The snapshot matches NO retained name: R1 must abstain.
+        _seed_snapshot(
+            connection,
+            account,
+            observed_at=LATER,
+            handle="unrelated_handle",
+            display_name="Totally Different",
+        )
+        run_id = _seed_discovery_run(connection)
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/unrelated_handle",
+            subject_attribution_id=entity,
+        )
+        reference = _seed_handle_reference(connection, "unrelated_handle")
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            subject_attribution_id=entity,
+        )
+        candidate_id = _seed_candidate(
+            connection, entity, target_account_id=account, evidence_observations=[(obs, link)]
+        )
+        # The entity's artist tag, linked once.
+        tag = int(
+            connection.execute(
+                """INSERT INTO tags (platform_id, category, name, normalization_version)
+                   VALUES (?, 'artist', 'portfolio_artist', 'test-v1')""",
+                (_platform_id(connection, "danbooru"),),
+            ).lastrowid
+        )
+        connection.execute(
+            """INSERT INTO attribution_tag_links
+                   (attribution_entity_id, tag_id, observed_at)
+               VALUES (?, ?, ?)""",
+            (entity, tag, NOW),
+        )
+        # Three works: attributed to the entity on danbooru (declared md5),
+        # posted by the account on x (file-VERIFIED asset md5).
+        for index, md5 in enumerate((("e" * 32), ("f" * 32), ("9" * 32))):
+            native = f"r8p{index}"
+            post = _seed_post(connection, "x", native, account)
+            occurrence = int(
+                connection.execute(
+                    """INSERT INTO media_occurrences
+                           (post_id, source_key, media_index, media_type, observed_at)
+                       VALUES (?, ?, 0, 'image', ?)""",
+                    (post, f"{native}:p0", NOW),
+                ).lastrowid
+            )
+            asset = int(
+                connection.execute(
+                    """INSERT INTO assets
+                           (verified_sha256, verified_md5, storage_kind, verification_method,
+                            verified_at)
+                       VALUES (?, ?, 'managed', 'byte-verification-v1', ?)""",
+                    (md5 * 2, md5, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO occurrence_assets
+                       (media_occurrence_id, asset_id, relationship, verification_source)
+                   VALUES (?, ?, 'identical', 'byte-verification-v1')""",
+                (occurrence, asset),
+            )
+            mirrored = int(
+                connection.execute(
+                    """INSERT INTO posts
+                           (platform_id, native_post_id, first_seen_at, last_seen_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (_platform_id(connection, "danbooru"), f"m-{native}", NOW, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO media_occurrences
+                       (post_id, source_key, media_index, media_type, declared_md5, observed_at)
+                   VALUES (?, ?, 0, 'image', ?, ?)""",
+                (mirrored, f"m-{native}:p0", md5, NOW),
+            )
+            connection.execute(
+                """INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at)
+                   VALUES (?, ?, ?, ?)""",
+                (mirrored, tag, NOW, NOW),
+            )
+        connection.commit()
+
+        dry = run_resolution(database, apply=False)
+        assert dry["rules"][R1_DECLARED_LINK_ALIAS]["would_accept"] == 0  # no alias agreement
+        assert dry["rules"][R2_RECIPROCAL_LINK]["would_accept"] == 0  # no reciprocal
+        assert dry["rules"][R8_PORTFOLIO_LINK]["would_accept"] == 1
+        assert dry["would_confirm"] == 1
+
+        applied = run_resolution(database, apply=True, acknowledge_dry_run=dry["report_digest"])
+        assert len(applied["applied_confirms"]) == 1
+        assert applied["applied_confirms"][0]["rule_id"] == R8_PORTFOLIO_LINK
+        row = connection.execute(
+            """SELECT dp.rule_id, dp.inputs_json FROM attribution_candidate_decisions d
+                 JOIN decision_provenance dp
+                   ON dp.ledger='attribution_candidate_decisions'
+                  AND dp.decision_id = d.attribution_decision_id"""
+        ).fetchone()
+        assert row["rule_id"] == R8_PORTFOLIO_LINK
+        inputs = json.loads(row["inputs_json"])
+        assert inputs["shared_verified_md5_count"] == 3
+        assert (
+            connection.execute(
+                "SELECT current_state FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()[0]
+            == "confirmed"
+        )
+
+
+def test_r8_requires_three_shared_works(tmp_path: Path) -> None:
+    """Two shared works are corroboration, not resolution: below the
+    threshold R8 abstains and the candidate stays pending (the overlap
+    still materializes as weak portfolio evidence)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:15", "thin_artist", [])
+        account = _seed_account(connection, "x", "971")
+        _seed_snapshot(
+            connection,
+            account,
+            observed_at=LATER,
+            handle="thin_handle",
+            display_name="No Match",
+        )
+        run_id = _seed_discovery_run(connection)
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://x.com/thin_handle",
+            subject_attribution_id=entity,
+        )
+        reference = _seed_handle_reference(connection, "thin_handle")
+        _reference_observation(
+            connection,
+            run_id,
+            reference,
+            link,
+            source_context="attribution.url",
+            subject_attribution_id=entity,
+        )
+        _seed_candidate(
+            connection, entity, target_account_id=account, evidence_observations=[(obs, link)]
+        )
+        tag = int(
+            connection.execute(
+                """INSERT INTO tags (platform_id, category, name, normalization_version)
+                   VALUES (?, 'artist', 'thin_artist', 'test-v1')""",
+                (_platform_id(connection, "danbooru"),),
+            ).lastrowid
+        )
+        connection.execute(
+            """INSERT INTO attribution_tag_links
+                   (attribution_entity_id, tag_id, observed_at)
+               VALUES (?, ?, ?)""",
+            (entity, tag, NOW),
+        )
+        for index, md5 in enumerate((("a" * 32), ("b" * 32))):
+            native = f"thin{index}"
+            post = _seed_post(connection, "x", native, account)
+            occurrence = int(
+                connection.execute(
+                    """INSERT INTO media_occurrences
+                           (post_id, source_key, media_index, media_type, observed_at)
+                       VALUES (?, ?, 0, 'image', ?)""",
+                    (post, f"{native}:p0", NOW),
+                ).lastrowid
+            )
+            asset = int(
+                connection.execute(
+                    """INSERT INTO assets
+                           (verified_sha256, verified_md5, storage_kind, verification_method,
+                            verified_at)
+                       VALUES (?, ?, 'managed', 'byte-verification-v1', ?)""",
+                    (md5 * 2, md5, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO occurrence_assets
+                       (media_occurrence_id, asset_id, relationship, verification_source)
+                   VALUES (?, ?, 'identical', 'byte-verification-v1')""",
+                (occurrence, asset),
+            )
+            mirrored = int(
+                connection.execute(
+                    """INSERT INTO posts
+                           (platform_id, native_post_id, first_seen_at, last_seen_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (_platform_id(connection, "danbooru"), f"m-{native}", NOW, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO media_occurrences
+                       (post_id, source_key, media_index, media_type, declared_md5, observed_at)
+                   VALUES (?, ?, 0, 'image', ?, ?)""",
+                (mirrored, f"m-{native}:p0", md5, NOW),
+            )
+            connection.execute(
+                """INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at)
+                   VALUES (?, ?, ?, ?)""",
+                (mirrored, tag, NOW, NOW),
+            )
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        assert report["would_confirm"] == 0
+        assert report["rules"][R8_PORTFOLIO_LINK]["abstained"] >= 1
+        assert (
+            connection.execute("SELECT count(*) FROM attribution_candidate_decisions").fetchone()[0]
+            == 0
+        )
+
+
 def _seed_r6_candidate(
     connection: sqlite3.Connection,
     *,
@@ -1258,7 +1494,7 @@ def test_resolution_cli_dispatch(monkeypatch, tmp_path: Path, capsys) -> None:
     def fake_run(_database, **kwargs):
         calls.append(kwargs)
         return {
-            "policy_version": "resolution-policy-v4",
+            "policy_version": "resolution-policy-v5",
             "mode": "apply" if kwargs.get("apply") else "dry-run",
             "report_digest": "abc123",
         }

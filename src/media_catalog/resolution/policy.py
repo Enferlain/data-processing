@@ -1,4 +1,4 @@
-"""The automated identity-resolution policy (`resolution-policy-v4`).
+"""The automated identity-resolution policy (`resolution-policy-v5`).
 
 Conservative, explainable acceptance rules over evidence COMBINATIONS —
 never bare score thresholds.  Every rule names the inputs it consumed; the
@@ -27,9 +27,15 @@ Rules (see docs/plans/automated-resolution.md §3 and the change's spec):
   time may predate the observed window.
 - R7 current_profile_reciprocal — the same temporally-unresolved shape,
   corroborated by a RECIPROCAL declaration instead of a display-name
-  match: the account's retained links resolve to one of the artist's own
-  claimed platform records (the evidence family R2 confirms on).  Fires
-  where R6 cannot — annotated display names past rung reach.
+  match (the account's retained links resolve to one of the artist's
+  own claimed platform records).  Fires where R6 cannot — annotated
+  display names past rung reach.
+- R8 portfolio_link — the provider-declared link (the trust anchor R1
+  uses) corroborated by WORK overlap instead of name matching: >=3
+  distinct md5s shared between the entity's attributed works and the
+  target account's author-participating posts, the account side
+  file-VERIFIED by the acquisition channel.  Fires where R1's alias
+  agreement fails (renamed handles) and R2's reciprocal is absent.
 """
 
 from __future__ import annotations
@@ -44,7 +50,7 @@ from media_catalog.lexical import RUNGS, strongest_rung
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.resolution import evidence as evidence_module
 
-POLICY_VERSION = "resolution-policy-v4"
+POLICY_VERSION = "resolution-policy-v5"
 
 R1_DECLARED_LINK_ALIAS = "R1_declared_link_alias"
 R2_RECIPROCAL_LINK = "R2_reciprocal_link"
@@ -53,6 +59,7 @@ R4_HISTORICAL_WINDOW = "R4_historical_window"
 R5_PORTFOLIO_OVERLAP = "R5_portfolio_overlap"
 R6_CURRENT_PROFILE_ALIAS = "R6_current_profile_alias"
 R7_CURRENT_PROFILE_RECIPROCAL = "R7_current_profile_reciprocal"
+R8_PORTFOLIO_LINK = "R8_portfolio_link"
 
 
 @dataclass(slots=True)
@@ -648,6 +655,96 @@ def evaluate_r7_bind(
         True,
         "current profile ownership + reciprocal declaration"
         " (temporally unresolved claim; window is supporting evidence)",
+        inputs,
+    )
+
+
+def evaluate_r8(
+    connection: sqlite3.Connection,
+    service: MatchReviewService,
+    candidate_id: int,
+) -> RuleOutcome:
+    """R8: the provider-declared link (the trust anchor R1 rests on)
+    corroborated by VERIFIED WORK OVERLAP instead of name matching — the
+    acceptance combination R5's evidence feeds.  >=3 distinct md5s shared
+    between the entity's attributed works (provider-declared) and the
+    target account's author-participating posts, the account side
+    file-VERIFIED by the acquisition channel (a mirror aggregator
+    reposting the works satisfies the overlap exactly as well, so the
+    DECLARATION carries the identity and the works corroborate it — the
+    same trust shape as R1, with byte-level corroboration instead of
+    lexical).  Fires where R1's alias agreement fails (renamed handles)
+    and R2's reciprocal is absent."""
+    row = connection.execute(
+        """SELECT subject_attribution_id, target_account_id
+             FROM attribution_match_candidates
+            WHERE attribution_candidate_id = ?""",
+        (candidate_id,),
+    ).fetchone()
+    if row is None or row["target_account_id"] is None:
+        return RuleOutcome(R8_PORTFOLIO_LINK, candidate_id, False, "no stable account target")
+    account_id = int(row["target_account_id"])
+    evidence = _candidate_evidence(connection, candidate_id)
+    official_links = evidence.get("official_link") or []
+    if not official_links:
+        return RuleOutcome(R8_PORTFOLIO_LINK, candidate_id, False, "no declared link")
+    shared = connection.execute(
+        """SELECT count(DISTINCT md5) FROM (
+               SELECT DISTINCT mo.declared_md5 AS md5
+                 FROM media_occurrences mo
+                 JOIN posts p ON p.post_id = mo.post_id
+                 JOIN post_tags pt ON pt.post_id = p.post_id
+                 JOIN attribution_tag_links atl ON atl.tag_id = pt.tag_id
+                WHERE atl.attribution_entity_id = ?
+                  AND mo.declared_md5 IS NOT NULL
+               INTERSECT
+               SELECT DISTINCT a.verified_md5 AS md5
+                 FROM assets a
+                 JOIN occurrence_assets oa ON oa.asset_id = a.asset_id
+                 JOIN media_occurrences mo2
+                   ON mo2.media_occurrence_id = oa.media_occurrence_id
+                 JOIN posts p2 ON p2.post_id = mo2.post_id
+                 JOIN post_participants pp ON pp.post_id = p2.post_id
+                WHERE pp.account_id = ? AND pp.role IN ('artist', 'author')
+                  AND a.verified_md5 IS NOT NULL
+           )""",
+        (int(row["subject_attribution_id"]), account_id),
+    ).fetchone()
+    count = int(shared[0]) if shared else 0
+    if count < 3:
+        return RuleOutcome(
+            R8_PORTFOLIO_LINK,
+            candidate_id,
+            False,
+            f"verified work overlap {count} below the 3-work threshold",
+        )
+    conflicts = service.evaluation_conflicts(candidate_id)
+    if conflicts:
+        return RuleOutcome(
+            R8_PORTFOLIO_LINK,
+            candidate_id,
+            False,
+            "conflicts: " + "; ".join(kind for kind, _ in conflicts),
+            {"conflicts": [kind for kind, _ in conflicts]},
+        )
+    if _same_platform_competition(connection, candidate_id, account_id):
+        return RuleOutcome(
+            R8_PORTFOLIO_LINK,
+            candidate_id,
+            False,
+            "same-platform competition for the target account",
+        )
+    inputs = {
+        "official_link_evidence": official_links[0]["evidence_id"],
+        "shared_verified_md5_count": count,
+        "subject_entity": int(row["subject_attribution_id"]),
+        "target_account": account_id,
+    }
+    return RuleOutcome(
+        R8_PORTFOLIO_LINK,
+        candidate_id,
+        True,
+        f"declared link + {count} verified shared works",
         inputs,
     )
 

@@ -338,16 +338,20 @@ def test_variant_parity_covers_archive_ambiguous_booru_and_unsupported(
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         with database.transaction():
             _seed(database)
-            x_platform_id = int(
+            # The unsupported-provider case needs a platform with NO media
+            # request policy — every default platform (including x, since
+            # x-media-v1) has one, so insert a policy-less platform.
+            unsupported_platform_id = int(
                 database.connection.execute(
-                    "SELECT platform_id FROM platforms WHERE platform_key = 'x'"
-                ).fetchone()[0]
+                    """INSERT INTO platforms (platform_key, display_name, base_url)
+                       VALUES ('fixture-unsupported', 'Fixture Unsupported', 'https://example.invalid/')"""
+                ).lastrowid
             )
             database.connection.execute(
                 """INSERT INTO posts (
                        post_id, platform_id, native_post_id, first_seen_at, last_seen_at
                    ) VALUES (3, ?, '300', ?, ?)""",
-                (x_platform_id, NOW, NOW),
+                (unsupported_platform_id, NOW, NOW),
             )
             database.connection.executemany(
                 """INSERT INTO media_occurrences (
