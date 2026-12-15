@@ -319,6 +319,57 @@ def test_pixiv_catalog_integration_preserves_profile_artwork_and_page_metadata(
         ]
 
 
+def test_single_page_artwork_with_empty_meta_pages_still_persists_media(
+    tmp_path: Path,
+) -> None:
+    """(bead data-processing-xux) the live App API reports single-page works
+    with ``meta_pages: []`` — an empty list, not null.  The captured fixture
+    carries null, so the original fallback missed the live shape and emitted
+    ZERO media occurrences: the artwork's bytes never reached the download
+    channel at all.  Both shapes must yield the one page occurrence."""
+    case = _suite_case("single_page_artwork")
+    body = json.loads(case.response.payload)
+    body["illust"]["meta_pages"] = []  # the live shape (captured 2026-12-15)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            json=body,
+            request=request,
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        PixivAdapter(
+            client=client, base_url="https://app-api.pixiv.net", refresh_token_env=None
+        ) as adapter,
+    ):
+        service = MetadataSyncService(
+            database,
+            adapter,
+            minimum_interval_seconds=0,
+            maximum_retries=0,
+            monotonic=lambda: 0.0,
+            sleep=lambda _seconds: None,
+            clock=lambda: "2026-08-10T00:00:00Z",
+        )
+        result = service.synchronize(
+            AdapterOperation.FETCH_POST,
+            "2001",
+            limits=SyncLimits(1, 1, 20, 10),
+        )
+        assert result.status == "complete"
+        occurrence = database.connection.execute(
+            """SELECT source_key, role, remote_url FROM media_occurrences
+                WHERE post_id = (SELECT post_id FROM posts WHERE native_post_id = '2001')"""
+        ).fetchone()
+        assert occurrence is not None
+        assert tuple(occurrence[:2]) == ("2001:p0", "page")
+        assert occurrence[2].startswith("https://i.pximg.net/")
+
+
 def test_series_membership_normalizes_as_evidence_only_external_reference() -> None:
     """(bead data-processing-7jx) a non-null series key lands exactly one
     external_reference item targeting the pixiv series stable id; null (the

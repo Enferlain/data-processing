@@ -46,6 +46,26 @@ Rules:
   different files); activation needs pixiv work ingestion (bead `xux`)
   or the broader media-harvest population.  8 new policy tests.
 
+### Fixed
+
+- **Pixiv artwork detail fetches now persist media occurrences (bead
+  `xux`, live-probe find)**: the App API reports single-page works with
+  `meta_pages: []` while the captured fixture carries `null` — the
+  page-occurrence fallback caught only null, so live detail fetches
+  emitted ZERO media occurrences and artwork bytes never reached the
+  download channel (tests stayed green against the fixture the whole
+  time).  Both shapes now yield the page occurrence; regression-tested
+  with the live shape, then proven live: 12/12 artwork detail fetches
+  and 13/13 byte verifications on the probe account, with 2 of the 13
+  verified originals matching catalog-declared md5s on gelbooru/sankaku
+  mirrors — byte-identical pixiv↔booru mirroring exists, so R8's
+  intersection is real.  Of the 7 R8-eligible pixiv accounts, 5 have
+  zero public works (their candidates abstain permanently), and the two
+  biggest portfolios sit behind the same-platform competition gate
+  (fail-closed until an operator resolves which entity owns the
+  account); the real activation population is the operator-bound
+  media-harvest.
+
 ## [2026-12-14]
 
 ### Added

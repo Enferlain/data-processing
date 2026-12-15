@@ -369,3 +369,37 @@ mirrored byte-identically on boorus) or the broader media-harvest
 population.  Two account-targeted candidates with genuine reciprocal
 declarations stay pending behind the same-platform competition gate
 (fail-closed, correct).
+
+## 8. xux probe: pixiv portfolio ingestion, live (2026-12-15)
+
+The pixiv work-ingestion channel existed unbuilt-but-wired: the adapter
+already implements LIST_ACCOUNT_POSTS (`catalog metadata
+pixiv-account-artworks`) and FETCH_POST (`pixiv-artwork`), and the
+pixiv-media download policy (i.pximg.net + app-api Referer) predates this
+change.  The live probe found ONE real blocker and fixed it:
+
+- **The single-page occurrence bug**: the App API reports single-page
+  works with `meta_pages: []` (empty list), while the captured fixture
+  carries `null` — the fallback only caught null, so live detail fetches
+  emitted ZERO media occurrences and artwork bytes never reached the
+  download channel.  Fixed (`if not page_data`), regression-tested with
+  the live shape, and proven live: 12/12 detail fetches then 13/13 byte
+  verifications on the probe account.
+
+- **Mirroring confirmed**: 2 of the 13 byte-verified pixiv originals
+  match catalog-declared md5s on gelbooru/sankaku mirror posts —
+  byte-identical pixiv↔booru mirroring exists in the data model, so R8's
+  intersection is real, not hypothetical.
+
+- **Honest activation yield**: 0 R8 confirmations today, and the reason
+  is now data, not mechanism.  Of the 7 R8-eligible pixiv accounts:
+  5 returned ZERO public works (deleted/migrated/purged accounts —
+  their candidates abstain permanently and correctly); the probe
+  account's first 12 works share none with its claimed entity's 10
+  attributed works; and the two biggest portfolios (89447404, 179+103
+  attributed works) sit behind the same-platform competition gate —
+  two entities claim the same account, and the conflict gate blocks
+  all rules until an operator resolves it (fail-closed, by design).
+  The real activation population is the operator-bound media-harvest
+  (144,269 candidates): artists whose pixiv originals ARE mirrored
+  byte-identically on the boorus their entities are tagged on.

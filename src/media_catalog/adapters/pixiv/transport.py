@@ -998,7 +998,11 @@ class PixivAdapter:
 
     def _page_occurrences(self, illust: Mapping[str, Any], native_id: str) -> list[dict[str, Any]]:
         page_data = illust.get("meta_pages")
-        if page_data is None:
+        # The App API reports single-page works with ``meta_pages`` as an
+        # EMPTY list or null (live capture 2026-12-15: []; the captured
+        # fixture: null) — both mean the one page lives on the illust root
+        # with ``meta_single_page`` carrying the original.
+        if not page_data:
             page_data = [illust]
         if not isinstance(page_data, list):
             raise AdapterFailure(

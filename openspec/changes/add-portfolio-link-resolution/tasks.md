@@ -16,3 +16,9 @@
 
 - [x] 3.1 Byte verification over pending targets' unverified x occurrences (42): XMediaPolicy admitted the public pbs CDN, 42/42 downloaded and verified (69 assets with verified md5s)
 - [x] 3.2 `--auto` resolution run after verification: R5 evidence 0 — 0 of the 42 verified md5s appear as declared md5s anywhere (liked x posts and booru-mirrored attributed works are different files); R8 dormant (correct); 2 genuine-reciprocal candidates stay pending behind the same-platform competition gate (fail-closed). Activation needs pixiv work ingestion (bead `xux`).
+
+## 4. xux probe: pixiv portfolio ingestion (bead `xux`)
+
+- [x] 4.1 Live probe found and fixed the single-page occurrence bug (`meta_pages: []` vs the captured fixture's `null` — zero media occurrences emitted for live detail fetches); regression-tested with the live shape
+- [x] 4.2 Pipeline proven live: listing (60 works) → 12/12 detail fetches → 13/13 byte verifications; 2 of 13 verified originals match catalog-declared md5s on gelbooru/sankaku mirrors (byte-identical mirroring exists)
+- [x] 4.3 Honest activation yield 0 — of the 7 R8-eligible pixiv accounts 5 have zero public works, the probe account's works don't overlap its claimed entity's, and the two biggest portfolios sit behind the same-platform competition gate (fail-closed); the real activation population is the operator-bound media-harvest (144,269 candidates)
