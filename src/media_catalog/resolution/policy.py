@@ -1,4 +1,4 @@
-"""The automated identity-resolution policy (`resolution-policy-v5`).
+"""The automated identity-resolution policy (`resolution-policy-v6`).
 
 Conservative, explainable acceptance rules over evidence COMBINATIONS —
 never bare score thresholds.  Every rule names the inputs it consumed; the
@@ -32,9 +32,11 @@ Rules (see docs/plans/automated-resolution.md §3 and the change's spec):
   display names past rung reach.
 - R8 portfolio_link — the provider-declared link (the trust anchor R1
   uses) corroborated by WORK overlap instead of name matching: >=3
-  distinct md5s shared between the entity's attributed works and the
-  target account's author-participating posts, the account side
-  file-VERIFIED by the acquisition channel.  Fires where R1's alias
+  distinct WORK COMPONENTS (the work-equivalence machinery — declared and
+  file-verified byte identity, anchors, relationships, labels; never raw
+  md5s, so pages and versions of one work count once) shared between
+  the entity's attributed works and the target account's
+  author-participating posts.  Fires where R1's alias
   agreement fails (renamed handles) and R2's reciprocal is absent.
 """
 
@@ -49,8 +51,9 @@ from media_catalog.discovery.support import now
 from media_catalog.lexical import RUNGS, strongest_rung
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.resolution import evidence as evidence_module
+from media_catalog.work_graph import WorkComponentIndex
 
-POLICY_VERSION = "resolution-policy-v5"
+POLICY_VERSION = "resolution-policy-v6"
 
 R1_DECLARED_LINK_ALIAS = "R1_declared_link_alias"
 R2_RECIPROCAL_LINK = "R2_reciprocal_link"
@@ -100,7 +103,12 @@ def _same_platform_competition(
     connection: sqlite3.Connection, candidate_id: int, target_account_id: int
 ) -> bool:
     """Another pending candidate claims the SAME target account from a
-    DIFFERENT subject entity — the target is contested."""
+    DIFFERENT subject — the target is contested.  Claimants whose subjects
+    share a CONFIRMED identity are one artist in two provider
+    representations, not competition (operator feedback 2026-12-15: the
+    raw-entity-id comparison permanently blocked both sides of every
+    merged pair — all 4 live cases were same-identity claimants, 0
+    genuine contests)."""
     row = connection.execute(
         """SELECT 1
              FROM attribution_match_candidates other
@@ -112,8 +120,20 @@ def _same_platform_competition(
                     SELECT subject_attribution_id FROM attribution_match_candidates
                      WHERE attribution_candidate_id = ?
               )
+              AND NOT EXISTS (  -- same-identity subjects are ONE claimant
+                    SELECT 1
+                      FROM identity_attribution_entities a
+                      JOIN identity_attribution_entities b
+                        ON b.identity_id = a.identity_id
+                     WHERE a.attribution_entity_id = other.subject_attribution_id
+                       AND b.attribution_entity_id = (
+                            SELECT subject_attribution_id
+                              FROM attribution_match_candidates
+                             WHERE attribution_candidate_id = ?
+                       )
+              )
             LIMIT 1""",
-        (target_account_id, candidate_id, candidate_id),
+        (target_account_id, candidate_id, candidate_id, candidate_id),
     ).fetchone()
     return row is not None
 
@@ -659,22 +679,77 @@ def evaluate_r7_bind(
     )
 
 
+def _entity_post_ids(connection: sqlite3.Connection, entity_id: int) -> set[int]:
+    """The posts attributed to the entity through retained tag links."""
+    return {
+        int(row[0])
+        for row in connection.execute(
+            """SELECT DISTINCT p.post_id
+                 FROM posts p
+                 JOIN post_tags pt ON pt.post_id = p.post_id
+                 JOIN attribution_tag_links atl ON atl.tag_id = pt.tag_id
+                WHERE atl.attribution_entity_id = ?""",
+            (entity_id,),
+        )
+    }
+
+
+def _account_post_ids(connection: sqlite3.Connection, account_id: int) -> set[int]:
+    """The account's author-participating posts."""
+    return {
+        int(row[0])
+        for row in connection.execute(
+            """SELECT DISTINCT p.post_id
+                 FROM posts p
+                 JOIN post_participants pp ON pp.post_id = p.post_id
+                WHERE pp.account_id = ? AND pp.role IN ('artist', 'author')""",
+            (account_id,),
+        )
+    }
+
+
+def _shared_work_components(
+    connection: sqlite3.Connection,
+    components: WorkComponentIndex,
+    entity_id: int,
+    account_id: int,
+) -> tuple[int, list[str]]:
+    """Distinct WORK COMPONENTS spanning the entity's attributed posts and
+    the account's author-participating posts, with the binding kinds that
+    joined them.  Components — not raw md5s — so multiple pages or
+    re-encoded versions of ONE work can never inflate a threshold
+    (operator feedback 2026-12-15)."""
+    shared = components.shared_between(
+        _entity_post_ids(connection, entity_id),
+        _account_post_ids(connection, account_id),
+    )
+    bindings: set[str] = set()
+    for component in shared:
+        bindings |= set(component.bindings)
+    return len(shared), sorted(bindings)
+
+
 def evaluate_r8(
     connection: sqlite3.Connection,
     service: MatchReviewService,
     candidate_id: int,
+    *,
+    components: WorkComponentIndex | None = None,
 ) -> RuleOutcome:
     """R8: the provider-declared link (the trust anchor R1 rests on)
     corroborated by VERIFIED WORK OVERLAP instead of name matching — the
-    acceptance combination R5's evidence feeds.  >=3 distinct md5s shared
-    between the entity's attributed works (provider-declared) and the
-    target account's author-participating posts, the account side
-    file-VERIFIED by the acquisition channel (a mirror aggregator
-    reposting the works satisfies the overlap exactly as well, so the
-    DECLARATION carries the identity and the works corroborate it — the
-    same trust shape as R1, with byte-level corroboration instead of
-    lexical).  Fires where R1's alias agreement fails (renamed handles)
-    and R2's reciprocal is absent."""
+    acceptance combination R5's evidence feeds.  >=3 distinct WORK
+    COMPONENTS shared between the entity's attributed works and the
+    target account's author-participating posts, derived through the
+    work-equivalence machinery (declared and file-verified byte identity,
+    work anchors, reviewed relationships, labels) so pages and versions
+    of one work count once.  The account side is file-verified by the
+    acquisition channel.  A mirror aggregator reposting the works
+    satisfies the overlap exactly as well, so the DECLARATION carries
+    the identity and the works corroborate it — the same trust shape as
+    R1, with byte-level corroboration instead of lexical.  Fires where
+    R1's alias agreement fails (renamed handles) and R2's reciprocal is
+    absent."""
     row = connection.execute(
         """SELECT subject_attribution_id, target_account_id
              FROM attribution_match_candidates
@@ -688,35 +763,17 @@ def evaluate_r8(
     official_links = evidence.get("official_link") or []
     if not official_links:
         return RuleOutcome(R8_PORTFOLIO_LINK, candidate_id, False, "no declared link")
-    shared = connection.execute(
-        """SELECT count(DISTINCT md5) FROM (
-               SELECT DISTINCT mo.declared_md5 AS md5
-                 FROM media_occurrences mo
-                 JOIN posts p ON p.post_id = mo.post_id
-                 JOIN post_tags pt ON pt.post_id = p.post_id
-                 JOIN attribution_tag_links atl ON atl.tag_id = pt.tag_id
-                WHERE atl.attribution_entity_id = ?
-                  AND mo.declared_md5 IS NOT NULL
-               INTERSECT
-               SELECT DISTINCT a.verified_md5 AS md5
-                 FROM assets a
-                 JOIN occurrence_assets oa ON oa.asset_id = a.asset_id
-                 JOIN media_occurrences mo2
-                   ON mo2.media_occurrence_id = oa.media_occurrence_id
-                 JOIN posts p2 ON p2.post_id = mo2.post_id
-                 JOIN post_participants pp ON pp.post_id = p2.post_id
-                WHERE pp.account_id = ? AND pp.role IN ('artist', 'author')
-                  AND a.verified_md5 IS NOT NULL
-           )""",
-        (int(row["subject_attribution_id"]), account_id),
-    ).fetchone()
-    count = int(shared[0]) if shared else 0
+    if components is None:
+        components = WorkComponentIndex(connection)
+    count, bindings = _shared_work_components(
+        connection, components, int(row["subject_attribution_id"]), account_id
+    )
     if count < 3:
         return RuleOutcome(
             R8_PORTFOLIO_LINK,
             candidate_id,
             False,
-            f"verified work overlap {count} below the 3-work threshold",
+            f"verified work overlap {count} components below the 3-work threshold",
         )
     conflicts = service.evaluation_conflicts(candidate_id)
     if conflicts:
@@ -736,7 +793,8 @@ def evaluate_r8(
         )
     inputs = {
         "official_link_evidence": official_links[0]["evidence_id"],
-        "shared_verified_md5_count": count,
+        "shared_component_count": count,
+        "component_bindings": bindings,
         "subject_entity": int(row["subject_attribution_id"]),
         "target_account": account_id,
     }
@@ -744,7 +802,8 @@ def evaluate_r8(
         R8_PORTFOLIO_LINK,
         candidate_id,
         True,
-        f"declared link + {count} verified shared works",
+        f"declared link + {count} verified shared works"
+        f" (bindings: {', '.join(bindings) or 'structural'})",
         inputs,
     )
 

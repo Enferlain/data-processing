@@ -174,7 +174,7 @@ def test_r1_resolves_the_murakami_shape(tmp_path: Path) -> None:
                   AND dp.decision_id = d.attribution_decision_id"""
         ).fetchone()
         assert row["decision_author"] == "policy"
-        assert row["policy_version"] == "resolution-policy-v5"
+        assert row["policy_version"] == "resolution-policy-v6"
         assert row["rule_id"] == R1_DECLARED_LINK_ALIAS
         assert json.loads(row["inputs_json"])["observed_value"] == "msuigun"
         # The identity exists and holds both members — downstream works.
@@ -335,6 +335,111 @@ def test_same_platform_competition_blocks_r1(tmp_path: Path) -> None:
 
         report = run_resolution(database, apply=False)
         assert report["would_confirm"] == 0
+
+
+def test_same_identity_claimants_are_not_competition(tmp_path: Path) -> None:
+    """Operator feedback 2026-12-15: the competition gate compared raw
+    entity ids, so two provider representations of ONE artist (operator-
+    merged into a confirmed identity) blocked each other forever.  Two
+    same-identity claimants are one artist, not a contested target: R1
+    resolves the well-supported claim while the weak sibling simply
+    abstains on its own evidence."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity, candidate_id = _seed_murakami_candidate(connection)
+        account = int(
+            connection.execute(
+                "SELECT target_account_id FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()[0]
+        )
+        # The second representation of the SAME artist.
+        sibling_entity = _seed_entity(connection, "e621", "e:9", "murakami_suigun", [])
+        _seed_candidate(connection, sibling_entity, target_account_id=account)
+        # The operator merged both representations into one identity.
+        from media_catalog.discovery.review import MatchReviewService
+
+        merge_candidate = _seed_candidate(connection, entity, target_attribution_id=sibling_entity)
+        connection.commit()  # seeding holds an implicit transaction; review opens its own
+        MatchReviewService(database).review(
+            f"attribution:{merge_candidate}", "confirmed", note="same artist, two records"
+        )
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        # No competition: the well-supported claim resolves.
+        assert report["would_confirm"] == 1
+
+
+def test_rejection_through_one_representation_blocks_the_sibling(tmp_path: Path) -> None:
+    """A rejection recorded through one representation of the artist must
+    fail-close confirms through its same-identity siblings — otherwise a
+    rejected pairing could be re-entered by confirming through the other
+    provider's record of the same artist."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity, candidate_id = _seed_murakami_candidate(connection)
+        account = int(
+            connection.execute(
+                "SELECT target_account_id FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()[0]
+        )
+        sibling_entity = _seed_entity(
+            connection, "e621", "e:10", "murakami_suigun", ["msuigun", "村上水軍"]
+        )
+        merge_candidate = _seed_candidate(connection, entity, target_attribution_id=sibling_entity)
+        connection.commit()  # seeding holds an implicit transaction; review opens its own
+        from media_catalog.discovery.review import MatchReviewService
+
+        service = MatchReviewService(database)
+        service.review(f"attribution:{merge_candidate}", "confirmed", note="one artist")
+        # The operator REJECTED this artist->account pairing through the
+        # first representation.
+        service.review(f"attribution:{candidate_id}", "rejected", note="wrong account")
+        # The sibling representation claims the same account with full
+        # evidence (alias agreement, declared link).
+        sibling_candidate = _seed_murakami_candidate_for(
+            connection, sibling_entity, account, handle="msuigun", display="村上水軍"
+        )
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        assert report["would_confirm"] == 0
+        # The conflict family fires through the identity-peer expansion:
+        # the rejection entered through one representation fails-close
+        # the claim made through its sibling.
+        conflicts = service.evaluation_conflicts(sibling_candidate)
+        assert any(kind == "rejected_same_identity" for kind, _ in conflicts)
+
+
+def _seed_murakami_candidate_for(
+    connection: sqlite3.Connection,
+    entity: int,
+    account: int,
+    *,
+    handle: str,
+    display: str,
+) -> int:
+    """A full R1-evidence claim (declared link + matching snapshot) for a
+    GIVEN entity and account — the sibling-claim seeding for conflict
+    tests."""
+    _seed_snapshot(connection, account, observed_at=LATER, handle=handle, display_name=display)
+    run_id = _seed_discovery_run(connection)
+    obs, link = _seed_link_observation(
+        connection,
+        run_id,
+        source_context="attribution.url",
+        original_url=f"https://www.pixiv.net/users/{account}",
+        subject_attribution_id=entity,
+    )
+    return _seed_candidate(
+        connection, entity, target_account_id=account, evidence_observations=[(obs, link)]
+    )
 
 
 def test_r2_reciprocal_declaration_resolves(tmp_path: Path) -> None:
@@ -897,7 +1002,7 @@ def test_r8_declared_link_plus_verified_work_overlap_confirms(tmp_path: Path) ->
         ).fetchone()
         assert row["rule_id"] == R8_PORTFOLIO_LINK
         inputs = json.loads(row["inputs_json"])
-        assert inputs["shared_verified_md5_count"] == 3
+        assert inputs["shared_component_count"] == 3
         assert (
             connection.execute(
                 "SELECT current_state FROM attribution_match_candidates"
@@ -1007,6 +1112,108 @@ def test_r8_requires_three_shared_works(tmp_path: Path) -> None:
         report = run_resolution(database, apply=False)
         assert report["would_confirm"] == 0
         assert report["rules"][R8_PORTFOLIO_LINK]["abstained"] >= 1
+        assert (
+            connection.execute("SELECT count(*) FROM attribution_candidate_decisions").fetchone()[0]
+            == 0
+        )
+
+
+def test_r8_multi_page_work_counts_as_one_component(tmp_path: Path) -> None:
+    """Operator feedback 2026-12-15: R8 counted distinct md5s, so ONE work
+    with 3 pages — mirrored page-per-post on the booru side, 3 page
+    occurrences on the account side — satisfied the 3-work threshold from
+    a single work.  Components through the work-equivalence machinery
+    bind the pages into ONE work; the threshold demands 3 distinct WORKS."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity = _seed_entity(connection, "danbooru", "d:16", "multipage_artist", [])
+        account = _seed_account(connection, "pixiv", "960")
+        _seed_snapshot(
+            connection,
+            account,
+            observed_at=LATER,
+            handle="renamed_handle",
+            display_name="No Overlap",
+        )
+        run_id = _seed_discovery_run(connection)
+        obs, link = _seed_link_observation(
+            connection,
+            run_id,
+            source_context="attribution.url",
+            original_url="https://www.pixiv.net/users/960",
+            subject_attribution_id=entity,
+        )
+        _seed_candidate(
+            connection, entity, target_account_id=account, evidence_observations=[(obs, link)]
+        )
+        tag = int(
+            connection.execute(
+                """INSERT INTO tags (platform_id, category, name, normalization_version)
+                   VALUES (?, 'artist', 'multipage_artist', 'test-v1')""",
+                (_platform_id(connection, "danbooru"),),
+            ).lastrowid
+        )
+        connection.execute(
+            """INSERT INTO attribution_tag_links
+                   (attribution_entity_id, tag_id, observed_at)
+               VALUES (?, ?, ?)""",
+            (entity, tag, NOW),
+        )
+        # ONE work: the account's artwork post carries 3 page occurrences
+        # with 3 file-verified md5s; the entity side mirrors each page as
+        # its own danbooru post (the booru page-per-post convention).
+        post = _seed_post(connection, "pixiv", "mp1", account)
+        for index, md5 in enumerate((("c" * 32), ("d" * 32), ("e" * 32))):
+            occurrence = int(
+                connection.execute(
+                    """INSERT INTO media_occurrences
+                           (post_id, source_key, media_index, media_type, observed_at)
+                       VALUES (?, ?, ?, 'image', ?)""",
+                    (post, f"mp1:p{index}", index, NOW),
+                ).lastrowid
+            )
+            asset = int(
+                connection.execute(
+                    """INSERT INTO assets
+                           (verified_sha256, verified_md5, storage_kind, verification_method,
+                            verified_at)
+                       VALUES (?, ?, 'managed', 'byte-verification-v1', ?)""",
+                    (md5 * 2, md5, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO occurrence_assets
+                       (media_occurrence_id, asset_id, relationship, verification_source)
+                   VALUES (?, ?, 'identical', 'byte-verification-v1')""",
+                (occurrence, asset),
+            )
+            mirrored = int(
+                connection.execute(
+                    """INSERT INTO posts
+                           (platform_id, native_post_id, first_seen_at, last_seen_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (_platform_id(connection, "danbooru"), f"m-mp{index}", NOW, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO media_occurrences
+                       (post_id, source_key, media_index, media_type, declared_md5, observed_at)
+                   VALUES (?, ?, 0, 'image', ?, ?)""",
+                (mirrored, f"m-mp{index}:p0", md5, NOW),
+            )
+            connection.execute(
+                """INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at)
+                   VALUES (?, ?, ?, ?)""",
+                (mirrored, tag, NOW, NOW),
+            )
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        # 3 matching md5s, but ONE work component: the pages bind through
+        # byte identity to the same account post.
+        assert report["rules"][R8_PORTFOLIO_LINK]["would_accept"] == 0
+        assert report["would_confirm"] == 0
         assert (
             connection.execute("SELECT count(*) FROM attribution_candidate_decisions").fetchone()[0]
             == 0
@@ -1494,7 +1701,7 @@ def test_resolution_cli_dispatch(monkeypatch, tmp_path: Path, capsys) -> None:
     def fake_run(_database, **kwargs):
         calls.append(kwargs)
         return {
-            "policy_version": "resolution-policy-v5",
+            "policy_version": "resolution-policy-v6",
             "mode": "apply" if kwargs.get("apply") else "dry-run",
             "report_digest": "abc123",
         }

@@ -44,6 +44,7 @@ from media_catalog.resolution.policy import (
     evaluate_r8,
     materialize_portfolio_overlap,
 )
+from media_catalog.work_graph import WorkComponentIndex
 
 MAX_EXAMPLES_PER_RULE = 5
 
@@ -116,6 +117,10 @@ def run_resolution(
     """
     connection = caller_connection(database)
     service = MatchReviewService(database)
+    # R8 counts distinct WORK COMPONENTS through the work-equivalence
+    # machinery; one read-only index per run (posts/media never change
+    # mid-run, and rebuilding per candidate would be quadratic).
+    work_components = WorkComponentIndex(connection)
     pending = _pending_candidates(connection)
 
     # Phase 1: evidence materialization (identical in dry-run and apply —
@@ -170,7 +175,10 @@ def run_resolution(
         for rule_id, evaluator in (
             (R1_DECLARED_LINK_ALIAS, evaluate_r1),
             (R2_RECIPROCAL_LINK, evaluate_r2),
-            (R8_PORTFOLIO_LINK, evaluate_r8),
+            (
+                R8_PORTFOLIO_LINK,
+                lambda c, s, cid: evaluate_r8(c, s, cid, components=work_components),
+            ),
         ):
             outcome = evaluator(connection, service, candidate_id)
             entry: dict[str, Any] = {

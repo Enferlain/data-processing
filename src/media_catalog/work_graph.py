@@ -38,6 +38,13 @@ from media_catalog.lexical import strongest_rung
 #: derived_from, ...) are deliberately absent: a variant is a different work.
 WORK_EQUIVALENCE_KINDS = frozenset({"same_bytes", "same_work"})
 
+#: File-verified byte identity: the acquisition channel's verified md5s
+#: bind works exactly like provider-declared ones (operator feedback
+#: 2026-12-15: account-side posts whose hashes are only verified, never
+#: declared, must join work components — otherwise the acceptance rules
+#: counting components cannot see the account side at all).
+VERIFIED_BINDING = "verified"
+
 #: Conclusion-grade epistemic statuses a work-identity edge may carry.
 CONCLUSION_STATUSES = frozenset({"observed", "verified", "derived", "reviewed"})
 
@@ -109,17 +116,38 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
              JOIN media_occurrences mo ON mo.media_occurrence_id = wr.media_occurrence_id"""
     ):
         components.union(("work", int(work_id)), ("post", int(post_id)))
-    # Byte identity: everything carrying the same declared md5 is one work.
-    first_by_md5: dict[str, int] = {}
+    # Byte identity by hash VALUE: declared and file-verified hashes of the
+    # same value join ONE component (operator feedback 2026-12-15) — the
+    # account side of an overlap often carries only verified hashes while
+    # the mirror side declares them, and separate registries would never
+    # connect the two.  Binding kinds stay distinct in the measurement.
+    value_post_kinds: dict[str, dict[int, set[str]]] = {}
     for post_id, declared_md5 in connection.execute(
         """SELECT DISTINCT mo.post_id, mo.declared_md5
              FROM media_occurrences mo
-            WHERE mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''
-            ORDER BY mo.declared_md5, mo.post_id"""
+            WHERE mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''"""
     ):
-        first = first_by_md5.setdefault(str(declared_md5), int(post_id))
-        if int(post_id) != first:
-            components.union(("post", int(post_id)), ("post", first), MD5_BINDING)
+        value_post_kinds.setdefault(str(declared_md5), {}).setdefault(int(post_id), set()).add(
+            MD5_BINDING
+        )
+    for post_id, verified_md5 in connection.execute(
+        """SELECT DISTINCT mo.post_id, a.verified_md5
+             FROM media_occurrences mo
+             JOIN occurrence_assets oa ON oa.media_occurrence_id = mo.media_occurrence_id
+             JOIN assets a ON a.asset_id = oa.asset_id
+            WHERE a.verified_md5 IS NOT NULL AND a.verified_md5 != ''"""
+    ):
+        value_post_kinds.setdefault(str(verified_md5), {}).setdefault(int(post_id), set()).add(
+            VERIFIED_BINDING
+        )
+    for posts in value_post_kinds.values():
+        if len(posts) < 2:
+            continue
+        ordered = sorted(posts)
+        kinds = set().union(*posts.values())
+        for post_id in ordered[1:]:
+            for binding in sorted(kinds):
+                components.union(("post", ordered[0]), ("post", post_id), binding)
     # Equivalence relationships: reviewed work identity beyond bytes.
     kind_marks = ", ".join("?" for _ in WORK_EQUIVALENCE_KINDS)
     status_marks = ", ".join("?" for _ in CONCLUSION_STATUSES)
@@ -174,6 +202,39 @@ def derive_work_keys(connection: sqlite3.Connection) -> dict[int, int]:
         int(post_id): components.find(("post", int(post_id)))[1]
         for (post_id,) in connection.execute("SELECT post_id FROM posts")
     }
+
+
+@dataclass(frozen=True, slots=True)
+class SharedComponent:
+    """One work component proven to span two post sets."""
+
+    key: int
+    bindings: frozenset[str]
+
+
+class WorkComponentIndex:
+    """Post-rooted lookup over the derived work components — the shared
+    surface the resolution policy counts TRUE works through (operator
+    feedback 2026-12-15: acceptance rules must count distinct work
+    components, never raw md5s, so versions and multiple pages of one
+    work cannot inflate a threshold).  Read-only; build once per run."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        components = _build_components(connection)
+        self._find = {
+            int(post_id): components.find(("post", int(post_id)))
+            for (post_id,) in connection.execute("SELECT post_id FROM posts")
+        }
+        self._bindings = {root: components.bindings(root) for root in set(self._find.values())}
+
+    def shared_between(self, posts_a: set[int], posts_b: set[int]) -> list[SharedComponent]:
+        """The components containing at least one post of each side."""
+        roots_a = {self._find[post] for post in posts_a if post in self._find}
+        roots_b = {self._find[post] for post in posts_b if post in self._find}
+        return [
+            SharedComponent(key=root[1], bindings=self._bindings.get(root, frozenset()))
+            for root in sorted(roots_a & roots_b)
+        ]
 
 
 @dataclass(frozen=True, slots=True)

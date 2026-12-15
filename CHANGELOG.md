@@ -66,6 +66,35 @@ Rules:
   account); the real activation population is the operator-bound
   media-harvest.
 
+- **`resolution-policy-v6`: identity-aware conflict gates; R8 counts
+  work components** (bead `data-processing-hrh`, OpenSpec change
+  `add-identity-aware-resolution-gates`, operator feedback 2026-12-15) —
+  two soundness holes, both measured live before fixing.  (1) The
+  same-platform competition gate compared raw subject entity ids, so two
+  provider representations of ONE artist (operator-merged into a
+  confirmed identity) blocked each other forever: all 4 live
+  competition-gated candidates were same-identity claimants (the
+  butterchalk danbooru/e621 pair claiming pixiv 89447404 — 53
+  byte-identical shared works prove one artist — plus the handle claim),
+  0 genuine contests.  Claimants sharing a confirmed identity are now
+  one artist, not a contested target; symmetrically, a rejection
+  recorded through one representation fails-close confirms through its
+  same-identity siblings (both conflict shapes), so a rejected pairing
+  cannot be re-entered through another provider's record.  (2) R8
+  counted distinct raw md5s: a 3-page work mirrored page-per-post
+  satisfied the 3-work threshold from ONE work.  R8 now counts distinct
+  work COMPONENTS through the work-equivalence machinery (new read-only
+  `WorkComponentIndex`, one build per run), which also gained
+  file-verified hash binding — declared and verified md5s of the same
+  value join one component (verified-only account posts previously
+  never joined any component, leaving the account side of an overlap
+  invisible).  Applied live through the integrated workflow: both
+  butterchalk representations resolved to the pixiv account under R1
+  (joining identity 2) and the `@merrowlover` handle claim bound under
+  R6 — the exact pair the operator's investigation asked about.  3 new
+  tests (same-identity claimants resolve; rejection through one
+  representation blocks the sibling; one multi-page work counts once).
+
 ### Changed
 
 - **OpenSpec change `add-portfolio-link-resolution` archived and its delta

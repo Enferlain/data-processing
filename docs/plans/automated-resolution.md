@@ -345,11 +345,15 @@ author-participating posts, and 0 of the entity-attributed works carry x
 source URLs — so the declaration must carry the identity and the works
 corroborate it (R1's trust shape, byte-level instead of lexical).
 
-**R8 (v5)**: official_link + >=3 distinct shared md5s (entity-declared
-INTERSECT account file-verified) + conflicts gate → confirm.  R5 stays
-evidence-only standalone and feeds this rule.  A faithful mirror
-satisfies the overlap exactly as well as the artist, so the rule never
-runs without the declaration.
+**R8 (v5, sharpened v6)**: official_link + >=3 distinct WORK COMPONENTS
+spanning the entity's attributed works and the account's
+author-participating posts (account side file-verified) + conflicts gate
+→ confirm.  v6 counts components through the work-equivalence machinery
+(declared and file-verified byte identity by hash VALUE, work anchors,
+reviewed relationships, labels) — never raw md5s, so pages and re-encoded
+versions of one work count once.  R5 stays evidence-only standalone and
+feeds this rule.  A faithful mirror satisfies the overlap exactly as well
+as the artist, so the rule never runs without the declaration.
 
 **The x media policy (bead `62s`)**: the acquisition channel had no
 platform policy for x, so every x occurrence failed at planning
@@ -397,9 +401,74 @@ change.  The live probe found ONE real blocker and fixed it:
   their candidates abstain permanently and correctly); the probe
   account's first 12 works share none with its claimed entity's 10
   attributed works; and the two biggest portfolios (89447404, 179+103
-  attributed works) sit behind the same-platform competition gate —
-  two entities claim the same account, and the conflict gate blocks
-  all rules until an operator resolves it (fail-closed, by design).
-  The real activation population is the operator-bound media-harvest
+  attributed works) sat behind the same-platform competition gate —
+  RESOLVED by the identity-aware gate (v6, section 9): both
+  representations confirmed to the account under R1.  The remaining
+  activation population is the operator-bound media-harvest
   (144,269 candidates): artists whose pixiv originals ARE mirrored
   byte-identically on the boorus their entities are tagged on.
+
+## 9. resolution-policy-v6: identity-aware gates, component counting (2026-12-15)
+
+Operator feedback round (bead `data-processing-hrh`, change
+`add-identity-aware-resolution-gates`): two soundness holes, both
+measured live before fixing.
+
+- **The competition gate compared raw entity ids**: two provider
+  representations of one artist (operator-merged into a confirmed
+  identity) blocked each other forever.  Live measurement: 4/4
+  competition-gated pending candidates were same-identity claimants, 0
+  genuine contests.  Entities 57 (danbooru `butterchalk`) and 58 (e621
+  `butterchalk`) ARE one artist — merged by the operator Dec 4 on the
+  work-graph candidate (53 byte-identical shared works); "competition
+  detection" should trigger duplicate-entity investigation, and the
+  investigation concluded: same artist.  v6 resolves claimants through
+  CONFIRMED identity membership; symmetrically, a rejection recorded
+  through one representation now fails-close confirms through its
+  same-identity siblings (both conflict shapes).
+
+- **R8 counted raw md5s**: one 3-page work mirrored page-per-post
+  satisfied the 3-work threshold.  v6 counts distinct WORK COMPONENTS
+  through the work-equivalence machinery (new read-only
+  `WorkComponentIndex`, one build per run), which also gained
+  file-verified hash binding — declared and verified md5s of the same
+  VALUE join one component (verified-only account posts previously
+  never joined any component at all).
+
+Applied live (digest `c527b0050544846f`, `--auto`): both butterchalk
+representations resolved to pixiv 89447404 under R1 (the merged artist
+now holds its pixiv account); the `@merrowlover` handle claim bound
+under R6.  Fixpoint verified.  472 pending remain.
+
+## 10. Entity-to-entity coverage measurement (operator item 3, 2026-12-15)
+
+Work-graph against the expanded metadata: 818 lineages (389 multi-work,
+261 with >=3 distinct works; depth: 167 with 5+ works).  Platform pairs
+of the deep lineages: danbooru+sankaku 177, danbooru+e621 42,
+e621+sankaku 42.  Name agreement among the >=3-work lineages: 217 exact,
+5 compact, 2 separator, 37 none.
+
+**The bottleneck is entity materialization, not evidence**: only 2 of
+the 261 deep lineages resolve to entities on both sides (the two already
+confirmed: butterchalk 53 works, d-rex 5), 11 on one side, and 248 on
+neither.  Tag-to-entity link coverage: danbooru 231/6,680 artist tags
+linked (the discovery pass creates entities there); e621 3/635; sankaku
+0/5,118; aibooru/e926 0.  The 217 exact-name deep lineages are blocked
+on entity creation, not on corroboration.
+
+**R9 shape (designed, next unit)**: a conservative entity-to-entity
+acceptance — the work-graph pass already creates `same_identity`
+entity-entity candidates through the reviewed contracts when both sides
+resolve; R9 consumes them: >=3 shared work components (the same
+`WorkComponentIndex`) + name agreement at a conservative rung (the
+independent attribution channel; rung-independent evidence naming both
+raw spellings) + both tags of DIFFERENT platforms (cross-provider, the
+lexical ladder never resolves a side alone) + conflicts gate → confirm
+entity-entity.  Mirrors collapse into the components they restate, so a
+booru pair reposting one artist's 3 works is 3 components only if the
+works are 3; faithful mirroring cannot inflate the count (the v6 fix).
+Before R9 can fire at scale, the entity-materialization gap must close:
+the sunkaku/e621 artist records behind the deep lineages' tags need
+fetch or promotion so the tags link to retained entities (the existing
+leads/fetch channels; no new bytes required — artist records are
+metadata).

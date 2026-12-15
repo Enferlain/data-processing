@@ -456,10 +456,29 @@ class MatchReviewService:
         ).fetchone()
         return int(row[0]) if row else None
 
+    def _identity_peer_ids(self, entity_id: int) -> list[int]:
+        """The entity and every attribution entity sharing its CONFIRMED
+        identity — one artist's provider representations (operator
+        feedback 2026-12-15: a decision recorded through one
+        representation must carry to the others, or a rejection could be
+        bypassed by confirming through a sibling entity)."""
+        rows = self.connection.execute(
+            """SELECT b.attribution_entity_id
+                 FROM identity_attribution_entities a
+                 JOIN identity_attribution_entities b
+                   ON b.identity_id = a.identity_id
+                WHERE a.attribution_entity_id = ?""",
+            (entity_id,),
+        ).fetchall()
+        return sorted({int(row[0]) for row in rows} or {entity_id})
+
     def _attribution_confirm_conflicts(self, candidate_id: int) -> list[tuple[str, str]]:
         """Contradicting evidence against confirming one attribution
         candidate: a rejected same-identity claim on the same entity-target
-        pair, or the entity and target already in different identities.
+        pair — the rejected subject expands through CONFIRMED identity
+        peers, so a rejection recorded through one representation
+        fails-close confirms through its siblings — or the entity and
+        target already in different identities.
         Entity targets (bead eiw) check the entity pair in either
         direction."""
         candidate = self.connection.execute(
@@ -483,18 +502,22 @@ class MatchReviewService:
         else:
             account_id = int(account_id)
         conflicts: list[tuple[str, str]] = []
+        # A rejection recorded through ONE representation of the artist
+        # fails-close confirms through every same-identity representation.
+        subject_peers = self._identity_peer_ids(entity_id)
+        peer_marks = ",".join("?" for _ in subject_peers)
         for row in self.connection.execute(
-            """SELECT c.attribution_candidate_id, c.target_account_id,
+            f"""SELECT c.attribution_candidate_id, c.target_account_id,
                       c.target_reference_id
                  FROM attribution_match_candidates c
                  JOIN attribution_candidate_decisions d
                    ON d.attribution_candidate_id = c.attribution_candidate_id
-                WHERE c.subject_attribution_id = ?
+                WHERE c.subject_attribution_id IN ({peer_marks})
                   AND c.attribution_candidate_id != ?
                   AND c.relation_kind = 'same_identity'
                   AND d.decision = 'rejected'
                 ORDER BY c.attribution_candidate_id""",
-            (entity_id, candidate_id),
+            (*subject_peers, candidate_id),
         ):
             rejected_account = row["target_account_id"]
             if rejected_account is None:
@@ -547,20 +570,35 @@ class MatchReviewService:
         self, candidate_id: int, entity_id: int, target_entity_id: int
     ) -> list[tuple[str, str]]:
         """Entity-pair conflict families: a rejected prior on the same
-        (unordered) pair, or both entities already in different identities."""
+        (unordered) pair — expanded through CONFIRMED identity peers, so a
+        rejection recorded through one representation fails-close the
+        pair in every representation — or both entities already in
+        different identities."""
         conflicts: list[tuple[str, str]] = []
+        subject_peers = self._identity_peer_ids(entity_id)
+        target_peers = self._identity_peer_ids(target_entity_id)
+        subject_marks = ",".join("?" for _ in subject_peers)
+        target_marks = ",".join("?" for _ in target_peers)
         for row in self.connection.execute(
-            """SELECT c.attribution_candidate_id
+            f"""SELECT c.attribution_candidate_id
                  FROM attribution_match_candidates c
                  JOIN attribution_candidate_decisions d
                    ON d.attribution_candidate_id = c.attribution_candidate_id
                 WHERE c.relation_kind = 'same_identity'
                   AND d.decision = 'rejected'
                   AND c.attribution_candidate_id != ?
-                  AND ((c.subject_attribution_id = ? AND c.target_attribution_id = ?)
-                    OR (c.subject_attribution_id = ? AND c.target_attribution_id = ?))
+                  AND ((c.subject_attribution_id IN ({subject_marks})
+                        AND c.target_attribution_id IN ({target_marks}))
+                    OR (c.subject_attribution_id IN ({target_marks})
+                        AND c.target_attribution_id IN ({subject_marks})))
                 ORDER BY c.attribution_candidate_id""",
-            (candidate_id, entity_id, target_entity_id, target_entity_id, entity_id),
+            (
+                candidate_id,
+                *subject_peers,
+                *target_peers,
+                *target_peers,
+                *subject_peers,
+            ),
         ):
             conflicts.append(
                 (
