@@ -41,6 +41,7 @@ from media_catalog.resolution.policy import (
     R6_CURRENT_PROFILE_ALIAS,
     R7_CURRENT_PROFILE_RECIPROCAL,
     R8_PORTFOLIO_LINK,
+    R9_ENTITY_PORTFOLIO,
 )
 from media_catalog.resolution.report import run_resolution
 
@@ -174,7 +175,7 @@ def test_r1_resolves_the_murakami_shape(tmp_path: Path) -> None:
                   AND dp.decision_id = d.attribution_decision_id"""
         ).fetchone()
         assert row["decision_author"] == "policy"
-        assert row["policy_version"] == "resolution-policy-v6"
+        assert row["policy_version"] == "resolution-policy-v7"
         assert row["rule_id"] == R1_DECLARED_LINK_ALIAS
         assert json.loads(row["inputs_json"])["observed_value"] == "msuigun"
         # The identity exists and holds both members — downstream works.
@@ -1220,6 +1221,181 @@ def test_r8_multi_page_work_counts_as_one_component(tmp_path: Path) -> None:
         )
 
 
+def _seed_r9_pair(
+    connection: sqlite3.Connection,
+    *,
+    shared_md5s: tuple[str, ...],
+    name_a: str,
+    name_b: str,
+    platform_b: str = "e621",
+) -> tuple[int, int]:
+    """The R9 shape: two entities (different platforms), each attributed
+    works carrying the SAME declared md5s — the booru mirror convention.
+    Returns (entity_a, entity_b)."""
+    entity_a = _seed_entity(connection, "danbooru", "d:r9a", name_a, [])
+    entity_b = _seed_entity(connection, platform_b, f"{platform_b[:2]}:r9b", name_b, [])
+    for entity, platform, prefix, tag_name in (
+        (entity_a, "danbooru", "da", f"{name_a}_da"),
+        (entity_b, platform_b, "db", f"{name_b}_db"),
+    ):
+        tag = int(
+            connection.execute(
+                """INSERT INTO tags (platform_id, category, name, normalization_version)
+                   VALUES (?, 'artist', ?, 'test-v1')""",
+                (_platform_id(connection, platform), tag_name),
+            ).lastrowid
+        )
+        connection.execute(
+            """INSERT INTO attribution_tag_links
+                   (attribution_entity_id, tag_id, observed_at)
+               VALUES (?, ?, ?)""",
+            (entity, tag, NOW),
+        )
+        for index, md5 in enumerate(shared_md5s):
+            post = int(
+                connection.execute(
+                    """INSERT INTO posts
+                           (platform_id, native_post_id, first_seen_at, last_seen_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (_platform_id(connection, platform), f"{prefix}p{index}", NOW, NOW),
+                ).lastrowid
+            )
+            connection.execute(
+                """INSERT INTO media_occurrences
+                       (post_id, source_key, media_index, media_type, declared_md5, observed_at)
+                   VALUES (?, ?, 0, 'image', ?, ?)""",
+                (post, f"{prefix}p{index}:p0", md5, NOW),
+            )
+            connection.execute(
+                """INSERT INTO post_tags (post_id, tag_id, first_seen_at, last_seen_at)
+                   VALUES (?, ?, ?, ?)""",
+                (post, tag, NOW, NOW),
+            )
+    return entity_a, entity_b
+
+
+def test_r9_confirms_cross_platform_entity_pair_from_shared_works(
+    tmp_path: Path,
+) -> None:
+    """Operator item 3: the conservative entity-entity combination — >=3
+    shared work components across a CROSS-PLATFORM pair + name agreement
+    at a conservative rung + no conflicts — confirms through the reviewed
+    machinery with full provenance (the butterchalk shape, at scale)."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a, entity_b = _seed_r9_pair(
+            connection,
+            shared_md5s=(("f" * 32), ("a" * 32), ("b" * 32)),
+            name_a="cafin_artist",
+            name_b="cafin_artist",
+        )
+        candidate_id = _seed_candidate(connection, entity_a, target_attribution_id=entity_b)
+        connection.commit()
+
+        dry = run_resolution(database, apply=False)
+        assert dry["rules"][R9_ENTITY_PORTFOLIO]["would_accept"] == 1
+        assert dry["would_confirm"] == 1
+        example = dry["rules"][R9_ENTITY_PORTFOLIO]["examples"][0]
+        assert example["inputs"]["shared_component_count"] == 3
+        assert example["inputs"]["name_agreement"] == "exact"
+
+        applied = run_resolution(database, apply=True, acknowledge_dry_run=dry["report_digest"])
+        assert len(applied["applied_confirms"]) == 1
+        assert applied["applied_confirms"][0]["rule_id"] == R9_ENTITY_PORTFOLIO
+        row = connection.execute(
+            """SELECT dp.rule_id, dp.inputs_json FROM attribution_candidate_decisions d
+                 JOIN decision_provenance dp
+                   ON dp.ledger = 'attribution_candidate_decisions'
+                  AND dp.decision_id = d.attribution_decision_id"""
+        ).fetchone()
+        assert row["rule_id"] == R9_ENTITY_PORTFOLIO
+        inputs = json.loads(row["inputs_json"])
+        assert inputs["shared_component_count"] == 3
+        assert inputs["matched_names"] == ["cafin_artist", "cafin_artist"]
+        # Both entities joined one identity.
+        identities = {
+            int(r[0])
+            for r in connection.execute(
+                """SELECT identity_id FROM identity_attribution_entities
+                   WHERE attribution_entity_id IN (?, ?)""",
+                (entity_a, entity_b),
+            )
+        }
+        assert len(identities) == 1
+        assert (
+            connection.execute(
+                "SELECT current_state FROM attribution_match_candidates"
+                " WHERE attribution_candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()[0]
+            == "confirmed"
+        )
+
+
+def test_r9_same_platform_entity_pair_abstains(tmp_path: Path) -> None:
+    """A same-platform entity pair is the provider's own records; only a
+    CROSS-PLATFORM pair carries independent corroboration."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a, entity_b = _seed_r9_pair(
+            connection,
+            shared_md5s=(("f" * 32), ("a" * 32), ("b" * 32)),
+            name_a="same_platform_artist",
+            name_b="same_platform_artist",
+            platform_b="danbooru",
+        )
+        _seed_candidate(connection, entity_a, target_attribution_id=entity_b)
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        assert report["rules"][R9_ENTITY_PORTFOLIO]["would_accept"] == 0
+        assert report["would_confirm"] == 0
+
+
+def test_r9_requires_name_agreement(tmp_path: Path) -> None:
+    """The collaboration-collision guard: two artists sharing three
+    collaborative works but sharing NO retained name are exactly the
+    collision shape — work overlap alone never confirms an entity pair."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a, entity_b = _seed_r9_pair(
+            connection,
+            shared_md5s=(("f" * 32), ("a" * 32), ("b" * 32)),
+            name_a="collab_artist_one",
+            name_b="collab_artist_two",
+        )
+        _seed_candidate(connection, entity_a, target_attribution_id=entity_b)
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        assert report["rules"][R9_ENTITY_PORTFOLIO]["would_accept"] == 0
+        assert (
+            connection.execute("SELECT count(*) FROM attribution_candidate_decisions").fetchone()[0]
+            == 0
+        )
+
+
+def test_r9_below_threshold_abstains(tmp_path: Path) -> None:
+    """Two shared works corroborate; three are the threshold."""
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        entity_a, entity_b = _seed_r9_pair(
+            connection,
+            shared_md5s=(("f" * 32), ("a" * 32)),
+            name_a="thin_pair_artist",
+            name_b="thin_pair_artist",
+        )
+        _seed_candidate(connection, entity_a, target_attribution_id=entity_b)
+        connection.commit()
+
+        report = run_resolution(database, apply=False)
+        assert report["rules"][R9_ENTITY_PORTFOLIO]["would_accept"] == 0
+
+
 def _seed_r6_candidate(
     connection: sqlite3.Connection,
     *,
@@ -1701,7 +1877,7 @@ def test_resolution_cli_dispatch(monkeypatch, tmp_path: Path, capsys) -> None:
     def fake_run(_database, **kwargs):
         calls.append(kwargs)
         return {
-            "policy_version": "resolution-policy-v6",
+            "policy_version": "resolution-policy-v7",
             "mode": "apply" if kwargs.get("apply") else "dry-run",
             "report_digest": "abc123",
         }

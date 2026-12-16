@@ -1,4 +1,4 @@
-"""The automated identity-resolution policy (`resolution-policy-v6`).
+"""The automated identity-resolution policy (`resolution-policy-v7`).
 
 Conservative, explainable acceptance rules over evidence COMBINATIONS —
 never bare score thresholds.  Every rule names the inputs it consumed; the
@@ -38,6 +38,12 @@ Rules (see docs/plans/automated-resolution.md §3 and the change's spec):
   the entity's attributed works and the target account's
   author-participating posts.  Fires where R1's alias
   agreement fails (renamed handles) and R2's reciprocal is absent.
+- R9 entity_portfolio — ENTITY-to-entity candidates: >=3 shared work
+  components between the two entities' attributed works, one
+  CROSS-PLATFORM pair, + name agreement between their retained names at
+  a conservative rung (the collaboration-collision guard: two distinct
+  artists sharing collaborative works never share names) + conflicts
+  gate → confirm.
 """
 
 from __future__ import annotations
@@ -53,7 +59,7 @@ from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.resolution import evidence as evidence_module
 from media_catalog.work_graph import WorkComponentIndex
 
-POLICY_VERSION = "resolution-policy-v6"
+POLICY_VERSION = "resolution-policy-v7"
 
 R1_DECLARED_LINK_ALIAS = "R1_declared_link_alias"
 R2_RECIPROCAL_LINK = "R2_reciprocal_link"
@@ -63,6 +69,7 @@ R5_PORTFOLIO_OVERLAP = "R5_portfolio_overlap"
 R6_CURRENT_PROFILE_ALIAS = "R6_current_profile_alias"
 R7_CURRENT_PROFILE_RECIPROCAL = "R7_current_profile_reciprocal"
 R8_PORTFOLIO_LINK = "R8_portfolio_link"
+R9_ENTITY_PORTFOLIO = "R9_entity_portfolio"
 
 
 @dataclass(slots=True)
@@ -804,6 +811,104 @@ def evaluate_r8(
         True,
         f"declared link + {count} verified shared works"
         f" (bindings: {', '.join(bindings) or 'structural'})",
+        inputs,
+    )
+
+
+def evaluate_r9(
+    connection: sqlite3.Connection,
+    service: MatchReviewService,
+    candidate_id: int,
+    *,
+    components: WorkComponentIndex | None = None,
+) -> RuleOutcome:
+    """R9: entity-to-entity portfolio acceptance (operator item 3) — the
+    conservative combination the work-graph pass's candidates were
+    waiting for.  >=3 shared work components between the two entities'
+    attributed works (the v6 component machinery — mirrors and
+    multi-page works cannot inflate the count), one CROSS-PLATFORM pair
+    (same-platform pairs are the provider's own records; cross-provider
+    work overlap is the independent corroboration), and name agreement
+    between their retained names at a conservative rung — the
+    collaboration-collision guard: two DISTINCT artists sharing
+    collaborative works never share names at exact/nfkc.  Conflicts
+    gate as everywhere (the entity-pair shape carries the v6
+    identity-peer expansion)."""
+    row = connection.execute(
+        """SELECT subject_attribution_id, target_attribution_id
+             FROM attribution_match_candidates
+            WHERE attribution_candidate_id = ?""",
+        (candidate_id,),
+    ).fetchone()
+    if row is None or row["target_attribution_id"] is None:
+        return RuleOutcome(R9_ENTITY_PORTFOLIO, candidate_id, False, "not an entity pair")
+    subject_entity = int(row["subject_attribution_id"])
+    target_entity = int(row["target_attribution_id"])
+    platform_rows = connection.execute(
+        """SELECT platform_id FROM attribution_entities
+            WHERE attribution_entity_id IN (?, ?)""",
+        (subject_entity, target_entity),
+    ).fetchall()
+    if len({int(r[0]) for r in platform_rows}) < 2:
+        return RuleOutcome(
+            R9_ENTITY_PORTFOLIO, candidate_id, False, "entity pair is not cross-platform"
+        )
+    if components is None:
+        components = WorkComponentIndex(connection)
+    shared = components.shared_between(
+        _entity_post_ids(connection, subject_entity),
+        _entity_post_ids(connection, target_entity),
+    )
+    bindings: set[str] = set()
+    for component in shared:
+        bindings |= set(component.bindings)
+    if len(shared) < 3:
+        return RuleOutcome(
+            R9_ENTITY_PORTFOLIO,
+            candidate_id,
+            False,
+            f"shared work components {len(shared)} below the 3-work threshold",
+        )
+    best: tuple[int, str, str] | None = None
+    for name_a in _entity_retained_names(connection, subject_entity):
+        for name_b in _entity_retained_names(connection, target_entity):
+            rung = strongest_rung(name_a, name_b)
+            if rung is None:
+                continue
+            rank = RUNGS.index(rung)
+            if best is None or rank < best[0]:
+                best = (rank, name_a, name_b)
+    if best is None or best[0] > RUNGS.index("nfkc"):
+        return RuleOutcome(
+            R9_ENTITY_PORTFOLIO,
+            candidate_id,
+            False,
+            "no name agreement between the entities at a conservative rung"
+            " (collaboration-collision guard)",
+        )
+    conflicts = service.evaluation_conflicts(candidate_id)
+    if conflicts:
+        return RuleOutcome(
+            R9_ENTITY_PORTFOLIO,
+            candidate_id,
+            False,
+            "conflicts: " + "; ".join(kind for kind, _ in conflicts),
+            {"conflicts": [kind for kind, _ in conflicts]},
+        )
+    inputs = {
+        "shared_component_count": len(shared),
+        "component_bindings": sorted(bindings),
+        "name_agreement": RUNGS[best[0]],
+        "matched_names": [best[1], best[2]],
+        "subject_entity": subject_entity,
+        "target_entity": target_entity,
+    }
+    return RuleOutcome(
+        R9_ENTITY_PORTFOLIO,
+        candidate_id,
+        True,
+        f"cross-platform entity pair + {len(shared)} shared works"
+        f" + name agreement at {RUNGS[best[0]]}",
         inputs,
     )
 

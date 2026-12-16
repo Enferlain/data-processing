@@ -472,3 +472,16 @@ the sunkaku/e621 artist records behind the deep lineages' tags need
 fetch or promotion so the tags link to retained entities (the existing
 leads/fetch channels; no new bytes required — artist records are
 metadata).
+
+**R9 executed (2026-12-16, `resolution-policy-v7`, bead
+`data-processing-b60`)**: the materialization ran first — 251 targeted
+artist-record fetches through the deep-lineage tags' own id-carrying
+leads (danbooru 186/186, e621 65/66, one transient; sankaku's 206
+names wait on an artist-fetch adapter that does not exist).  The
+work-graph pass moved from 2 to 41 both-sides resolutions and created
+37 entity-entity candidates; 36 were R9-eligible (zero conflict-gated)
+and all 36 confirmed on the first apply (digest
+`44ad37c283fadb1d`), each merging a cross-platform artist pair into
+one identity with provenance.  Fixpoint verified.  Standing: 380
+policy confirms + 117 policy bindings, 307 entity memberships across
+268 identities, 473 pending.

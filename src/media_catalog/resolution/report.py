@@ -35,6 +35,7 @@ from media_catalog.resolution.policy import (
     R6_CURRENT_PROFILE_ALIAS,
     R7_CURRENT_PROFILE_RECIPROCAL,
     R8_PORTFOLIO_LINK,
+    R9_ENTITY_PORTFOLIO,
     evaluate_r1,
     evaluate_r2,
     evaluate_r3_bind,
@@ -42,6 +43,7 @@ from media_catalog.resolution.policy import (
     evaluate_r6_bind,
     evaluate_r7_bind,
     evaluate_r8,
+    evaluate_r9,
     materialize_portfolio_overlap,
 )
 from media_catalog.work_graph import WorkComponentIndex
@@ -68,10 +70,15 @@ def _candidate_label(connection: sqlite3.Connection, candidate_id: int) -> dict[
                   ae.provider_attribution_id AS subject,
                   p.platform_key AS target_platform,
                   a.native_account_id AS target_native_id,
-                  pr.native_identifier AS target_handle
+                  pr.native_identifier AS target_handle,
+                  te.provider_attribution_id AS target_entity,
+                  tep.platform_key AS target_entity_platform
              FROM attribution_match_candidates c
              JOIN attribution_entities ae
                ON ae.attribution_entity_id = c.subject_attribution_id
+             LEFT JOIN attribution_entities te
+               ON te.attribution_entity_id = c.target_attribution_id
+             LEFT JOIN platforms tep ON tep.platform_id = te.platform_id
              LEFT JOIN accounts a ON a.account_id = c.target_account_id
              LEFT JOIN platforms p ON p.platform_id = a.platform_id
              LEFT JOIN platform_references pr
@@ -81,6 +88,13 @@ def _candidate_label(connection: sqlite3.Connection, candidate_id: int) -> dict[
     ).fetchone()
     if row is None:
         return {"candidate_id": candidate_id}
+    if row["target_entity"] is not None:
+        return {
+            "candidate_id": candidate_id,
+            "subject": str(row["subject"]),
+            "target": str(row["target_entity"]),
+            "target_platform": str(row["target_entity_platform"] or "attribution-entity"),
+        }
     return {
         "candidate_id": candidate_id,
         "subject": str(row["subject"]),
@@ -178,6 +192,10 @@ def run_resolution(
             (
                 R8_PORTFOLIO_LINK,
                 lambda c, s, cid: evaluate_r8(c, s, cid, components=work_components),
+            ),
+            (
+                R9_ENTITY_PORTFOLIO,
+                lambda c, s, cid: evaluate_r9(c, s, cid, components=work_components),
             ),
         ):
             outcome = evaluator(connection, service, candidate_id)
@@ -324,6 +342,12 @@ def _build_report(
         },
         R8_PORTFOLIO_LINK: {
             "label": "R8 declared link + verified work overlap",
+            "would_accept": 0,
+            "abstained": 0,
+            "examples": [],
+        },
+        R9_ENTITY_PORTFOLIO: {
+            "label": "R9 entity pair + shared works + name agreement",
             "would_accept": 0,
             "abstained": 0,
             "examples": [],

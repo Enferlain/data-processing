@@ -13,6 +13,43 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-16]
+
+### Added
+
+- **`resolution-policy-v7`: R9 — entity-to-entity resolution from shared
+  works plus name agreement** (bead `data-processing-b60`, OpenSpec change
+  `add-entity-portfolio-resolution`, operator feedback item 3) — closes
+  the coverage gap the audit found: every confirm rule required an
+  account target, so work-graph candidates (attribution entity to
+  attribution entity) were structurally excluded from automatic
+  acceptance.  First the prerequisite, targeted entity materialization:
+  251 artist-record fetches behind deep (>=3-work) lineage tags through
+  their own recorded id-carrying leads — metadata only, no media bytes
+  (danbooru 186/186, e621 65/66 with one transient; sankaku's 206 names
+  wait on an artist-fetch adapter that does not exist — the honest
+  limit).  The work-graph pass then moved from 2 to 41 both-sides
+  resolutions and created 37 entity-entity candidates.  **R9** confirms
+  such a candidate when ALL hold: >=3 shared work components between
+  the entities' attributed works (the v6 component machinery — mirrors
+  and multi-page works cannot inflate the count), a CROSS-PLATFORM pair
+  (same-platform is one provider's own records), name agreement between
+  their retained names at exact/NFKC — the collaboration-collision
+  guard: two distinct artists sharing collaborative works never share
+  names — and no standing conflict (entity-pair shape with the v6
+  identity-peer expansion).  Measured eligible before implementation:
+  36, zero conflict-gated; the dry-run accepted exactly those 36 with
+  clean stratified examples (`cafin` 25 works, `axianorange` 9,
+  `Norankkori`/`norankkori` at NFKC, `arrax_(wdah8558)`, `brikot`).
+  Applied through the integrated workflow (digest
+  `44ad37c283fadb1d`): **36 cross-platform artist identities merged**
+  with full provenance (component count, binding kinds, agreement rung,
+  both matched names); fixpoint verified.  Standing policy state: 380
+  confirms (R1 268, R2 76, R9 36) + 117 bindings; entity memberships 307
+  across 268 identities; 473 pending.  4 new tests (confirm with
+  provenance, same-platform abstain, collision shape abstain, threshold
+  abstain).
+
 ## [2026-12-15]
 
 ### Added
