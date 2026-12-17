@@ -485,3 +485,44 @@ and all 36 confirmed on the first apply (digest
 one identity with provenance.  Fixpoint verified.  Standing: 380
 policy confirms + 117 policy bindings, 307 entity memberships across
 268 identities, 473 pending.
+
+## 11. Sankaku content pilot (operator item 7, 2026-12-17)
+
+**Selection**: 500 posts, one per artist tag, harvest pool only (md5 not
+declared on any other platform; the elsewhere-md5 set of 24,125 is the R8
+pool and excluded by design).  The pilot is a content-acquisition
+experiment, not an identity strategy: these bytes feed no resolution
+rule, and R5/R8 are unaffected by them.
+
+**Policy (`sankaku-media-v2`)**: the media request policy admits both
+wire-observed signed-CDN hosts, `s.sankakucomplex.com` and
+`v.sankakucomplex.com` (the live API's `file_url` returns `s.` for the
+broad post population; `v.` persists for some posts).  Version bumped —
+a planned item's policy version is part of its staleness contract.  7
+new tests: both hosts accepted; untrusted host, scheme, and port
+rejected.
+
+**Batch refresh fails — the channel's shape**: run 19 (batched refresh,
+then download) verified its first 55 files (157,538,257 bytes; every
+md5 declared==verified) and stopped at the CLI's default
+`--max-seconds 300`, not the byte cap.  The retry with a proper time
+budget (run 20) failed all 445: 384 `policy_failure` (`s.` URLs
+302-redirect to `chan.sankakucomplex.com/expired.png`, the provider's
+dead-link shape — fail-closed correctly) and 61 `authorization_denied`
+(`v.` 403).  Wire probes with the policy's exact headers confirm the root
+cause: **signed media tokens die within roughly 25-40 minutes of issuance
+regardless of their `e=`/`expires=` parameters** — a URL's own expiry
+parameters are not the token's lifetime.  Batch-refresh-then-download
+cannot work at any batch size.
+
+**Interleaved per-item (the working shape)**: refresh one post's signed
+URL, immediately download and verify that one occurrence, repeat
+(55 + 365 + 74 = 494 across run 19 and the two interleaved passes).
+Result: **494/500 occurrences verified, md5 declared==verified in all
+494, retained bytes 1,499,976,599 (~1.40 GiB, inside the 2 GiB cap;
+1.70 GiB received including discarded partials)**; detected types 271
+jpeg, 212 png, 8 gif, 3 webp.  The 6 permanent failures are all
+`response_too_large`: responses above the 128 MiB per-item ceiling (5
+long-form gif, 1 webp; sankaku's payload declares no file size for these,
+so the size only manifests on the wire) — bounded and honest, not
+retried further.

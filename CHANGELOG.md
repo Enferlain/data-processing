@@ -13,6 +13,12 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-17]
+
+### Added
+
+- **`sankaku-media-v2` admits both signed-CDN hosts; the 500-file content pilot completed at 494 verified** (operator feedback item 7) — the sankaku media request policy admits `s.sankakucomplex.com` alongside `v.sankakucomplex.com` (both wire-observed; version bumped because a planned item's policy version is part of its staleness contract), with tests for host admission and rejection of untrusted host, scheme, and port. The bounded pilot (500 posts, one per artist tag, harvest pool only — content acquisition, not identity strategy) established the channel's shape: signed media tokens die within ~25-40 minutes of issuance regardless of their `e=`/`expires=` parameters, so batched refresh-then-download fails wholesale (384 dead-link redirects, 61 403s), while interleaved per-item refresh→download→verify worked — 494/500 occurrences verified with md5 declared==verified in every file, 1.40 GiB retained inside the 2 GiB cap; the 6 permanent failures are `response_too_large` responses above the 128 MiB per-item ceiling (5 long-form gif, 1 webp).
+
 ## [2026-12-16]
 
 ### Added

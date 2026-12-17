@@ -273,6 +273,52 @@ def test_x_policy_is_registered_for_the_x_platform() -> None:
     assert media_request_policy_for_platform("x") is X_MEDIA_POLICY
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://s.sankakucomplex.com/data/47/d0/47d09b44546fe485bc5aec36788af1db.png?e=1797454151&m=token",
+        "https://v.sankakucomplex.com/data/97/8d/978dc27781b83f2346c220757f142a77.jpg?e=1797454151&m=token",
+    ],
+)
+def test_sankaku_policy_accepts_both_observed_cdn_hosts(url: str) -> None:
+    """(2026-12-16) The live API's file_url returns BOTH hosts: s. for the
+    broad post population (200/200 sampled sweep payloads), v. for some
+    posts. Both are admitted — both are observed on the wire."""
+    policy = media_request_policy_for_platform("sankaku")
+    recipe = policy.recipe(
+        media_occurrence_id=3494,
+        variant_key="primary",
+        selected_url=url,
+    )
+
+    assert recipe.provider == "sankaku"
+    assert recipe.policy.version == "sankaku-media-v2"
+    assert recipe.response.accepts("image/png")
+    assert recipe.response.accepts("video/mp4")
+
+
+@pytest.mark.parametrize(
+    ("url", "category"),
+    [
+        ("https://cdn.sankakucomplex.com/data/file.jpg", "host_not_allowed"),
+        ("https://sankakucomplex.com/data/file.jpg", "host_not_allowed"),
+        ("https://s.evil.example/data/file.jpg", "host_not_allowed"),
+        ("http://s.sankakucomplex.com/data/file.jpg", "scheme_not_allowed"),
+        ("https://s.sankakucomplex.com:8443/data/file.jpg", "port_not_allowed"),
+    ],
+)
+def test_sankaku_policy_rejects_untrusted_media_destinations(url: str, category: str) -> None:
+    policy = media_request_policy_for_platform("sankaku")
+    with pytest.raises(RequestPolicyError) as captured:
+        policy.recipe(
+            media_occurrence_id=3494,
+            variant_key="primary",
+            selected_url=url,
+        )
+
+    assert captured.value.category == category
+
+
 def test_e621_policy_validates_each_redirect_without_deriving_urls() -> None:
     selected = "https://static1.e621.net/original/ab/returned.jpg?signature=hidden"
     recipe = E621_MEDIA_POLICY.recipe(

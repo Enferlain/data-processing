@@ -324,11 +324,19 @@ class XMediaPolicy(MediaRequestPolicy):
 
 
 class SankakuMediaPolicy(MediaRequestPolicy):
-    """Observed signed CDN, with the media User-Agent used by native clients."""
+    """Observed signed CDN, with the media User-Agent used by native clients.
 
-    identity = PolicyIdentity("sankaku-media", "sankaku-media-v1")
+    ``s.sankakucomplex.com`` joins the admitted hosts at v2: the live API's
+    ``file_url`` returns it for the broad post population (200/200 sampled
+    payloads in the 2026-12 sweep runs; ``v.`` continues to appear for some
+    posts) — both hosts are observed on the wire, the family's admission
+    convention.  Version bumped: a planned item's policy version is part of
+    its staleness contract.
+    """
+
+    identity = PolicyIdentity("sankaku-media", "sankaku-media-v2")
     provider = "sankaku"
-    allowed_hosts = frozenset({"v.sankakucomplex.com"})
+    allowed_hosts = frozenset({"s.sankakucomplex.com", "v.sankakucomplex.com"})
     redirect_hosts = allowed_hosts
     headers = MappingProxyType(
         {
