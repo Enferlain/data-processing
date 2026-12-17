@@ -23,6 +23,10 @@ Rules:
 
 - **R8 keeps its account-side file-verification requirement at component level** (`resolution-policy-v8`, operator review of the component-counting refactor) — a shared work component now counts toward R8 only when some md5 value it contains is both declared on an entity-side post and file-verified on an account-side post (the original pre-v6 acceptance combination, preserved at component granularity): components bound only by declared hashes or structural edges (work anchors, reviewed relationships, labels) remain corroborating evidence — visible to R5 and R9 — but are never file-verified overlap, and the rule's wording no longer calls them verified. Zero live impact: R8 has never confirmed live (no `decision_provenance` rows; dry-run before and after both show 0 accepts, 473 abstentions). New tests pin both exclusion shapes (declared-only and relationship-bound shared components abstain while the component index still reports them shared).
 
+### Changed
+
+- **OpenSpec changes `add-identity-aware-resolution-gates` and `add-entity-portfolio-resolution` archived and their deltas synced into the main spec**: the acceptance-combination requirement of `automated-identity-resolution` now carries identity-aware conflict/competition semantics, component counting with the account-side file-verification requirement (a portfolio-link component counts only when a hash value it contains is declared on an entity-side post and file-verified on an account-side post), and the new entity-pair requirement (cross-platform entities resolve from ≥3 shared work components plus name agreement at exact/NFKC); all 33 main specs validate.
+
 ## [2026-12-16]
 
 ### Added

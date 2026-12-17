@@ -32,7 +32,7 @@ The resolution policy SHALL evaluate the same conflict families the reviewed con
 
 ### Requirement: The resolution policy resolves candidates from evidence combinations
 
-The system SHALL evaluate pending identity candidates against a versioned resolution policy whose acceptance rules are defined over named evidence COMBINATIONS — provider-declared profile links, alias agreement between acquired profile metadata and retained entity names, reciprocal profile links, temporal handle-window evidence, and verified work overlap corroborating a provider-declared link — and SHALL NOT accept on a bare numeric score threshold alone. Every rule SHALL name the inputs it consumed, and a candidate SHALL resolve only when the rule's full combination holds. Work overlap SHALL be counted in distinct work components derived through the work-equivalence machinery (declared and file-verified byte identity by hash value, work anchors, reviewed relationships, operator labels) — never as distinct raw hashes, so multiple pages or re-encoded versions of one work cannot inflate a threshold. The policy version SHALL be recorded with every decision it makes.
+The system SHALL evaluate pending identity candidates against a versioned resolution policy whose acceptance rules are defined over named evidence COMBINATIONS — provider-declared profile links, alias agreement between acquired profile metadata and retained entity names, reciprocal profile links, temporal handle-window evidence, and verified work overlap corroborating a provider-declared link — and SHALL NOT accept on a bare numeric score threshold alone. Every rule SHALL name the inputs it consumed, and a candidate SHALL resolve only when the rule's full combination holds. Work overlap SHALL be counted in distinct work components derived through the work-equivalence machinery (declared and file-verified byte identity by hash value, work anchors, reviewed relationships, operator labels) — never as distinct raw hashes, so multiple pages or re-encoded versions of one work cannot inflate a threshold. For the portfolio-link rule, a component SHALL count only when the overlap is file-verified on the account side: some hash value the component contains is BOTH declared on an entity-side post AND file-verified on an account-side post by the acquisition channel. Components bound only by declared hashes or structural edges (work anchors, reviewed relationships, operator labels) are corroborating evidence and SHALL NOT be counted or described as file-verified overlap. The policy version SHALL be recorded with every decision it makes.
 
 #### Scenario: Declared link plus alias agreement resolves
 
@@ -41,13 +41,18 @@ The system SHALL evaluate pending identity candidates against a versioned resolu
 
 #### Scenario: Declared link plus verified work overlap resolves
 
-- **WHEN** a pending candidate carries provider-declared `official_link` evidence, its alias agreement does not reach any rule (renamed or unrelated metadata), no reciprocal declaration exists, and at least 3 distinct work components span the subject entity's attributed works and the target account's author-participating posts with no standing conflict
-- **THEN** the policy confirms the candidate through the existing confirm machinery, recording decision author `policy`, the rule id, the shared-component count, and the component binding kinds as provenance
+- **WHEN** a pending candidate carries provider-declared `official_link` evidence, its alias agreement does not reach any rule (renamed or unrelated metadata), no reciprocal declaration exists, and at least 3 distinct work components span the subject entity's attributed works and the target account's author-participating posts — each counting component carrying a hash value that is BOTH declared on an entity-side post AND file-verified on an account-side post — with no standing conflict
+- **THEN** the policy confirms the candidate through the existing confirm machinery, recording decision author `policy`, the rule id, the file-verified shared-component count, the total shared-component count, and the component binding kinds as provenance
 
 #### Scenario: Work overlap below the threshold abstains
 
-- **WHEN** fewer than 3 distinct work components span the entity's attributed works and the target account's posts
+- **WHEN** fewer than 3 file-verified shared work components span the entity's attributed works and the target account's posts (components bound only by declared hashes or structural edges do not count)
 - **THEN** the overlap materializes as weak portfolio evidence and the candidate remains pending; the count never substitutes for the combination
+
+#### Scenario: Declared-only and structural components are not file-verified overlap
+
+- **WHEN** the entity's attributed posts and the account's posts share work components bound only by declared hash values (no verified bytes on either side) or only by structural edges (work anchors, reviewed relationships, operator labels)
+- **THEN** the portfolio-link rule abstains and its abstention names the file-verified overlap count; those components remain corroborating evidence (portfolio-overlap materialization, entity-portfolio rules) and are never described as file-verified overlap
 
 #### Scenario: One multi-page work counts once
 
