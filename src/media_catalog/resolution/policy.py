@@ -1,4 +1,4 @@
-"""The automated identity-resolution policy (`resolution-policy-v7`).
+"""The automated identity-resolution policy (`resolution-policy-v8`).
 
 Conservative, explainable acceptance rules over evidence COMBINATIONS —
 never bare score thresholds.  Every rule names the inputs it consumed; the
@@ -57,9 +57,9 @@ from media_catalog.discovery.support import now
 from media_catalog.lexical import RUNGS, strongest_rung
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.resolution import evidence as evidence_module
-from media_catalog.work_graph import WorkComponentIndex
+from media_catalog.work_graph import SharedComponent, WorkComponentIndex
 
-POLICY_VERSION = "resolution-policy-v7"
+POLICY_VERSION = "resolution-policy-v8"
 
 R1_DECLARED_LINK_ALIAS = "R1_declared_link_alias"
 R2_RECIPROCAL_LINK = "R2_reciprocal_link"
@@ -715,25 +715,55 @@ def _account_post_ids(connection: sqlite3.Connection, account_id: int) -> set[in
     }
 
 
-def _shared_work_components(
+def _file_verified_shared_components(
     connection: sqlite3.Connection,
     components: WorkComponentIndex,
     entity_id: int,
     account_id: int,
-) -> tuple[int, list[str]]:
-    """Distinct WORK COMPONENTS spanning the entity's attributed posts and
-    the account's author-participating posts, with the binding kinds that
-    joined them.  Components — not raw md5s — so multiple pages or
+    shared: list[SharedComponent],
+) -> list[SharedComponent]:
+    """The shared work components whose overlap is FILE-VERIFIED on the
+    account side — the account-side verification requirement, preserved
+    at component granularity (operator feedback 2026-12-17).  A
+    component counts only when some md5 value it contains is BOTH
+    declared on an entity-side post AND file-verified on an account-side
+    post (the acquisition channel's bytes); components joined only by
+    declared hashes or structural edges (work anchors, relationships,
+    labels) are corroborating evidence (R5, R9), never file-verified
+    overlap.  Components — not raw md5s — so multiple pages or
     re-encoded versions of ONE work can never inflate a threshold
     (operator feedback 2026-12-15)."""
-    shared = components.shared_between(
-        _entity_post_ids(connection, entity_id),
-        _account_post_ids(connection, account_id),
-    )
-    bindings: set[str] = set()
-    for component in shared:
-        bindings |= set(component.bindings)
-    return len(shared), sorted(bindings)
+    shared_keys = {component.key for component in shared}
+    verified_keys: set[int] = set()
+    for (value,) in connection.execute(
+        """SELECT DISTINCT mo.declared_md5 AS md5
+             FROM media_occurrences mo
+             JOIN posts p ON p.post_id = mo.post_id
+             JOIN post_tags pt ON pt.post_id = p.post_id
+             JOIN attribution_tag_links atl ON atl.tag_id = pt.tag_id
+            WHERE atl.attribution_entity_id = ?
+              AND mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''
+           INTERSECT
+           SELECT DISTINCT a.verified_md5 AS md5
+             FROM assets a
+             JOIN occurrence_assets oa ON oa.asset_id = a.asset_id
+             JOIN media_occurrences mo2 ON mo2.media_occurrence_id = oa.media_occurrence_id
+             JOIN posts p2 ON p2.post_id = mo2.post_id
+             JOIN post_participants pp ON pp.post_id = p2.post_id
+            WHERE pp.account_id = ? AND pp.role IN ('artist', 'author')
+              AND a.verified_md5 IS NOT NULL AND a.verified_md5 != ''""",
+        (entity_id, account_id),
+    ):
+        # Every post carrying the value — declared or verified — joins ONE
+        # component (the hash-value union), so any carrier identifies it.
+        carrier = connection.execute(
+            "SELECT mo.post_id FROM media_occurrences mo WHERE mo.declared_md5 = ? LIMIT 1",
+            (str(value),),
+        ).fetchone()
+        component = components.component_for_post(int(carrier[0])) if carrier is not None else None
+        if component is not None and component.key in shared_keys:
+            verified_keys.add(component.key)
+    return [component for component in shared if component.key in verified_keys]
 
 
 def evaluate_r8(
@@ -744,19 +774,21 @@ def evaluate_r8(
     components: WorkComponentIndex | None = None,
 ) -> RuleOutcome:
     """R8: the provider-declared link (the trust anchor R1 rests on)
-    corroborated by VERIFIED WORK OVERLAP instead of name matching — the
-    acceptance combination R5's evidence feeds.  >=3 distinct WORK
-    COMPONENTS shared between the entity's attributed works and the
-    target account's author-participating posts, derived through the
-    work-equivalence machinery (declared and file-verified byte identity,
-    work anchors, reviewed relationships, labels) so pages and versions
-    of one work count once.  The account side is file-verified by the
-    acquisition channel.  A mirror aggregator reposting the works
-    satisfies the overlap exactly as well, so the DECLARATION carries
-    the identity and the works corroborate it — the same trust shape as
-    R1, with byte-level corroboration instead of lexical.  Fires where
-    R1's alias agreement fails (renamed handles) and R2's reciprocal is
-    absent."""
+    corroborated by FILE-VERIFIED WORK OVERLAP instead of name matching —
+    the acceptance combination R5's evidence feeds.  >=3 shared work
+    components whose overlap is file-verified on the ACCOUNT side: a
+    component counts only when some md5 value it contains is BOTH
+    declared on an entity-side post AND file-verified on an account-side
+    post, so components joined only by declared hashes or structural
+    edges (work anchors, relationships, labels) never count here
+    (operator feedback 2026-12-17: the component-counting refactor must
+    not relax the account-side verification requirement).  Components —
+    not raw md5s — so pages and versions of ONE work count once.  A
+    mirror aggregator reposting the works satisfies the overlap exactly
+    as well, so the DECLARATION carries the identity and the works
+    corroborate it — the same trust shape as R1, with byte-level
+    corroboration instead of lexical.  Fires where R1's alias agreement
+    fails (renamed handles) and R2's reciprocal is absent."""
     row = connection.execute(
         """SELECT subject_attribution_id, target_account_id
              FROM attribution_match_candidates
@@ -772,15 +804,20 @@ def evaluate_r8(
         return RuleOutcome(R8_PORTFOLIO_LINK, candidate_id, False, "no declared link")
     if components is None:
         components = WorkComponentIndex(connection)
-    count, bindings = _shared_work_components(
-        connection, components, int(row["subject_attribution_id"]), account_id
+    shared = components.shared_between(
+        _entity_post_ids(connection, int(row["subject_attribution_id"])),
+        _account_post_ids(connection, account_id),
     )
-    if count < 3:
+    verified = _file_verified_shared_components(
+        connection, components, int(row["subject_attribution_id"]), account_id, shared
+    )
+    if len(verified) < 3:
         return RuleOutcome(
             R8_PORTFOLIO_LINK,
             candidate_id,
             False,
-            f"verified work overlap {count} components below the 3-work threshold",
+            f"file-verified work overlap {len(verified)}/{len(shared)} components"
+            " below the 3-work threshold",
         )
     conflicts = service.evaluation_conflicts(candidate_id)
     if conflicts:
@@ -798,10 +835,14 @@ def evaluate_r8(
             False,
             "same-platform competition for the target account",
         )
+    bindings: set[str] = set()
+    for component in verified:
+        bindings |= set(component.bindings)
     inputs = {
         "official_link_evidence": official_links[0]["evidence_id"],
-        "shared_component_count": count,
-        "component_bindings": bindings,
+        "file_verified_component_count": len(verified),
+        "shared_component_total": len(shared),
+        "component_bindings": sorted(bindings),
         "subject_entity": int(row["subject_attribution_id"]),
         "target_account": account_id,
     }
@@ -809,8 +850,8 @@ def evaluate_r8(
         R8_PORTFOLIO_LINK,
         candidate_id,
         True,
-        f"declared link + {count} verified shared works"
-        f" (bindings: {', '.join(bindings) or 'structural'})",
+        f"declared link + {len(verified)} file-verified shared work components"
+        f" ({len(shared)} shared total; bindings: {', '.join(sorted(bindings)) or 'structural'})",
         inputs,
     )
 

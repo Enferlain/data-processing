@@ -526,3 +526,28 @@ jpeg, 212 png, 8 gif, 3 webp.  The 6 permanent failures are all
 long-form gif, 1 webp; sankaku's payload declares no file size for these,
 so the size only manifests on the wire) — bounded and honest, not
 retried further.
+
+## 12. R8 account-side verification preserved at component level
+(`resolution-policy-v8`, operator review 2026-12-17)
+
+The operator's narrow issue on the R8 component-counting refactor
+(v6/§9): the pre-v6 rule counted values in `entity declared_md5
+INTERSECT account verified_md5` — the account side demanded bytes
+verified by the acquisition channel — while the component version
+counted ANY shared component, including md5-declared-only and
+structural ones, and its docstring still called the account side
+file-verified.  Confirmed by audit (pre-v6 `evaluate_r8` at `cdbae4e`);
+the hole was never exploited live (no R8 rows in `decision_provenance`;
+dry-run before and after the fix both show 0 accepts, 473 abstentions).
+
+**The fix (preserve, not replace)**: a component counts toward R8 only
+when some md5 value it contains is BOTH declared on an entity-side post
+AND file-verified on an account-side post — the original combination at
+component granularity, so pages and versions still count once but
+declared-only or relationship/label-bound overlap never confirms R8.
+Those components remain visible to R5 (evidence) and R9 (entity-entity
+acceptance, whose name-agreement guard carries its own independence);
+R8's wording now says file-verified only when bytes were verified.  New
+tests pin both exclusion shapes: three shared declared-only components
+and three shared relationship-bound components both abstain while
+`WorkComponentIndex` still reports them shared.

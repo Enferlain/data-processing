@@ -236,6 +236,14 @@ class WorkComponentIndex:
             for root in sorted(roots_a & roots_b)
         ]
 
+    def component_for_post(self, post_id: int) -> SharedComponent | None:
+        """The work component containing a post, or None if the post is
+        unknown to the index."""
+        root = self._find.get(int(post_id))
+        if root is None:
+            return None
+        return SharedComponent(key=root[1], bindings=self._bindings.get(root, frozenset()))
+
 
 @dataclass(frozen=True, slots=True)
 class Lineage:
