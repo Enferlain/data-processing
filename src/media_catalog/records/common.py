@@ -87,11 +87,14 @@ SOURCE_OPERATIONS: dict[str, frozenset[str]] = {
     "sharkgone": REMOTE_OPERATIONS,
     "pawchive": REMOTE_OPERATIONS,
     # X runs through the FxTwitter client (bead data-processing-57g) plus
-    # the first-party oEmbed existence oracle (bead data-processing-fjf):
-    # the three operations its ledger honestly declares.  The shared SQL
-    # CHECK admits them (migration 0050 widened it for check_existence);
-    # the registry bounds what a run may claim.
-    "x": frozenset({"fetch_account", "fetch_post", "check_existence"}),
+    # the first-party oEmbed existence oracle (bead data-processing-fjf),
+    # and since the timeline channel (add-x-timeline-ingestion) also
+    # enumerates an account's own statuses: the four operations its ledger
+    # honestly declares.  The shared SQL CHECK admits them (migration
+    # 0050 widened it for check_existence; list_account_posts was already
+    # in the shared CHECK from the booru family); the registry bounds what
+    # a run may claim.
+    "x": frozenset({"fetch_account", "fetch_post", "check_existence", "list_account_posts"}),
 }
 REMOTE_RUN_STATUSES = frozenset({"running", "complete", "paused", "failed"})
 REMOTE_OUTCOMES = frozenset(

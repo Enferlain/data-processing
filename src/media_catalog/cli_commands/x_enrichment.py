@@ -128,6 +128,25 @@ def register(commands: argparse._SubParsersAction) -> None:
     )
     add_json(post_first)
 
+    timeline = subcommands.add_parser(
+        "timeline",
+        description=(
+            "Ingest one stable X account's own timeline posts through"
+            " FxTwitter /2/profile/<account>/statuses: cursor-bounded pages"
+            " recorded as list_account_posts runs with raw retention; the"
+            " page author id is verified against the account before"
+            " anything is retained, reposts of foreign authors are"
+            " skipped, and a backend 404 is a pass tombstone, never an"
+            " absence-of-works verdict"
+        ),
+    )
+    timeline.add_argument("catalog", type=Path)
+    timeline.add_argument("account_native_id")
+    timeline.add_argument("--max-pages", type=int, default=2)
+    timeline.add_argument("--posts-per-page", type=int, default=20)
+    timeline.add_argument("--max-posts", type=int)
+    add_json(timeline)
+
     existence = subcommands.add_parser(
         "existence",
         description=(
@@ -190,6 +209,17 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 posts_per_handle=arguments.posts_per_handle,
                 max_requests=arguments.max_requests,
                 refresh=getattr(arguments, "refresh", False),
+            )
+        elif arguments.x_enrich_command == "timeline":
+            from media_catalog.remote_sync.x_timeline import ingest_account_timeline
+
+            result = ingest_account_timeline(
+                database,
+                client,
+                arguments.account_native_id,
+                max_pages=arguments.max_pages,
+                posts_per_page=arguments.posts_per_page,
+                max_posts=arguments.max_posts,
             )
         elif getattr(arguments, "source", "fxtwitter") == "rettiwt":
             from media_catalog.remote_sync.rettiwt import (

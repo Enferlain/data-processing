@@ -1,0 +1,293 @@
+"""Bounded X account timeline ingestion through FxTwitter statuses.
+
+butterchalk's confirmed X account holds zero ingested posts — the operator
+calls that an acquisition gap, not evidence of absence.  The channel audit
+(plan doc section 14) measured the viable door: FxTwitter's
+``GET /2/profile/{account}/statuses`` — zero auth, the host this repo has
+trusted for months, cursor pages of at most 100.  The upstream endpoint is
+also intermittently unavailable (a live account 200s in the morning and
+404s that afternoon — the measured profile-backend blind spot), so a 404
+classifies as a tombstone for THIS pass, never as an absence-of-works
+verdict, and transport/5xx failures stay retryable.
+
+The pass is explicit and bounded: one selected stable account, page after
+page under page/post/request budgets, every page recorded as a
+``list_account_posts`` remote run with per-attempt ledger rows and raw
+retention (the x_enrichment conventions).  Only the account's OWN rows are
+retained — each row's author id is verified against the account's stable
+id, foreign rows (reposts) are skipped and counted — and materialization
+goes through the standard writer path (upsert post, author participant,
+media occurrences), so re-invocation is idempotent and no identity,
+binding, or candidate state changes.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from email.utils import parsedate_to_datetime
+from typing import Any
+
+from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import caller_connection
+from media_catalog.records import (
+    AccountRecord,
+    MediaOccurrenceRecord,
+    PostRecord,
+)
+from media_catalog.remote_sync.x_enrichment import (
+    _begin_run,
+    _ledger_fetch,
+    _tombstone_outcome,
+    _transport_report,
+    now,
+)
+from media_catalog.writer import CatalogWriter
+from x_likes.provider import FxTwitterClient, ProviderError, ProviderUnavailable
+
+
+#: The statuses endpoint accepts ``id:<rest_id>`` — the stable form that
+#: never drifts with handle renames.
+def _account_ref(native_id: str) -> str:
+    return f"id:{native_id}"
+
+
+def ingest_account_timeline(
+    database: CatalogDatabase,
+    client: FxTwitterClient,
+    account_native_id: str,
+    *,
+    max_pages: int = 2,
+    posts_per_page: int = 20,
+    max_posts: int | None = None,
+    minimum_interval_seconds: float = 1.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Ingest one stable X account's own timeline posts, page-bounded."""
+
+    native_id = account_native_id.strip()
+    if not native_id:
+        raise ValueError("account native id must be a non-empty string")
+    if max_pages <= 0:
+        raise ValueError("max pages must be positive")
+    if posts_per_page <= 0 or posts_per_page > 100:
+        raise ValueError("posts per page must be between 1 and 100")
+    if max_posts is not None and max_posts <= 0:
+        raise ValueError("max posts must be positive when given")
+
+    connection = caller_connection(database)
+    writer = CatalogWriter(database)
+    account_id = _resolve_account(connection, native_id)
+
+    results: dict[str, Any] = {
+        "account_native_id": native_id,
+        "pages": 0,
+        "posts_new": 0,
+        "posts_existing": 0,
+        "posts_failed": 0,
+        "media_new": 0,
+        "media_existing": 0,
+        "reposts_skipped": 0,
+        "stopped_reason": "pages",
+        "failure_examples": [],
+        "run_ids": [],
+    }
+    cursor: str | None = None
+    post_budget = max_posts
+
+    for _page in range(max_pages):
+        if post_budget is not None and post_budget <= 0:
+            results["stopped_reason"] = "posts"
+            break
+        run_id = _begin_run(
+            writer,
+            "list_account_posts",
+            native_id,
+            account_id=account_id,
+            request_budget=1,
+            origin_label="x-enrichment-timeline",
+        )
+        connection.commit()
+        results["run_ids"].append(run_id)
+        started = now()
+        try:
+            page = client.fetch_statuses(
+                _account_ref(native_id),
+                count=posts_per_page,
+                cursor=cursor,
+                expected_author_id=native_id,
+            )
+        except ProviderUnavailable as error:
+            fetch_attempts, status_codes = _transport_report(client)
+            _ledger_fetch(
+                writer,
+                run_id,
+                "list_account_posts",
+                native_id,
+                _tombstone_outcome(error.reason),
+                started,
+                error.raw,
+                status="failed",
+                attempts=fetch_attempts,
+                attempt_status_codes=status_codes,
+            )
+            connection.commit()
+            results["stopped_reason"] = f"tombstone:{error.reason}"
+            return results
+        except ProviderError as error:
+            fetch_attempts, status_codes = _transport_report(client)
+            _ledger_fetch(
+                writer,
+                run_id,
+                "list_account_posts",
+                native_id,
+                "transient_provider",
+                started,
+                getattr(error, "raw", None),
+                status="failed",
+                attempts=fetch_attempts,
+                attempt_status_codes=status_codes,
+            )
+            connection.commit()
+            results["stopped_reason"] = "provider_error"
+            return results
+
+        try:
+            fetch_attempts, status_codes = _transport_report(client)
+            _ledger_fetch(
+                writer,
+                run_id,
+                "list_account_posts",
+                native_id,
+                "success",
+                started,
+                page.raw,
+                status="complete",
+                attempts=fetch_attempts,
+                attempt_status_codes=status_codes,
+            )
+            for post in page.posts:
+                if post_budget is not None and post_budget <= 0:
+                    break
+                if post.account is None:
+                    # The client verified the row's author; a normalized
+                    # row without an author object cannot be attributed.
+                    results["reposts_skipped"] += 1
+                    continue
+                try:
+                    observed_at = now()
+                    account_result = writer.upsert_account(
+                        AccountRecord(
+                            "x",
+                            post.account.account_id,
+                            observed_at,
+                            canonical_url=(
+                                f"https://x.com/{post.account.handle}"
+                                if post.account.handle
+                                else None
+                            ),
+                            handle=post.account.handle,
+                            display_name=post.account.display_name,
+                        ),
+                    )
+                    post_result = writer.upsert_post(
+                        PostRecord(
+                            "x",
+                            post.post_id,
+                            observed_at,
+                            canonical_url=post.post_url,
+                            text=post.text,
+                            created_at=_twitter_timestamp(post.created_at),
+                        ),
+                    )
+                    if post_result.outcome == "inserted":
+                        results["posts_new"] += 1
+                    else:
+                        results["posts_existing"] += 1
+                    writer.add_participant(post_result.id, account_result.id, "author")
+                    for image in post.images:
+                        media_result = writer.upsert_media(
+                            post_result.id,
+                            MediaOccurrenceRecord(
+                                f"fxtwitter-timeline:{image.index}",
+                                image.index - 1,
+                                "photo",
+                                remote_url=image.source_url,
+                                width=image.width,
+                                height=image.height,
+                                alt_text=image.alt_text,
+                                observed_at=observed_at,
+                            ),
+                        )
+                        if media_result.outcome == "inserted":
+                            results["media_new"] += 1
+                        else:
+                            results["media_existing"] += 1
+                except Exception as error:  # one malformed row never stops the page
+                    # The row's own validation failure is contained; the
+                    # run keeps its page ledger and the batch continues.
+                    results["posts_failed"] += 1
+                    if len(results["failure_examples"]) < 8:
+                        results["failure_examples"].append(
+                            {"native_post_id": post.post_id, "error": str(error)[:200]}
+                        )
+                if post_budget is not None:
+                    post_budget -= 1
+        except Exception as error:
+            # The ledger or the page commit itself failed: finish the run
+            # honestly (never leave it "running" on a local error), then
+            # propagate — the caller cannot mistake it for a retryable
+            # provider outcome.
+            _ledger_fetch(
+                writer,
+                run_id,
+                "list_account_posts",
+                native_id,
+                "local_persistence",
+                started,
+                None,
+                status="failed",
+            )
+            connection.commit()
+            raise RuntimeError(f"timeline page materialization failed: {error}") from error
+        connection.commit()
+        results["pages"] += 1
+        results["reposts_skipped"] += page.foreign_author_rows
+        if page.cursor_bottom is None or not page.posts:
+            results["stopped_reason"] = "end_of_timeline"
+            break
+        if page.cursor_bottom == cursor:
+            # A provider cursor that does not advance would loop forever.
+            results["stopped_reason"] = "cursor_stalled"
+            break
+        cursor = page.cursor_bottom
+        sleep(minimum_interval_seconds)
+    return results
+
+
+def _resolve_account(connection: Any, native_id: str) -> int:
+    row = connection.execute(
+        """SELECT a.account_id FROM accounts a
+             JOIN platforms p USING(platform_id)
+            WHERE p.platform_key = 'x' AND a.native_account_id = ?""",
+        (native_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError(
+            f"no x account with native id {native_id!r}: materialize the account first"
+            " (x-enrich claims or post-first recover it)"
+        )
+    return int(row[0])
+
+
+def _twitter_timestamp(value: str | None) -> str | None:
+    """Timeline rows carry Twitter's own date format
+    (``Wed Dec 16 07:09:24 +0000 2026``); the catalog stores ISO-8601."""
+
+    if value is None:
+        return None
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed.isoformat()

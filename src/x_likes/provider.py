@@ -73,6 +73,21 @@ class PostMetadata:
         return self.account.display_name if self.account else None
 
 
+@dataclass(frozen=True, slots=True)
+class TimelinePage:
+    """One cursor page of an account's timeline (``/2/profile/<account>/statuses``).
+
+    ``posts`` are the page's own-author status rows, normalized through the
+    standard status shape; rows naming other authors (reposts) are skipped
+    by the client and counted in ``foreign_author_rows``.  ``cursor_bottom``
+    is None at the end of the timeline."""
+
+    posts: tuple[PostMetadata, ...]
+    cursor_bottom: str | None
+    foreign_author_rows: int
+    raw: dict[str, Any]
+
+
 class FxTwitterClient:
     def __init__(
         self,
@@ -140,7 +155,84 @@ class FxTwitterClient:
             raise ProviderError("FxTwitter profile has no stable account id", raw=payload)
         return account
 
-    def _get_json(self, path: str, *, attempts: int | None = None) -> dict[str, Any]:
+    def fetch_statuses(
+        self,
+        account: str,
+        *,
+        count: int = 20,
+        cursor: str | None = None,
+        expected_author_id: str | None = None,
+        attempts: int | None = None,
+    ) -> TimelinePage:
+        """One bounded timeline page for an account (FxTwitter v2
+        ``/2/profile/{account}/statuses``).
+
+        ``account`` is a handle or ``id:<rest_id>`` — the stable id form
+        never drifts with renames.  With ``expected_author_id`` every
+        row's author is verified against that stable id before inclusion;
+        foreign rows (reposts) are skipped and counted, and a page whose
+        rows name a different author entirely raises the tombstone the
+        caller records honestly.  A 404 is the measured profile-backend
+        blind spot (live accounts miss), so it classifies as a tombstone
+        for THIS pass — never as an absence-of-works verdict; 5xx and
+        transport errors stay retryable through the shared policy."""
+
+        account_ref = account.strip()
+        if not account_ref:
+            raise ValueError("timeline account must be a non-empty string")
+        page_size = max(1, min(100, count))
+        params: dict[str, Any] = {"count": page_size}
+        if cursor:
+            params["cursor"] = cursor
+        payload = self._get_json(
+            f"/2/profile/{account_ref}/statuses",
+            attempts=attempts,
+            params=params,
+        )
+        code = payload.get("code")
+        if code == 404:
+            message = payload.get("message") or "Timeline unavailable"
+            raise ProviderUnavailable(message, reason="timeline_not_found", raw=payload)
+        if code != 200:
+            message = payload.get("message") or "unexpected timeline response"
+            raise ProviderError(f"FxTwitter timeline error: {message}", raw=payload)
+        rows = payload.get("results")
+        if not isinstance(rows, list):
+            raise ProviderError("FxTwitter timeline response has no results", raw=payload)
+        raw_cursor = payload.get("cursor")
+        bottom = None
+        if isinstance(raw_cursor, dict):
+            value = raw_cursor.get("bottom")
+            if isinstance(value, str) and value.strip():
+                bottom = value.strip()
+        posts: list[PostMetadata] = []
+        foreign = 0
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ProviderError("FxTwitter timeline row is not an object", raw=payload)
+            row_id = _string(row, "id")
+            if row_id is None:
+                raise ProviderError("FxTwitter timeline row has no id", raw=payload)
+            author = row.get("author") if isinstance(row.get("author"), dict) else {}
+            row_author_id = _string(author, "id")
+            if expected_author_id is not None and row_author_id != expected_author_id:
+                foreign += 1
+                continue
+            posts.append(normalize_fxtwitter({"code": 200, "status": row}, expected_post_id=row_id))
+        return TimelinePage(
+            posts=tuple(posts),
+            cursor_bottom=bottom,
+            foreign_author_rows=foreign,
+            raw=payload,
+        )
+
+    def _get_json(
+        self,
+        path: str,
+        *,
+        attempts: int | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """GET one JSON payload under the shared retry/backoff policy.
 
         ``attempts`` bounds this fetch's total HTTP attempts from above —
@@ -157,7 +249,7 @@ class FxTwitterClient:
         for attempt in range(attempt_cap):
             self.last_request_attempts += 1
             try:
-                response = self._client.get(path)
+                response = self._client.get(path, params=params)
             except httpx.RequestError as error:
                 self.last_status_codes.append(None)
                 if attempt + 1 == attempt_cap:
