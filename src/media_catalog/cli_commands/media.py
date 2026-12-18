@@ -14,8 +14,11 @@ from media_catalog.acquisition import (
     plan_acquisition,
     plan_expansion_acquisition,
 )
+from media_catalog.acquisition.interleaved import acquire_fresh
 from media_catalog.acquisition.planning import AcquisitionSelection
+from media_catalog.adapter_factory import adapter_construction
 from media_catalog.cli_commands.support import (
+    SANKAKU_CREDENTIAL_GUIDANCE,
     acquisition_limits,
     add_acquisition_limits,
     add_json,
@@ -24,6 +27,7 @@ from media_catalog.cli_commands.support import (
 from media_catalog.database import CatalogDatabase
 from media_catalog.media_queries import MediaQueryService
 from media_catalog.output import public_path
+from media_catalog.remote_sync import MetadataSyncService
 from media_catalog.storage.adoption import adopt_assets, plan_adoption
 from media_catalog.storage.cas import InspectionLimits
 from media_catalog.storage.queries import (
@@ -119,6 +123,22 @@ def register(commands: argparse._SubParsersAction) -> None:
     download_retry.add_argument("--media-root", type=Path, required=True)
     download_retry.add_argument("--include-nonretryable", action="store_true")
     add_json(download_retry)
+
+    download_fresh = asset_commands.add_parser(
+        "download-fresh",
+        description=(
+            "Interleaved refresh-and-download for signed-URL channels: each post's"
+            " metadata is refreshed immediately before its own download."
+            f" {SANKAKU_CREDENTIAL_GUIDANCE}"
+        ),
+    )
+    download_fresh.add_argument("catalog", type=Path)
+    download_fresh.add_argument("--media-root", type=Path, required=True)
+    download_fresh.add_argument("--platform", required=True)
+    download_fresh.add_argument("--max-items", type=int, default=100)
+    download_fresh.add_argument("--max-total-bytes", type=int, default=2 * 1024**3)
+    download_fresh.add_argument("--max-seconds", type=int, default=300)
+    add_json(download_fresh)
 
     asset_list = asset_commands.add_parser("list")
     asset_list.add_argument("catalog", type=Path)
@@ -264,6 +284,33 @@ def _execute_assets(arguments: argparse.Namespace) -> dict[str, object]:
             "catalog": catalog_label,
             "managed_root": public_path(arguments.media_root),
             **result.as_dict(),
+        }
+    if arguments.asset_command == "download-fresh":
+        if not arguments.media_root.is_dir():
+            raise ValueError("managed media root must be an existing directory")
+        if (
+            arguments.max_items <= 0
+            or arguments.max_total_bytes <= 0
+            or (arguments.max_seconds <= 0)
+        ):
+            raise ValueError("item, byte, and time budgets must be positive")
+        # The platform's own factory wires credentials and the pacing floor,
+        # so the refresh side never drifts from the metadata commands.
+        factory, interval = adapter_construction(arguments.platform)
+        with httpx.Client() as client, CatalogDatabase(arguments.catalog) as database:
+            result = acquire_fresh(
+                database,
+                MetadataSyncService(database, factory(client), minimum_interval_seconds=interval),
+                AcquisitionService(database, HTTPTransferEngine(client), arguments.media_root),
+                arguments.platform,
+                max_items=arguments.max_items,
+                max_total_bytes=arguments.max_total_bytes,
+                max_seconds=arguments.max_seconds,
+            )
+        return {
+            "catalog": catalog_label,
+            "managed_root": public_path(arguments.media_root),
+            **result,
         }
     if arguments.asset_command == "plan":
         return {

@@ -547,6 +547,24 @@ overlap report: how many sankaku posts carry an md5 known on another platform
 versus md5s new to the catalog (the harvest candidates for later phases).
 Single-artist listing remains `sankaku-list`.
 
+### Sankaku artist record
+
+```bash
+uv run catalog metadata sankaku-artist catalog-output/catalog.sqlite3 butterchalk
+```
+
+The artist IS the provider's artist tag, addressed by its exact tagName — no numeric
+artist ids exist in the catalog and there is no id-carrying leads channel. The
+tag-search endpoint cannot serve this (its index knows only display spellings,
+case-sensitively: `butterchalk` misses a tag displayed as `Butterchalk`, and displays
+like `Kgt (Pixiv12957613)` are underivable from the tagName), so the fetch rides the
+provider's own case-insensitive tag resolution: one bounded posts-keyset listing under
+the name (`GET /v2/posts/keyset?tags=…&limit=20`), whose posts embed the full typed
+artist tag records. Normalize scans those for the exact casefolded tagName; the opaque
+tag id materializes as the attribution entity's native id, `name_ja` and tag
+translations land as aliases, and a name whose listed posts never embed the record
+fails `unavailable` honestly — never guessed.
+
 ## Materialize a seed for a non-recorded item
 
 Items that were never synced still need a lookup entry point. `catalog seed create` ingests the
@@ -1000,6 +1018,25 @@ closed as interrupted. A retained partial resumes only with a recorded strong ET
 Weak/missing/changed validators, invalid ranges, or a server that ignores the range never cause byte
 representations to be concatenated; acquisition safely restarts from byte zero or records a
 source-changed failure.
+
+### Interleaved refresh-and-download for signed-URL channels
+
+```bash
+uv run catalog assets download-fresh catalog-output/catalog.sqlite3 \
+  --media-root /private/catalog-media --platform sankaku \
+  --max-items 100 --max-total-bytes 2147483648 --max-seconds 300 --json
+```
+
+Sankaku's signed media tokens die within ~25-40 minutes of issuance regardless of their
+`e=`/`expires=` parameters (measured live; plan doc §11), so batched refresh-then-download fails
+wholesale. This command interleaves at item granularity: each post's metadata is refreshed through
+the platform's own adapter (full remote-run ledger, raw retention, platform pacing floor) and its
+download is planned and executed from those fresh URLs before the next post refreshes. Posts whose
+image occurrences are all already verified are skipped without a refresh request — repeated
+invocations advance the population. One dead item never stops the batch. The three budgets are
+checked between items. The summary reports `distinct_new_works`: the count of distinct MD5 values
+newly file-verified by this operation — mirrors and re-encodes of an already-verified work do not
+inflate the yield.
 
 Provider request policies are versioned and fail closed:
 
