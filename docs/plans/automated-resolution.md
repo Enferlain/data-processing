@@ -551,3 +551,48 @@ R8's wording now says file-verified only when bytes were verified.  New
 tests pin both exclusion shapes: three shared declared-only components
 and three shared relationship-bound components both abstain while
 `WorkComponentIndex` still reports them shared.
+
+## 13. Sankaku materialization: the artist-record door found (2026-12-18)
+
+§10's honest limit — "sankaku's 206 names wait on an artist-fetch adapter
+that does not exist" — closed.  The artist IS the provider's artist tag,
+and the channel had to be discovered live: the tag-search endpoint
+(`GET /tags?name=…&type=1`) cannot serve it — the index knows only display
+spellings, case-sensitively (`butterchalk` misses a tag displayed as
+`Butterchalk`; displays like `Kgt (Pixiv12957613)` are underivable from
+the tagName).  The first batch against that endpoint materialized only
+75/206 — every capital-lettered name failed `unavailable`.
+
+**The working channel**: the provider's own tag resolution is
+case-insensitive — `GET /v2/posts/keyset?tags=<name>&limit=20` lists the
+posts, and each post embeds its full typed tag objects (opaque base62 id,
+`tagName`, `name_en`, `name_ja`, `post_count`).  `SankakuAdapter` gained a
+`FETCH_ATTRIBUTION` branch (`catalog metadata sankaku-artist <name>`):
+one bounded listing, scanned across posts for the artist-type tag with the
+exact casefolded tagName; `name_ja` and translations land as aliases; a
+name whose listed posts never embed the record fails `unavailable`
+honestly (embedded tag records carry `translations: null` — null is
+absent, not malformed).  Wire-captured fixture (`sankaku_artists.json`,
+butterchalk) + 10 tests pin the contract.
+
+**Materialization executed**: all 206 deep-lineage sankaku names
+materialize (75 through the tag-search door + 130 through the keyset
+scan + the CLI smoke; 131 of the first batch's failures were display-case
+index misses, not absent artists).  Sankaku tag→entity links: 0 → 207
+(206 names + the smoke).  Work-graph pass: both-sides resolutions 41 →
+271; 233 entity-entity candidates pending.  Resolution apply (v8):
+**203 R9 confirmations** (36 → 239 R9 decisions total), memberships 307 →
+666 across 268 → 430 identities; fixpoint verified (0 would-confirm,
+pending 697 → 494).
+
+**The declared-link floodgate**: the 2026-12-16 danbooru/e621 artist
+records and this pass's sankaku entities had never been scanned by link
+discovery (last run 2026-12-05).  `catalog discover-links` (run 10:
+215,490 scanned, 0 failed, 1,829 new observations — the URL-bearing
+artist records resolved to accounts and references) materialized the
+`official_link` evidence R1 needs.  The next dry-run: 45 R1 accepts, 3
+R2, 34 R3 binds, 6 R7 binds — including butterchalk's danbooru and e621
+entities → x account @MerrowLover (candidates 199/203: the artist record
+declares x.com/MerrowLover and lists MerrowLover as an alias; the account
+snapshot's handle agrees at rung exact).  Applied: the account-side
+portfolio validation is the butterchalk/@merrowlover acquisition below.
