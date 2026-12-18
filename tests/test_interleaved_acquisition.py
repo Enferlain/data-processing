@@ -1,10 +1,13 @@
 """Interleaved refresh-and-download for signed-URL channels.
 
 Pins the operation's contract (openspec change
-add-interleaved-media-acquisition): per-item refresh-then-download order,
-prior-completion skipping without refresh spend, per-item failure
-containment, between-item budget stops, and the works report (distinct
-newly file-verified MD5 values, so mirrors never inflate the yield).
+add-identity-portfolio-harvesting): per-item refresh-then-download order,
+deliberate harvest selection (uncovered work components first, identity
+scope, known-identical skip), prior-completion skipping without refresh
+spend, per-item failure containment, between-item budget stops, and the
+dual yield report — distinct newly verified MD5 values AND distinct work
+components that gained their first file-verified occurrence, so mirrors and
+new representations of covered works never inflate the work count.
 """
 
 from __future__ import annotations
@@ -36,7 +39,18 @@ def _png(color: tuple[int, int, int]) -> bytes:
     return output.getvalue()
 
 
-def _seed_post(connection, post_id: int, native_id: str, url: str, payload: bytes) -> int:
+def _md5(payload: bytes) -> str:
+    return hashlib.md5(payload, usedforsecurity=False).hexdigest()
+
+
+def _seed_post(
+    connection,
+    post_id: int,
+    native_id: str,
+    url: str,
+    payload: bytes,
+    declared_md5: str | None = None,
+) -> int:
     platform_id = int(
         connection.execute(
             "SELECT platform_id FROM platforms WHERE platform_key = 'danbooru'"
@@ -60,13 +74,94 @@ def _seed_post(connection, post_id: int, native_id: str, url: str, payload: byte
             post_id,
             f"{native_id}:p0",
             url,
-            hashlib.md5(payload, usedforsecurity=False).hexdigest(),
+            declared_md5 if declared_md5 is not None else _md5(payload),
             len(payload),
             json.dumps({"variants": [{"role": "original", "url": url}]}),
             NOW,
         ),
     )
     return post_id
+
+
+def _seed_verified_occurrence(connection, media_occurrence_id: int, verified_md5: str) -> int:
+    """An occurrence already linked to a file-verified asset (the catalog
+    holds the verified bytes for that occurrence)."""
+
+    cursor = connection.execute(
+        """INSERT INTO assets (verified_sha256, verified_md5, storage_kind,
+                               verification_method)
+           VALUES (?, ?, 'cas_managed', 'acquisition')""",
+        ("a" * 64, verified_md5),
+    )
+    asset_id = int(cursor.lastrowid)
+    connection.execute(
+        """INSERT INTO occurrence_assets (media_occurrence_id, asset_id, relationship,
+                                          verification_source)
+           VALUES (?, ?, 'downloaded', 'acquisition')""",
+        (media_occurrence_id, asset_id),
+    )
+    return asset_id
+
+
+def _seed_verified_asset_only(connection, verified_md5: str) -> int:
+    """A file-verified asset not linked to any occurrence: the bytes exist
+    (so an occurrence declaring this MD5 is known-identical), but no post
+    of the asset is covered."""
+
+    cursor = connection.execute(
+        """INSERT INTO assets (verified_sha256, verified_md5, storage_kind,
+                               verification_method)
+           VALUES (?, ?, 'cas_managed', 'acquisition')""",
+        ("b" * 64, verified_md5),
+    )
+    return int(cursor.lastrowid)
+
+
+def _seed_same_work_relationship(connection, post_a: int, post_b: int) -> None:
+    """A reviewed same-work equivalence: the two posts are one work
+    component even when their bytes differ."""
+
+    key = hashlib.sha256(f"same-work:{post_a}:{post_b}".encode()).hexdigest()
+    connection.execute(
+        """INSERT INTO relationships (relationship_key, subject_kind, subject_id,
+                                      relation_kind, target_kind, target_id,
+                                      epistemic_status, review_state,
+                                      created_at, updated_at)
+           VALUES (?, 'post', ?, 'same_work', 'post', ?, 'reviewed', 'confirmed',
+                   ?, ?)""",
+        (key, post_a, post_b, NOW, NOW),
+    )
+
+
+def _seed_identity_with_account_post(connection, identity_id: int, post_id: int) -> None:
+    """A confirmed identity whose account member participated in a post."""
+
+    platform_id = int(
+        connection.execute(
+            "SELECT platform_id FROM platforms WHERE platform_key = 'danbooru'"
+        ).fetchone()[0]
+    )
+    cursor = connection.execute(
+        """INSERT INTO accounts (platform_id, native_account_id, first_seen_at,
+                                 last_seen_at)
+           VALUES (?, ?, ?, ?)""",
+        (platform_id, f"acct-{identity_id}", NOW, NOW),
+    )
+    account_id = int(cursor.lastrowid)
+    connection.execute(
+        "INSERT INTO identities (identity_id, created_at) VALUES (?, ?)",
+        (identity_id, NOW),
+    )
+    connection.execute(
+        """INSERT INTO identity_accounts (identity_id, account_id, added_at)
+           VALUES (?, ?, ?)""",
+        (identity_id, account_id, NOW),
+    )
+    connection.execute(
+        """INSERT INTO post_participants (post_id, account_id, role)
+           VALUES (?, ?, 'author')""",
+        (post_id, account_id),
+    )
 
 
 class FakeSync:
@@ -144,7 +239,199 @@ def test_each_download_rides_its_own_refresh(tmp_path: Path) -> None:
     assert result["skipped"] == 0
     assert result["stopped_reason"] == "items"
     assert result["received_bytes"] == len(first) + len(second)
-    assert result["distinct_new_works"] == 2
+    # Two distinct fresh works: both metrics count them.
+    assert result["new_verified_md5s"] == 2
+    assert result["new_work_components"] == 2
+    assert result["selection"]["uncovered_tier"] == 2
+    assert result["selection"]["covered_tier"] == 0
+
+
+def test_uncovered_works_are_attempted_before_covered_representations(
+    tmp_path: Path,
+) -> None:
+    """Post 1 is a new representation (different declared bytes) of a work
+    already file-verified on its reviewed-same mirror post 3; post 2 is a
+    fresh work.  The fresh work is attempted FIRST regardless of post-id
+    order."""
+    events: list[str] = []
+    fresh = _png((10, 20, 30))
+    rep_a, verified_bytes = _png((40, 50, 60)), _png((70, 80, 90))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            # Post 1: new representation of the work post 3 already holds
+            # verified (reviewed same_work binds them into one component).
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", rep_a)
+            _seed_post(connection, 3, "300", "https://cdn.donmai.us/300.png", verified_bytes)
+            _seed_same_work_relationship(connection, 1, 3)
+            _seed_verified_occurrence(connection, 3, _md5(verified_bytes))
+            # Post 2: a fresh uncovered work.
+            _seed_post(connection, 2, "200", "https://cdn.donmai.us/200.png", fresh)
+        with httpx.Client(
+            transport=httpx.MockTransport(
+                _handler(
+                    {
+                        "/100.png": rep_a,
+                        "/200.png": fresh,
+                        "/300.png": verified_bytes,
+                    },
+                    events,
+                )
+            )
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=1,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+    # The uncovered fresh work (post 2) ran before the covered
+    # representation (post 1).
+    assert events[:2] == ["refresh:200", "download:/200.png"]
+    assert result["selection"]["uncovered_tier"] == 1
+    assert result["selection"]["covered_tier"] == 1
+    assert result["known_identical_skipped"] == 0
+
+
+def test_identity_scope_restricts_the_harvest(tmp_path: Path) -> None:
+    """Only the scoped identity's member posts are selected; everything
+    else is excluded with a reported count."""
+    events: list[str] = []
+    first, second = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", first)
+            _seed_post(connection, 2, "200", "https://cdn.donmai.us/200.png", second)
+            _seed_identity_with_account_post(connection, 5, 2)
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/100.png": first, "/200.png": second}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+                identity_ids=[5],
+            )
+    assert events == ["refresh:200", "download:/200.png"]
+    assert result["selection"]["out_of_scope"] == 1
+    assert (result["attempted"], result["downloaded"]) == (1, 1)
+
+
+def test_known_identical_occurrences_are_skipped_by_default(tmp_path: Path) -> None:
+    """An occurrence declaring an already-verified MD5 is skipped by
+    default (downloading known-identical bytes adds no work) and included
+    explicitly with include_known_md5."""
+    events: list[str] = []
+    first, second = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", first)
+            # Post 2's occurrence truthfully declares the MD5 of bytes the
+            # catalog has already verified (an unlinked asset: the bytes
+            # exist, this occurrence is just not the one holding them).
+            _seed_post(
+                connection,
+                2,
+                "200",
+                "https://cdn.donmai.us/200.png",
+                second,
+                declared_md5=_md5(second),
+            )
+            _seed_verified_asset_only(connection, _md5(second))
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/100.png": first, "/200.png": second}, events))
+        ) as client:
+            service = AcquisitionService(database, HTTPTransferEngine(client), managed)
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                service,
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            assert "refresh:200" not in events
+            assert result["known_identical_skipped"] == 1
+            assert (result["attempted"], result["downloaded"]) == (1, 1)
+
+            events.clear()
+            included = acquire_fresh(
+                database,
+                FakeSync(events),
+                service,
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+                include_known_md5=True,
+            )
+    assert events == ["refresh:200", "download:/200.png"]
+    assert (included["attempted"], included["downloaded"]) == (1, 1)
+    assert included["known_identical_skipped"] == 0
+
+
+def test_dual_yield_report_separates_hashes_from_works(tmp_path: Path) -> None:
+    """One fresh work and one new representation of a covered work: two
+    downloads, two new verified MD5s, exactly ONE new work component —
+    mirrors of covered works never inflate the work count."""
+    events: list[str] = []
+    fresh = _png((10, 20, 30))
+    reencode_a, reencode_b = _png((40, 50, 60)), _png((70, 80, 90))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            # Fresh uncovered work: post 1.
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", fresh)
+            # Covered work: posts 2 and 3 are one component (reviewed
+            # same-work), post 3 already holds a verified occurrence.
+            _seed_post(connection, 2, "200", "https://cdn.donmai.us/200.png", reencode_a)
+            _seed_post(connection, 3, "300", "https://cdn.donmai.us/300.png", reencode_b)
+            _seed_same_work_relationship(connection, 2, 3)
+            _seed_verified_occurrence(connection, 3, _md5(reencode_b))
+        with httpx.Client(
+            transport=httpx.MockTransport(
+                _handler(
+                    {
+                        "/100.png": fresh,
+                        "/200.png": reencode_a,
+                        "/300.png": reencode_b,
+                    },
+                    events,
+                )
+            )
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=1_000_000,
+                max_seconds=300,
+            )
+    assert result["downloaded"] == 2
+    # The fresh work's md5 AND the re-encode's md5 are both newly verified…
+    assert result["new_verified_md5s"] == 2
+    # …but only the fresh work added a new COMPONENT.
+    assert result["new_work_components"] == 1
 
 
 def test_verified_post_is_skipped_without_refresh_spend(tmp_path: Path) -> None:
@@ -194,11 +481,7 @@ def test_verified_post_is_skipped_without_refresh_spend(tmp_path: Path) -> None:
                 max_seconds=300,
             )
             assert events == []
-            assert (again["attempted"], again["downloaded"], again["distinct_new_works"]) == (
-                0,
-                0,
-                0,
-            )
+            assert (again["attempted"], again["downloaded"]) == (0, 0)
 
 
 def test_mid_batch_completion_is_skipped_before_refresh(tmp_path: Path) -> None:
@@ -298,7 +581,18 @@ def test_local_refresh_error_is_contained_per_item(tmp_path: Path) -> None:
     ]
 
 
-def test_item_budget_stops_between_items(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("limit_name", "stopped_reason"),
+    [
+        ("items", "items"),
+        ("bytes", "bytes"),
+    ],
+)
+def test_budget_boundaries_stop_between_items(
+    tmp_path: Path, limit_name: str, stopped_reason: str
+) -> None:
+    """Item and byte budgets stop the batch between items: the first item
+    completes, the second never starts."""
     events: list[str] = []
     first, second = _png((10, 20, 30)), _png((40, 50, 60))
     managed = tmp_path / "managed"
@@ -310,43 +604,23 @@ def test_item_budget_stops_between_items(tmp_path: Path) -> None:
         with httpx.Client(
             transport=httpx.MockTransport(_handler({"/100.png": first, "/200.png": second}, events))
         ) as client:
+            # The byte cap admits exactly the first file, so the second
+            # item never starts.
+            limits = (
+                {"max_items": 1, "max_total_bytes": 100_000}
+                if limit_name == "items"
+                else {"max_items": 10, "max_total_bytes": len(first)}
+            )
             result = acquire_fresh(
                 database,
                 FakeSync(events),
                 AcquisitionService(database, HTTPTransferEngine(client), managed),
                 "danbooru",
-                max_items=1,
-                max_total_bytes=100_000,
                 max_seconds=300,
+                **limits,
             )
     assert events == ["refresh:100", "download:/100.png"]
-    assert result["attempted"] == 1
-    assert result["stopped_reason"] == "items"
-
-
-def test_byte_budget_stops_between_items(tmp_path: Path) -> None:
-    events: list[str] = []
-    first, second = _png((10, 20, 30)), _png((40, 50, 60))
-    managed = tmp_path / "managed"
-    managed.mkdir()
-    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
-        with database.transaction():
-            _seed_post(database.connection, 1, "100", "https://cdn.donmai.us/100.png", first)
-            _seed_post(database.connection, 2, "200", "https://cdn.donmai.us/200.png", second)
-        with httpx.Client(
-            transport=httpx.MockTransport(_handler({"/100.png": first, "/200.png": second}, events))
-        ) as client:
-            result = acquire_fresh(
-                database,
-                FakeSync(events),
-                AcquisitionService(database, HTTPTransferEngine(client), managed),
-                "danbooru",
-                max_items=10,
-                max_total_bytes=len(first),
-                max_seconds=300,
-            )
-    assert events == ["refresh:100", "download:/100.png"]
-    assert result["stopped_reason"] == "bytes"
+    assert result["stopped_reason"] == stopped_reason
     assert result["attempted"] == 1
 
 
@@ -378,61 +652,14 @@ def test_time_budget_stops_between_items(tmp_path: Path) -> None:
     assert result["attempted"] == 1
 
 
-def test_works_report_counts_distinct_new_works_not_files(tmp_path: Path) -> None:
-    """Two mirrors of one new work plus a mirror of an already-verified work
-    are three downloaded files but exactly one new work."""
-    events: list[str] = []
-    fresh_work = _png((10, 20, 30))
-    known_work = _png((90, 30, 60))
-    managed = tmp_path / "managed"
-    managed.mkdir()
-    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
-        with database.transaction():
-            _seed_post(database.connection, 1, "100", "https://cdn.donmai.us/100.png", fresh_work)
-            _seed_post(database.connection, 2, "200", "https://cdn.donmai.us/200.png", fresh_work)
-            _seed_post(database.connection, 3, "300", "https://cdn.donmai.us/300.png", known_work)
-            _seed_post(database.connection, 4, "400", "https://cdn.donmai.us/400.png", known_work)
-        with httpx.Client(
-            transport=httpx.MockTransport(
-                _handler(
-                    {
-                        "/100.png": fresh_work,
-                        "/200.png": fresh_work,
-                        "/300.png": known_work,
-                        "/400.png": known_work,
-                    },
-                    events,
-                )
-            )
-        ) as client:
-            service = AcquisitionService(database, HTTPTransferEngine(client), managed)
-            # Work Z is verified before the batch (post 3), so post 4's
-            # mirror must not count as a new work.
-            pre = service.execute(
-                plan_acquisition(database, [AcquisitionSelection(3, "original")], max_items=1),
-                _limits(),
-            )
-            assert pre.as_dict()["counts"]["downloaded"] == 1
-            result = acquire_fresh(
-                database,
-                FakeSync(events),
-                service,
-                "danbooru",
-                max_items=10,
-                max_total_bytes=1_000_000,
-                max_seconds=300,
-            )
-    assert result["downloaded"] == 3
-    assert result["distinct_new_works"] == 1
-
-
 def test_download_fresh_cli_dispatch(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The command routes to the operation with the platform's own adapter
-    factory and the operator's budgets."""
+    factory, the operator's budgets, the identity scope, and the
+    known-identical override."""
     import media_catalog.cli_commands.media as media_module
     from media_catalog.cli import main
 
@@ -453,22 +680,36 @@ def test_download_fresh_cli_dispatch(
         return build, 1.0
 
     def fake_acquire_fresh(
-        database, sync, downloader, platform, *, max_items, max_total_bytes, max_seconds
+        database,
+        sync,
+        downloader,
+        platform,
+        *,
+        max_items,
+        max_total_bytes,
+        max_seconds,
+        identity_ids=None,
+        include_known_md5=False,
     ) -> dict[str, object]:
         captured.update(
             platform=platform,
             max_items=max_items,
             max_total_bytes=max_total_bytes,
             max_seconds=max_seconds,
+            identity_ids=identity_ids,
+            include_known_md5=include_known_md5,
         )
         return {
             "attempted": 0,
             "downloaded": 0,
             "failed": 0,
             "skipped": 0,
+            "known_identical_skipped": 0,
             "received_bytes": 0,
             "stopped_reason": "items",
-            "distinct_new_works": 0,
+            "selection": {"uncovered_tier": 0, "covered_tier": 0, "out_of_scope": 0},
+            "new_verified_md5s": 0,
+            "new_work_components": 0,
             "failure_examples": [],
         }
 
@@ -491,6 +732,9 @@ def test_download_fresh_cli_dispatch(
             "1000",
             "--max-seconds",
             "60",
+            "--identity",
+            "2",
+            "--include-known-md5",
             "--json",
         ]
     )
@@ -500,8 +744,10 @@ def test_download_fresh_cli_dispatch(
         "max_items": 5,
         "max_total_bytes": 1000,
         "max_seconds": 60,
+        "identity_ids": [2],
+        "include_known_md5": True,
     }
-    assert rendered["attempted"] == 0
-    assert rendered["distinct_new_works"] == 0
+    assert rendered["new_verified_md5s"] == 0
+    assert rendered["new_work_components"] == 0
     assert "managed" in rendered["managed_root"]
     assert str(tmp_path) not in json.dumps(rendered)

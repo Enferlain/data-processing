@@ -6,16 +6,25 @@ parameters (measured live; plan doc section 11).  Batched refresh-then-
 download therefore fails wholesale, while interleaved per-item refresh ->
 download verified 494/500 files in the content pilot.
 
-This module is that working shape as a supported operation: for one
-platform's posts with unverified image occurrences, refresh each post's
-metadata through the standard sync service and IMMEDIATELY plan and execute
-acquisition for one unverified occurrence of that post, before the next
-post's refresh.  Posts already fully verified are skipped without spending a
-refresh request (repeated invocations advance); one dead item never stops
-the batch; item, byte, and time budgets stop the operation between items.
-The summary reports distinct newly verified works (MD5 values newly
-file-verified by this operation) alongside occurrence counts — mirrors hold
-the same work, so the yield is works, not bytes.
+This module is that working shape as a supported operation, with deliberate
+harvest selection: for one platform's posts with unverified image
+occurrences, posts of work components with no file-verified occurrence
+anywhere in the catalog (uncovered works) are attempted before new
+representations of covered works; optional identity scoping restricts the
+harvest to confirmed identities' members' posts; occurrences whose declared
+MD5 is already file-verified are skipped by default (downloading
+known-identical bytes adds no work).  Each post's metadata refreshes
+through the standard sync service and its download plans and executes from
+those fresh URLs before the next post refreshes.  Posts already fully
+verified are skipped without spending a refresh request; one dead item
+never stops the batch; item, byte, and time budgets stop the operation
+between items.
+
+The summary reports files, hashes, and works separately: downloaded
+occurrence counts, ``new_verified_md5s`` (distinct MD5 values newly
+file-verified by this operation), and ``new_work_components`` (distinct
+work components that gained their FIRST file-verified occurrence through
+this operation) — mirrors never inflate the work count.
 """
 
 from __future__ import annotations
@@ -30,6 +39,7 @@ from media_catalog.acquisition.service import AcquisitionService
 from media_catalog.adapters import AdapterOperation
 from media_catalog.records import AcquisitionLimits
 from media_catalog.remote_sync import SyncLimits
+from media_catalog.work_graph import WorkComponentIndex
 
 #: One post's refresh: two requests, one page, forty records, thirty seconds
 #: (the budgets the content pilot used per item).
@@ -42,7 +52,8 @@ _ITEM_MAX_BYTES = 128 * 1024 * 1024
 _ITEM_SECONDS = 90
 _ITEM_ATTEMPTS = 2
 _ITEM_REDIRECTS = 4
-_UNVERIFIED_OCCURRENCE = """SELECT mo.media_occurrence_id
+
+_UNVERIFIED_IMAGE_OCCURRENCES = """SELECT mo.media_occurrence_id, mo.declared_md5
   FROM media_occurrences mo
  WHERE mo.post_id = ?
    AND mo.remote_url IS NOT NULL
@@ -50,8 +61,7 @@ _UNVERIFIED_OCCURRENCE = """SELECT mo.media_occurrence_id
    AND NOT EXISTS (SELECT 1 FROM occurrence_assets oa
                     JOIN assets a ON a.asset_id = oa.asset_id
                    WHERE oa.media_occurrence_id = mo.media_occurrence_id)
- ORDER BY mo.media_occurrence_id
- LIMIT 1"""
+ ORDER BY mo.media_occurrence_id"""
 
 
 class MetadataRefresher(Protocol):
@@ -76,6 +86,8 @@ def acquire_fresh(
     max_items: int,
     max_total_bytes: int,
     max_seconds: int,
+    identity_ids: list[int] | None = None,
+    include_known_md5: bool = False,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Interleave per-post refresh with immediate download for one platform.
@@ -83,6 +95,8 @@ def acquire_fresh(
     ``sync`` and ``downloader`` are supplied by the caller (the CLI wires the
     platform's adapter factory through ``adapter_construction`` so pacing
     floors and credentials never drift from the metadata commands).
+    Selection is offline and deliberate (see module docstring); ``identity_ids``
+    restricts the harvest to confirmed identities' members' posts.
     """
 
     if max_items <= 0:
@@ -93,40 +107,40 @@ def acquire_fresh(
         raise ValueError("max seconds must be positive")
 
     connection = database.connection
+    known_md5s = _verified_md5s(connection)
+    verified_posts = _verified_posts(connection)
+    selection = _select_posts(
+        connection,
+        platform,
+        identity_ids,
+        known_md5s,
+        verified_posts,
+        include_known_md5,
+    )
+
     results: dict[str, Any] = {
         "platform": platform,
         "attempted": 0,
         "downloaded": 0,
         "failed": 0,
         "skipped": 0,
+        "known_identical_skipped": selection["known_identical_skipped"],
         "received_bytes": 0,
         "stopped_reason": "items",
+        "selection": {
+            "uncovered_tier": selection["uncovered_tier"],
+            "covered_tier": selection["covered_tier"],
+            "out_of_scope": selection["out_of_scope"],
+        },
         "downloaded_occurrence_ids": [],
+        "downloaded_post_ids": [],
         "failure_examples": [],
     }
-    known_md5s = _verified_md5s(connection)
     deadline = monotonic() + max_seconds
     bytes_remaining = max_total_bytes
+    running_known = set(known_md5s)
 
-    # Materialized, not a live cursor: the sync service and downloader
-    # write through this connection inside the loop.
-    posts = connection.execute(
-        """SELECT p.post_id, p.native_post_id
-             FROM posts p
-             JOIN platforms pl ON pl.platform_id = p.platform_id
-            WHERE pl.platform_key = ?
-              AND EXISTS (SELECT 1 FROM media_occurrences mo
-                            WHERE mo.post_id = p.post_id
-                              AND mo.remote_url IS NOT NULL
-                              AND mo.media_type LIKE 'image%'
-                              AND NOT EXISTS (
-                                    SELECT 1 FROM occurrence_assets oa
-                                     JOIN assets a ON a.asset_id = oa.asset_id
-                                    WHERE oa.media_occurrence_id = mo.media_occurrence_id))
-            ORDER BY p.post_id""",
-        (platform,),
-    ).fetchall()
-    for post_row in posts:
+    for post_row in selection["posts"]:
         if results["attempted"] >= max_items:
             break
         if results["received_bytes"] >= max_total_bytes:
@@ -139,8 +153,13 @@ def acquire_fresh(
         post_id = int(post_row["post_id"])
         # Prior-completion skip: a post completed between selection and
         # processing is skipped without spending a refresh request.
-        if connection.execute(_UNVERIFIED_OCCURRENCE, (post_id,)).fetchone() is None:
+        occurrences = connection.execute(_UNVERIFIED_IMAGE_OCCURRENCES, (post_id,)).fetchall()
+        if not occurrences:
             results["skipped"] += 1
+            continue
+        occurrence = _pick_occurrence(occurrences, running_known, include_known_md5)
+        if occurrence is None:
+            results["known_identical_skipped"] += 1
             continue
 
         results["attempted"] += 1
@@ -152,7 +171,9 @@ def acquire_fresh(
             if refreshed.status != "complete":
                 results["failed"] += 1
                 continue
-            occurrence = connection.execute(_UNVERIFIED_OCCURRENCE, (post_id,)).fetchone()
+            # Fresh metadata may carry new declared MD5s or new occurrences.
+            occurrences = connection.execute(_UNVERIFIED_IMAGE_OCCURRENCES, (post_id,)).fetchall()
+            occurrence = _pick_occurrence(occurrences, running_known, include_known_md5)
             if occurrence is None:
                 results["skipped"] += 1
                 continue
@@ -178,6 +199,8 @@ def acquire_fresh(
             if (payload.get("counts") or {}).get("downloaded"):
                 results["downloaded"] += 1
                 results["downloaded_occurrence_ids"].append(occurrence_id)
+                results["downloaded_post_ids"].append(post_id)
+                _note_verified_md5(connection, occurrence_id, running_known)
             else:
                 results["failed"] += 1
         except Exception as error:  # one dead item never stops the batch
@@ -189,34 +212,179 @@ def acquire_fresh(
                     {"native_post_id": native_post_id, "error": str(error)[:200]}
                 )
 
-    results["distinct_new_works"] = _distinct_new_works(
-        connection, results["downloaded_occurrence_ids"], known_md5s
-    )
+    downloaded_occurrence_ids = results["downloaded_occurrence_ids"]
+    downloaded_post_ids = results["downloaded_post_ids"]
     del results["downloaded_occurrence_ids"]
+    del results["downloaded_post_ids"]
+    results["new_verified_md5s"] = _new_verified_md5s(
+        connection, downloaded_occurrence_ids, known_md5s
+    )
+    results["new_work_components"] = _new_work_components(
+        connection, downloaded_post_ids, verified_posts
+    )
     return results
 
 
+def _pick_occurrence(
+    occurrences: list[sqlite3.Row], known_md5s: set[str], include_known_md5: bool
+) -> sqlite3.Row | None:
+    """The first unverified image occurrence whose declared MD5 is not
+    already file-verified (a NULL declared MD5 is never known-identical).
+    With ``include_known_md5`` the first occurrence wins regardless."""
+
+    for occurrence in occurrences:
+        if include_known_md5:
+            return occurrence
+        declared = occurrence["declared_md5"]
+        if declared is None or str(declared) not in known_md5s:
+            return occurrence
+    return None
+
+
+def _note_verified_md5(
+    connection: sqlite3.Connection, occurrence_id: int, known_md5s: set[str]
+) -> None:
+    """Fold a just-verified occurrence's MD5(s) into the running known set
+    so later picks in the same batch see them."""
+
+    for row in connection.execute(
+        """SELECT a.verified_md5
+             FROM occurrence_assets oa
+             JOIN assets a ON a.asset_id = oa.asset_id
+            WHERE oa.media_occurrence_id = ? AND a.verified_md5 IS NOT NULL""",
+        (occurrence_id,),
+    ):
+        known_md5s.add(str(row[0]))
+
+
+def _select_posts(
+    connection: sqlite3.Connection,
+    platform: str,
+    identity_ids: list[int] | None,
+    known_md5s: set[str],
+    verified_posts: set[int],
+    include_known_md5: bool,
+) -> dict[str, Any]:
+    """Offline, deterministic harvest selection.
+
+    Two tiers — posts whose unverified occurrences belong to work components
+    with no file-verified occurrence anywhere (uncovered works) first, then
+    new representations of covered works — each ordered by post id.
+    Identity scope restricts to the named confirmed identities' members'
+    posts; posts whose every unverified occurrence declares an
+    already-verified MD5 are excluded as known-identical (unless explicitly
+    included).  No provider request is issued.
+    """
+
+    scope = _identity_member_posts(connection, identity_ids) if identity_ids else None
+    index = WorkComponentIndex(connection)
+    rows = connection.execute(
+        """SELECT p.post_id, p.native_post_id,
+                  mo.media_occurrence_id, mo.declared_md5
+             FROM posts p
+             JOIN platforms pl ON pl.platform_id = p.platform_id
+             JOIN media_occurrences mo ON mo.post_id = p.post_id
+            WHERE pl.platform_key = ?
+              AND mo.remote_url IS NOT NULL
+              AND mo.media_type LIKE 'image%'
+              AND NOT EXISTS (SELECT 1 FROM occurrence_assets oa
+                                JOIN assets a ON a.asset_id = oa.asset_id
+                               WHERE oa.media_occurrence_id = mo.media_occurrence_id)
+            ORDER BY p.post_id, mo.media_occurrence_id""",
+        (platform,),
+    ).fetchall()
+
+    occurrences_by_post: dict[int, list[sqlite3.Row]] = {}
+    for row in rows:
+        occurrences_by_post.setdefault(int(row["post_id"]), []).append(row)
+
+    uncovered: list[dict[str, Any]] = []
+    covered: list[dict[str, Any]] = []
+    known_identical_skipped = 0
+    out_of_scope = 0
+    for post_id in sorted(occurrences_by_post):
+        post_rows = occurrences_by_post[post_id]
+        if scope is not None and post_id not in scope:
+            out_of_scope += 1
+            continue
+        if _pick_occurrence(post_rows, known_md5s, include_known_md5) is None:
+            known_identical_skipped += 1
+            continue
+        component = index.component_for_post(post_id)
+        post = {"post_id": post_id, "native_post_id": post_rows[0]["native_post_id"]}
+        if component is not None and any(
+            member in verified_posts for member in index.posts_of(component.key)
+        ):
+            covered.append(post)
+        else:
+            uncovered.append(post)
+    return {
+        "posts": uncovered + covered,
+        "uncovered_tier": len(uncovered),
+        "covered_tier": len(covered),
+        "known_identical_skipped": known_identical_skipped,
+        "out_of_scope": out_of_scope,
+    }
+
+
+def _identity_member_posts(connection: sqlite3.Connection, identity_ids: list[int]) -> set[int]:
+    """Posts attributed to the identities' member entities (retained tag
+    links) or participated in by their member accounts."""
+
+    posts: set[int] = set()
+    for identity_id in identity_ids:
+        for (post_id,) in connection.execute(
+            """SELECT DISTINCT pt.post_id
+                 FROM post_tags pt
+                 JOIN attribution_tag_links atl ON atl.tag_id = pt.tag_id
+                 JOIN identity_attribution_entities i
+                   ON i.attribution_entity_id = atl.attribution_entity_id
+                WHERE i.identity_id = ?""",
+            (identity_id,),
+        ):
+            posts.add(int(post_id))
+        for (post_id,) in connection.execute(
+            """SELECT DISTINCT pp.post_id
+                 FROM post_participants pp
+                 JOIN identity_accounts i ON i.account_id = pp.account_id
+                WHERE i.identity_id = ?""",
+            (identity_id,),
+        ):
+            posts.add(int(post_id))
+    return posts
+
+
 def _verified_md5s(connection: sqlite3.Connection) -> set[str]:
-    """Every MD5 already file-verified through any occurrence link."""
+    """Every MD5 already file-verified in the catalog (any asset, linked or
+    not: the bytes exist)."""
+
     return {
         str(row[0])
         for row in connection.execute(
-            """SELECT DISTINCT a.verified_md5
-                 FROM assets a
-                 JOIN occurrence_assets oa ON oa.asset_id = a.asset_id
+            "SELECT verified_md5 FROM assets WHERE verified_md5 IS NOT NULL"
+        )
+    }
+
+
+def _verified_posts(connection: sqlite3.Connection) -> set[int]:
+    """Posts holding an occurrence linked to a file-verified asset."""
+
+    return {
+        int(row[0])
+        for row in connection.execute(
+            """SELECT DISTINCT mo.post_id
+                 FROM media_occurrences mo
+                 JOIN occurrence_assets oa USING(media_occurrence_id)
+                 JOIN assets a ON a.asset_id = oa.asset_id
                 WHERE a.verified_md5 IS NOT NULL"""
         )
     }
 
 
-def _distinct_new_works(
+def _new_verified_md5s(
     connection: sqlite3.Connection, occurrence_ids: list[int], known_md5s: set[str]
 ) -> int:
-    """Distinct MD5 values this operation newly file-verified.
-
-    A mirror of an already-verified work does not inflate the count: the
-    yield is works, not bytes or files.
-    """
+    """Distinct MD5 values this operation newly file-verified."""
 
     if not occurrence_ids:
         return 0
@@ -233,3 +401,30 @@ def _distinct_new_works(
         )
     }
     return len(verified - known_md5s)
+
+
+def _new_work_components(
+    connection: sqlite3.Connection, post_ids: list[int], before_verified_posts: set[int]
+) -> int:
+    """Distinct work components that gained their FIRST file-verified
+    occurrence through this operation: a downloaded post's after-batch
+    component counts when NONE of its posts held a verified occurrence
+    before the batch.  Mirrors of already-verified works never count."""
+
+    if not post_ids:
+        return 0
+    index = WorkComponentIndex(connection)
+    fresh_keys: set[int] = set()
+    for post_id in post_ids:
+        component = index.component_for_post(post_id)
+        if component is None:
+            # A post outside the index (should not happen: the index covers
+            # every post) is conservatively its own new component.
+            fresh_keys.add(-post_id)
+            continue
+        if component.key in fresh_keys:
+            continue
+        members = index.posts_of(component.key)
+        if not any(member in before_verified_posts for member in members):
+            fresh_keys.add(component.key)
+    return len(fresh_keys)

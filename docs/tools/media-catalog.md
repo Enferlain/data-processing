@@ -922,6 +922,24 @@ Normal output omits rendered artist queries, provider URLs, raw response bodies,
 signed media parameters, and private paths. Expansion does not choose quality, download files, or
 write managed storage.
 
+### Identity portfolio holdings report
+
+```bash
+uv run catalog library portfolio catalog-output/catalog.sqlite3 --identity 2 --json
+uv run catalog library portfolio catalog-output/catalog.sqlite3 --identity 2 --identity 5 --json
+```
+
+The offline, read-only companion to expansion: for each confirmed identity, enumerate every
+member's works — attribution entities' posts through retained tag links, accounts' posts through
+participation — resolve them into work components (mirrors and reviewed-same copies collapse into
+one row naming every holding member side), and classify each component's coverage:
+`file_verified` (some occurrence's bytes are verified anywhere in the catalog), `metadata_only`
+(occurrences exist, none verified), or `listed_without_occurrence` (the member's post exists with
+no media occurrence). Uncovered components carry acquisition-candidate occurrence references the
+existing `catalog assets download-plan --select` accepts unchanged. The report issues no provider
+request and writes nothing; per-identity totals summarize the portfolio for deliberate harvesting.
+
+
 ## Browse synchronized media
 
 Metadata sync creates posts and media occurrences, but does not download their files. Use the
@@ -1025,18 +1043,30 @@ source-changed failure.
 uv run catalog assets download-fresh catalog-output/catalog.sqlite3 \
   --media-root /private/catalog-media --platform sankaku \
   --max-items 100 --max-total-bytes 2147483648 --max-seconds 300 --json
+uv run catalog assets download-fresh catalog-output/catalog.sqlite3 \
+  --media-root /private/catalog-media --platform sankaku --identity 2 --json
 ```
 
 Sankaku's signed media tokens die within ~25-40 minutes of issuance regardless of their
 `e=`/`expires=` parameters (measured live; plan doc §11), so batched refresh-then-download fails
 wholesale. This command interleaves at item granularity: each post's metadata is refreshed through
 the platform's own adapter (full remote-run ledger, raw retention, platform pacing floor) and its
-download is planned and executed from those fresh URLs before the next post refreshes. Posts whose
-image occurrences are all already verified are skipped without a refresh request — repeated
-invocations advance the population. One dead item never stops the batch. The three budgets are
-checked between items. The summary reports `distinct_new_works`: the count of distinct MD5 values
-newly file-verified by this operation — mirrors and re-encodes of an already-verified work do not
-inflate the yield.
+download is planned and executed from those fresh URLs before the next post refreshes.
+
+Selection is deliberate harvesting, not post-id order: posts whose unverified occurrences belong
+to work components with no file-verified occurrence anywhere in the catalog (uncovered works) are
+attempted first, then new representations of already-covered works — deterministic within each
+tier. `--identity` (repeatable) restricts the harvest to confirmed identities' members' posts;
+occurrences whose declared MD5 is already file-verified are skipped by default with a reported
+count (`--include-known-md5` overrides), because downloading known-identical bytes adds no work.
+Posts already fully verified are skipped without a refresh request — repeated invocations
+advance. One dead item never stops the batch; the three budgets are checked between items.
+
+The summary reports files, hashes, and works separately: `downloaded` (occurrences),
+`new_verified_md5s` (distinct MD5 values newly file-verified), and `new_work_components`
+(distinct work components that gained their first file-verified occurrence through this
+operation) — mirrors and re-encodes of already-verified works inflate the first two but never
+the work count.
 
 Provider request policies are versioned and fail closed:
 
