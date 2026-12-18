@@ -1,0 +1,248 @@
+{
+  "manifest": {
+    "format_version": 1,
+    "provider": "sankaku",
+    "instance": "sankaku",
+    "captured_at": "2026-12-17T00:00:00Z",
+    "adapter_version": "sankaku-native-v1",
+    "schema_version": "sankaku-api-v2-v1",
+    "redactions": [
+      "credential values and the exchanged access credential never appear: the capture was scanned before commit",
+      "minimality: the artist-record fetch parses only the listed posts' typed tag objects, so unparsed post fields and unparsed tag-object keys (including the account-adjacent creator sub-object) plus the unparsed meta cursor were dropped for the fixture size budget; every retained field is verbatim as captured"
+    ],
+    "source": "live credentialed Sankaku API capture 2026-12-17 against sankakuapi.com: GET /v2/posts/keyset tags=butterchalk&limit=20&lang=en -- the artist-record channel (the artist IS the provider's artist tag; the tag-search endpoint indexes only display spellings case-sensitively and cannot resolve a tagName, so the fetch rides the provider's case-insensitive tag resolution and scans the listed posts' typed tags for the artist record, opaque base62 tag id vkr3jeQJaZ4)"
+  },
+  "cases": [
+    {
+      "name": "artist_butterchalk",
+      "operation": "fetch_attribution",
+      "target": "butterchalk",
+      "request_identity": "sankaku:api_v2:artist_tag:butterchalk",
+      "response": {
+        "status_code": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": {
+          "data": [
+            {
+              "id": "wvaemblQmaz",
+              "tags": [
+                {
+                  "id": "jXEa1o8WRqo",
+                  "name_en": "Steins;Gate",
+                  "name_ja": "Ｓｔｅｉｎｓ;Ｇａｔｅ",
+                  "type": 3,
+                  "count": 25161,
+                  "post_count": 25161,
+                  "pool_count": 521,
+                  "companion_count": 15,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "s",
+                  "version": 92,
+                  "tagName": "steins;gate",
+                  "total_post_count": 25161,
+                  "total_pool_count": 521,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Steins;Gate"
+                },
+                {
+                  "id": "oJbag95lRQz",
+                  "name_en": "Amane Suzuha",
+                  "name_ja": "阿万音鈴羽",
+                  "type": 4,
+                  "count": 1471,
+                  "post_count": 1471,
+                  "pool_count": 55,
+                  "companion_count": 3,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "s",
+                  "version": 3,
+                  "tagName": "amane_suzuha",
+                  "total_post_count": 1471,
+                  "total_pool_count": 55,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Amane Suzuha"
+                },
+                {
+                  "id": "vkr3jeQJaZ4",
+                  "name_en": "Butterchalk",
+                  "name_ja": null,
+                  "type": 1,
+                  "count": 822,
+                  "post_count": 822,
+                  "pool_count": 0,
+                  "companion_count": 0,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "e",
+                  "version": 4,
+                  "tagName": "butterchalk",
+                  "total_post_count": 822,
+                  "total_pool_count": 0,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Butterchalk"
+                },
+                {
+                  "id": "zjrmv6bNRDN",
+                  "name_en": "Hetero",
+                  "name_ja": "異性愛",
+                  "type": 5,
+                  "count": 14269408,
+                  "post_count": 14269408,
+                  "pool_count": 7766,
+                  "companion_count": 1447,
+                  "series_count": 1,
+                  "locale": "en",
+                  "rating": "e",
+                  "version": 44,
+                  "tagName": "hetero",
+                  "total_post_count": 14269408,
+                  "total_pool_count": 7766,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Hetero"
+                },
+                {
+                  "id": "GelR0DzRgK0",
+                  "name_en": "Braid",
+                  "name_ja": "三つ編み",
+                  "type": 0,
+                  "count": 2084903,
+                  "post_count": 2084903,
+                  "pool_count": 122,
+                  "companion_count": 11,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "s",
+                  "version": 26,
+                  "tagName": "braid",
+                  "total_post_count": 2084903,
+                  "total_pool_count": 122,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Braid"
+                }
+              ]
+            },
+            {
+              "id": "G8r65lnpBaq",
+              "tags": [
+                {
+                  "id": "XEa1PYPEMqo",
+                  "name_en": "Deltarune",
+                  "name_ja": "デルタルーン",
+                  "type": 3,
+                  "count": 22904,
+                  "post_count": 22904,
+                  "pool_count": 70,
+                  "companion_count": 11,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "q",
+                  "version": 10,
+                  "tagName": "deltarune",
+                  "total_post_count": 22904,
+                  "total_pool_count": 70,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Deltarune"
+                },
+                {
+                  "id": "k3R9opvbaGl",
+                  "name_en": "Noelle Holiday",
+                  "name_ja": null,
+                  "type": 4,
+                  "count": 3923,
+                  "post_count": 3923,
+                  "pool_count": 6,
+                  "companion_count": 2,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "q",
+                  "version": 1,
+                  "tagName": "noelle_holiday",
+                  "total_post_count": 3923,
+                  "total_pool_count": 6,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Noelle Holiday"
+                },
+                {
+                  "id": "vkr3jeQJaZ4",
+                  "name_en": "Butterchalk",
+                  "name_ja": null,
+                  "type": 1,
+                  "count": 822,
+                  "post_count": 822,
+                  "pool_count": 0,
+                  "companion_count": 0,
+                  "series_count": 0,
+                  "locale": "en",
+                  "rating": "e",
+                  "version": 4,
+                  "tagName": "butterchalk",
+                  "total_post_count": 822,
+                  "total_pool_count": 0,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Butterchalk"
+                },
+                {
+                  "id": "3y0abqJPM2o",
+                  "name_en": "Anthro",
+                  "name_ja": "獣人",
+                  "type": 5,
+                  "count": 3439830,
+                  "post_count": 3439830,
+                  "pool_count": 19647,
+                  "companion_count": 914,
+                  "series_count": 1,
+                  "locale": "en",
+                  "rating": "e",
+                  "version": 18,
+                  "tagName": "anthro",
+                  "total_post_count": 3439830,
+                  "total_pool_count": 19647,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Anthro"
+                },
+                {
+                  "id": "3WKaoo5oaJ0",
+                  "name_en": "Furry",
+                  "name_ja": "ケモノ",
+                  "type": 5,
+                  "count": 1537332,
+                  "post_count": 1537332,
+                  "pool_count": 19575,
+                  "companion_count": 778,
+                  "series_count": 1,
+                  "locale": "en",
+                  "rating": "e",
+                  "version": 14,
+                  "tagName": "furry",
+                  "total_post_count": 1537332,
+                  "total_pool_count": 19575,
+                  "is_following": false,
+                  "notification_enabled": false,
+                  "name": "Furry"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "attribution_id": "vkr3jeQJaZ4",
+        "name": "butterchalk",
+        "other_names": []
+      }
+    }
+  ]
+}

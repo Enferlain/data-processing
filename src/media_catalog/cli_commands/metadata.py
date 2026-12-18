@@ -57,6 +57,7 @@ OPERATIONS = {
     "e621-notes": False,
     "gelbooru-html-post": False,
     "sankaku-post": False,
+    "sankaku-artist": False,
     "sankaku-list": True,
     "pawchive-profile": False,
     "pawchive-post": False,
@@ -362,6 +363,7 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
             limits,
             {
                 "sankaku-post": AdapterOperation.FETCH_POST,
+                "sankaku-artist": AdapterOperation.FETCH_ATTRIBUTION,
                 "sankaku-list": AdapterOperation.LIST_ACCOUNT_POSTS,
             }[command],
             "sankaku",

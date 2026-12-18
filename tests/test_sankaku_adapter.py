@@ -38,6 +38,8 @@ LISTING_CASE = next(case for case in SUITE.cases if case.name == "keyset_rating_
 LOOKUP_SUITE = load_fixture_suite(FIXTURES / "sankaku_lookup.json")
 MD5_HIT_CASE = next(case for case in LOOKUP_SUITE.cases if case.name == "md5_lookup_hit")
 MD5_MISS_CASE = next(case for case in LOOKUP_SUITE.cases if case.name == "md5_lookup_miss")
+ARTIST_SUITE = load_fixture_suite(FIXTURES / "sankaku_artists.json")
+ARTIST_CASE = next(case for case in ARTIST_SUITE.cases if case.name == "artist_butterchalk")
 HIT_MD5 = "7ac3fd7a5f668f44a3df7accb7d6572e"
 NOW = "2026-10-29T00:00:00Z"
 NEXT_CURSOR = json.loads(LISTING_CASE.response.payload)["meta"]["next"]
@@ -465,6 +467,7 @@ def test_sankaku_cli_routes_and_persists(tmp_path: Path, monkeypatch: pytest.Mon
 
     # The command surface resolves credentials externally and routes the operation.
     constructed: list[tuple[object, object]] = []
+    routed: list[tuple[object, object]] = []
 
     class FakeAdapter:
         instance_key = "sankaku"
@@ -478,9 +481,10 @@ def test_sankaku_cli_routes_and_persists(tmp_path: Path, monkeypatch: pytest.Mon
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-        def synchronize(self, *_args: object, **_kwargs: object) -> object:
+        def synchronize(self, *args: object, **_kwargs: object) -> object:
             from media_catalog.remote_sync import SyncResult
 
+            routed.append((args[0], args[1]))
             return SyncResult(
                 remote_run_id=1,
                 platform="sankaku",
@@ -510,8 +514,244 @@ def test_sankaku_cli_routes_and_persists(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(metadata_module, "adapter_construction", fake_factory)
     monkeypatch.setattr(metadata_module, "MetadataSyncService", FakeService)
     main(["metadata", "sankaku-post", str(catalog), "wvaemE6YDaz", "--json"])
-    assert len(constructed) == 1
+    main(["metadata", "sankaku-artist", str(catalog), "butterchalk", "--json"])
+    assert routed == [
+        (AdapterOperation.FETCH_POST, "wvaemE6YDaz"),
+        (AdapterOperation.FETCH_ATTRIBUTION, "butterchalk"),
+    ]
+    assert len(constructed) == 2
     assert isinstance(constructed[0][1], SankakuCredentials)
+
+
+# ── Artist record fetch (sankaku FETCH_ATTRIBUTION) ────────────────────
+
+
+ARTIST_NAME = "butterchalk"
+ARTIST_TAG_ID = "vkr3jeQJaZ4"
+
+
+def _artist_envelope(
+    payload: bytes, request_target: str | None = f"artist:{ARTIST_NAME}"
+) -> ResponseEnvelope:
+    return ResponseEnvelope(
+        provider="sankaku",
+        instance="sankaku",
+        operation=AdapterOperation.FETCH_ATTRIBUTION,
+        request_identity=f"sankaku:api_v2:artist_tag:{ARTIST_NAME}",
+        status_code=200,
+        headers={"content-type": "application/json"},
+        payload=payload,
+        observed_at=NOW,
+        adapter_version=ADAPTER_VERSION,
+        schema_version=API_SCHEMA_VERSION,
+        request_target=request_target,
+    )
+
+
+def test_artist_record_wire_request_rides_tag_resolution() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/auth/token":
+            return _token_response()
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(ARTIST_CASE.response.payload),
+            headers={"content-type": "application/json"},
+        )
+
+    adapter = _adapter(handler)
+    envelope = adapter.fetch(
+        AdapterRequest(operation=AdapterOperation.FETCH_ATTRIBUTION, target=ARTIST_NAME)
+    )
+    token_call, data_call = requests[0], requests[1]
+    assert token_call.url.host == "sankakuapi.com"
+    # The artist tag is resolved through the provider's own case-insensitive
+    # tag search: one bounded posts-keyset listing under the exact tagName.
+    assert data_call.url.path == "/v2/posts/keyset"
+    assert dict(data_call.url.params) == {"tags": ARTIST_NAME, "limit": "20", "lang": "en"}
+    assert data_call.headers.get("Authorization") == f"Bearer {SENTINEL_TOKEN}"
+    # The bearer token never enters identities, targets, URLs, or the envelope.
+    assert SENTINEL_TOKEN not in envelope.request_identity
+    assert envelope.request_target == f"artist:{ARTIST_NAME}"
+    assert envelope.request_identity == f"sankaku:api_v2:artist_tag:{ARTIST_NAME}"
+    page = adapter.normalize(envelope)
+    assert len(page.items) == 1
+    item = page.items[0]
+    assert (item.object_kind, item.native_id) == ("attribution", ARTIST_TAG_ID)
+    assert item.data["account"] is False
+
+
+def test_captured_artist_record_contract_normalizes() -> None:
+    adapter = _adapter(lambda request: pytest.fail("network contacted"))
+    page = adapter.normalize(ARTIST_CASE.response)
+    expected = ARTIST_CASE.expected
+    assert len(page.items) == 1
+    item = page.items[0]
+    assert item.object_kind == "attribution"
+    assert item.native_id == expected["attribution_id"]
+    assert item.data["name"] == expected["name"]
+    assert item.data["other_names"] == expected["other_names"]
+    assert item.data["urls"] == []
+    assert item.data["platform"] == "sankaku"
+    assert item.data["deleted"] is False
+    assert item.data["account"] is False
+
+
+def test_artist_scan_crosses_posts_and_ignores_other_tags() -> None:
+    # The first listed post embeds only other tags (a substring-neighbour
+    # artist and a same-name general tag are both ignored); the record
+    # arrives on a later post, with the Japanese rendering and a
+    # translation as aliases and the en translation restating the primary.
+    body = json.dumps(
+        {
+            "data": [
+                {"id": "postOne", "tags": [{"id": "n1", "tagName": "butterchalkfan", "type": 1}]},
+                {
+                    "id": "postTwo",
+                    "tags": [
+                        {"id": "n2", "tagName": ARTIST_NAME, "type": 0},
+                        {
+                            "id": ARTIST_TAG_ID,
+                            "tagName": ARTIST_NAME,
+                            "name_en": "Butterchalk",
+                            "name_ja": "バターチョーク",
+                            "type": 1,
+                            "translations": [
+                                {"lang": "en", "translation": ARTIST_NAME, "status": 2},
+                                {"lang": "ja", "translation": "Butterchalk", "status": 2},
+                            ],
+                            "post_count": 822,
+                            "is_following": False,
+                            "notification_enabled": False,
+                        },
+                    ],
+                },
+                {"id": "postThree"},
+            ]
+        }
+    ).encode()
+    item = (
+        _adapter(lambda request: pytest.fail("network contacted"))
+        .normalize(_artist_envelope(body))
+        .items[0]
+    )
+    assert item.native_id == ARTIST_TAG_ID
+    assert item.data["name"] == ARTIST_NAME
+    assert item.data["other_names"] == ["バターチョーク"]
+
+
+def test_artist_name_miss_classifies_unavailable() -> None:
+    adapter = _adapter(lambda request: pytest.fail("network contacted"))
+    for payload in (
+        b'{"data": []}',
+        json.dumps(
+            {"data": [{"id": "p", "tags": [{"id": "n", "tagName": "other", "type": 1}]}]}
+        ).encode(),
+    ):
+        with pytest.raises(AdapterFailure, match=ARTIST_NAME) as failure:
+            adapter.normalize(_artist_envelope(payload))
+        assert failure.value.outcome is AdapterOutcome.UNAVAILABLE
+
+
+def _artist_body_with_translations(value: object) -> bytes:
+    return json.dumps(
+        {
+            "data": [
+                {"tags": [{"id": "t", "tagName": "butterchalk", "type": 1, "translations": value}]}
+            ]
+        }
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"[]",
+        b'{"data": "x"}',
+        b'{"data": [1]}',
+        _artist_body_with_translations("x"),
+        _artist_body_with_translations([1]),
+        b'{"data": [{"tags": [{"tagName": "butterchalk", "type": 1}]}]}',
+        b'{"data": [{"tags": [{"tagName": "butterchalk"}]}]}',
+        b'{"data": [{"tags": [{"id": "t", "tagName": "butterchalk", "type": "1"}]}]}',
+    ],
+)
+def test_artist_shape_violations_classify_malformed(payload: bytes) -> None:
+    adapter = _adapter(lambda request: pytest.fail("network contacted"))
+    with pytest.raises(AdapterFailure) as failure:
+        adapter.normalize(_artist_envelope(payload))
+    assert failure.value.outcome is AdapterOutcome.MALFORMED_RESPONSE
+
+
+def test_artist_unbound_response_refused() -> None:
+    adapter = _adapter(lambda request: pytest.fail("network contacted"))
+    with pytest.raises(AdapterFailure, match="bound to a requested name"):
+        adapter.normalize(_artist_envelope(ARTIST_CASE.response.payload, request_target=None))
+    # The captured body still normalizes with the fixture envelope's bare
+    # target (no "artist:" prefix): the name is recovered either way.
+    assert adapter.normalize(ARTIST_CASE.response).items[0].native_id == ARTIST_TAG_ID
+
+
+def test_artist_target_validation_refused_before_network() -> None:
+    adapter = _adapter(lambda request: pytest.fail("network contacted"))
+    for bad in ("", "   ", "x" * 201, "bad\x1fname"):
+        with pytest.raises(ValueError):
+            adapter.fetch(AdapterRequest(operation=AdapterOperation.FETCH_ATTRIBUTION, target=bad))
+
+
+def test_sync_fetch_attribution_persists_artist_and_links_catalog_tag(
+    tmp_path: Path,
+) -> None:
+    from media_catalog.database import CatalogDatabase
+    from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/token":
+            return _token_response()
+        return httpx.Response(
+            200,
+            stream=httpx.ByteStream(ARTIST_CASE.response.payload),
+            headers={"content-type": "application/json"},
+        )
+
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+    ):
+        connection = database.connection
+        cursor = connection.execute(
+            """INSERT INTO tags (platform_id, category, name, normalization_version)
+               VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'sankaku'),
+                       'artist', ?, 'provider-tag-v1')""",
+            (ARTIST_NAME,),
+        )
+        assert cursor.lastrowid is not None
+        tag_id = int(cursor.lastrowid)
+        # The seed closes its implicit transaction: the sync service opens
+        # its own catalog transaction and refuses nesting.
+        connection.commit()
+
+        adapter = SankakuAdapter(client=client, credentials=CREDENTIALS)
+        result = MetadataSyncService(database, adapter, minimum_interval_seconds=0.0).synchronize(
+            AdapterOperation.FETCH_ATTRIBUTION,
+            ARTIST_NAME,
+            limits=SyncLimits(1, 1, 100, 60),
+        )
+        assert (result.status, result.outcome) == ("complete", "success")
+        # An artist record is attribution evidence, never an account.
+        assert connection.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+        entity = connection.execute(
+            """SELECT e.provider_attribution_id, e.availability, p.platform_key
+               FROM attribution_entities e JOIN platforms p USING(platform_id)"""
+        ).fetchone()
+        assert tuple(entity) == (ARTIST_TAG_ID, "available", "sankaku")
+        name = connection.execute("SELECT name FROM attribution_names").fetchone()
+        assert name is not None and str(name[0]) == ARTIST_NAME
+        link = connection.execute("SELECT link_basis, tag_id FROM attribution_tag_links").fetchone()
+        assert tuple(link) == ("name_inferred", tag_id)
+        assert connection.execute("SELECT COUNT(*) FROM attribution_urls").fetchone()[0] == 0
 
 
 # ── Bounded md5 lookup (bead data-processing-hvs phase 1) ─────────────

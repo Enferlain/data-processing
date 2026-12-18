@@ -48,6 +48,11 @@ from media_catalog.adapters.sankaku.credentials import SankakuCredentials
 _POST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _INVALID_TOKEN_SUFFIXES = ("unauthorized", "invalid-token", "invalid_token")
 
+# Artist-record scans ride one bounded posts-keyset listing; 20 posts give
+# the typed-tag scan room to cross posts (a post embeds only a handful of
+# typed tag objects) while the response stays far under the byte cap.
+_ARTIST_SCAN_POSTS = 20
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -208,6 +213,8 @@ class SankakuAdapter:
             endpoint, params, identity, request_target = self._listing_request(
                 request.target, request.continuation
             )
+        elif request.operation is AdapterOperation.FETCH_ATTRIBUTION:
+            endpoint, params, identity, request_target = self._attribution_request(request.target)
         else:
             raise AdapterFailure(
                 AdapterOutcome.MALFORMED_RESPONSE,
@@ -291,6 +298,24 @@ class SankakuAdapter:
             raise ValueError("malformed Sankaku continuation")
         return next_cursor
 
+    def _attribution_request(self, target: str) -> tuple[str, dict[str, str], str, str]:
+        """Render one artist-record lookup: the artist IS the provider's
+        artist tag, addressed by its exact name.  The tag-search endpoint
+        cannot serve this (its index knows only display spellings,
+        case-sensitively: ``butterchalk`` misses a tag displayed as
+        ``Butterchalk``, and displays like ``Kgt (Pixiv12957613)`` are
+        underivable from the tagName) -- so the fetch rides the provider's
+        own case-insensitive tag resolution: one bounded posts-keyset
+        listing under the name, whose posts embed the full typed artist
+        tag records.  Normalize scans those for the exact casefolded
+        tagName; the listing is the transport, not the record.
+        """
+
+        name = self._listing_target_text(target)
+        params = {"lang": "en", "limit": str(_ARTIST_SCAN_POSTS), "tags": name}
+        identity = f"{self.instance_key}:api_v2:artist_tag:{name}"
+        return f"{self.instance.base_url}/v2/posts/keyset", params, identity, f"artist:{name}"
+
     # ── Normalization ───────────────────────────────────────────────────
 
     def normalize(self, response: ResponseEnvelope) -> NormalizedPage:
@@ -367,6 +392,9 @@ class SankakuAdapter:
                     {"query": self._query_of(response), "next": next_cursor},
                 )
             return NormalizedPage(tuple(items), continuation)
+
+        if response.operation is AdapterOperation.FETCH_ATTRIBUTION:
+            return NormalizedPage((self._attribution_item(body, response),))
 
         raise AdapterFailure(
             AdapterOutcome.MALFORMED_RESPONSE,
@@ -717,6 +745,118 @@ class SankakuAdapter:
                 )
                 position += 1
         return items
+
+    @staticmethod
+    def _artist_name_of(response: ResponseEnvelope) -> str:
+        # The attribution request target is "artist:<name>"; the name pins
+        # the scan against the listed posts' typed tags.
+        return (response.request_target or "").removeprefix("artist:")
+
+    def _attribution_item(self, body: object, response: ResponseEnvelope) -> NormalizedItem:
+        """The artist tag named by the request, recovered from the posts
+        the provider lists under that name: the first listed post whose
+        typed tags embed the artist-type tag with the exact casefolded
+        tagName carries the record.  Posts commonly embed only a handful of
+        typed tag objects, so the scan crosses posts; a name whose posts
+        never embed the record fails unavailable -- honestly, not guessed.
+        """
+
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE,
+                "Sankaku artist response is not a data/meta object",
+            )
+        name = self._artist_name_of(response)
+        if not name:
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE,
+                "Sankaku artist response is not bound to a requested name",
+            )
+        wanted = name.casefold()
+        for post in body["data"]:
+            if not isinstance(post, dict):
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE, "Sankaku post record is not an object"
+                )
+            tags = post.get("tags")
+            if tags is None:
+                continue
+            if not isinstance(tags, list):
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE, "Sankaku post record has malformed tags"
+                )
+            for entry in tags:
+                if not isinstance(entry, dict):
+                    raise AdapterFailure(
+                        AdapterOutcome.MALFORMED_RESPONSE, "Sankaku tag entry is not an object"
+                    )
+                spelling = entry.get("tagName")
+                if not isinstance(spelling, str) or not spelling.strip():
+                    raise AdapterFailure(
+                        AdapterOutcome.MALFORMED_RESPONSE, "Sankaku tag entry has no name"
+                    )
+                tag_type = entry.get("type")
+                if isinstance(tag_type, bool) or not isinstance(tag_type, int):
+                    raise AdapterFailure(
+                        AdapterOutcome.MALFORMED_RESPONSE, "Sankaku tag entry has no type"
+                    )
+                if tag_type == 1 and spelling.casefold() == wanted:
+                    return self._artist_record_item(entry)
+        raise AdapterFailure(
+            AdapterOutcome.UNAVAILABLE,
+            f"no Sankaku post listed under {name!r} embeds the artist tag record",
+        )
+
+    def _artist_record_item(self, record: Mapping[str, Any]) -> NormalizedItem:
+        """One embedded artist tag record as an attribution item."""
+        tag_id = record.get("id")
+        if not isinstance(tag_id, str) or not _POST_ID_PATTERN.fullmatch(tag_id):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE, "Sankaku artist tag has no opaque id"
+            )
+        primary = _text_or_none(record.get("tagName"))
+        if primary is None:
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE, "Sankaku artist tag has no name"
+            )
+        other_names: list[str] = []
+        seen = {primary.casefold()}
+        japanese = _text_or_none(record.get("name_ja"))
+        if japanese is not None and japanese.casefold() not in seen:
+            other_names.append(japanese)
+            seen.add(japanese.casefold())
+        translations = record.get("translations")
+        if translations is None:
+            # The embedded tag records carry ``translations: null`` (the
+            # standalone tag-search responses carry arrays); null is absent.
+            translations = []
+        if not isinstance(translations, list):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE, "Sankaku artist translations are malformed"
+            )
+        for translation in translations:
+            if not isinstance(translation, dict):
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE, "Sankaku artist translation is malformed"
+                )
+            text = _text_or_none(translation.get("translation"))
+            if text is not None and text.casefold() not in seen:
+                other_names.append(text)
+                seen.add(text.casefold())
+        return NormalizedItem(
+            "attribution",
+            tag_id,
+            {
+                "platform": self.instance_key,
+                "name": primary,
+                "other_names": other_names,
+                # The tag record carries no artist URLs; the profile link
+                # channel is the account-side portfolio, not this record.
+                "urls": [],
+                "deleted": False,
+                "account": False,
+            },
+        )
 
     def _occurrence_item(self, post_id: str, post: Mapping[str, Any]) -> NormalizedItem | None:
         file_url = _text_or_none(post.get("file_url"))
