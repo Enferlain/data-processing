@@ -32,6 +32,10 @@ COMMANDS = ("library",)
 def register(commands: argparse._SubParsersAction) -> None:
     library = commands.add_parser("library")
     library_commands = library.add_subparsers(dest="library_command", required=True)
+    portfolio = library_commands.add_parser("portfolio")
+    portfolio.add_argument("catalog", type=Path)
+    portfolio.add_argument("--identity", type=int, action="append", required=True)
+    add_json(portfolio)
     library_capabilities = library_commands.add_parser("capabilities")
     library_capabilities.add_argument("catalog", type=Path)
     library_capabilities.add_argument(
@@ -57,6 +61,12 @@ def register(commands: argparse._SubParsersAction) -> None:
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     catalog_label = public_path(arguments.catalog)
+    if arguments.library_command == "portfolio":
+        from media_catalog.library.portfolio import identity_portfolio
+
+        with CatalogDatabase(arguments.catalog) as database:
+            report = identity_portfolio(database.connection, list(arguments.identity))
+        return {"catalog": catalog_label, **report}
     if arguments.library_command == "capabilities":
         return {
             "catalog": catalog_label,

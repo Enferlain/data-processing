@@ -226,6 +226,9 @@ class WorkComponentIndex:
             for (post_id,) in connection.execute("SELECT post_id FROM posts")
         }
         self._bindings = {root: components.bindings(root) for root in set(self._find.values())}
+        self._posts_by_key: dict[int, set[int]] = {}
+        for post_id, root in self._find.items():
+            self._posts_by_key.setdefault(root[1], set()).add(post_id)
 
     def shared_between(self, posts_a: set[int], posts_b: set[int]) -> list[SharedComponent]:
         """The components containing at least one post of each side."""
@@ -243,6 +246,11 @@ class WorkComponentIndex:
         if root is None:
             return None
         return SharedComponent(key=root[1], bindings=self._bindings.get(root, frozenset()))
+
+    def posts_of(self, component_key: int) -> frozenset[int]:
+        """The posts of the component with this key (the coverage readers'
+        reverse lookup; empty for an unknown key)."""
+        return frozenset(self._posts_by_key.get(int(component_key), ()))
 
 
 @dataclass(frozen=True, slots=True)
