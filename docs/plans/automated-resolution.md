@@ -596,3 +596,78 @@ entities → x account @MerrowLover (candidates 199/203: the artist record
 declares x.com/MerrowLover and lists MerrowLover as an alias; the account
 snapshot's handle agrees at rung exact).  Applied: the account-side
 portfolio validation is the butterchalk/@merrowlover acquisition below.
+
+## 14. X account timeline audit (2026-12-18)
+
+butterchalk's confirmed x account (@MerrowLover, stable id
+1749932993085358080) holds zero ingested posts — an acquisition gap, not
+evidence of absence (operator review).  The channel audit enumerated every
+viable enumeration door:
+
+- **All 3,191 existing x posts entered at one instant** through the
+  xarchive bookmark import (run 1) — every network channel since has
+  created zero x posts; the x-enrichment passes materialize accounts and
+  profiles only, deliberately never posts.
+- **FxTwitter `/2/profile/{account}/statuses` is the winner**: zero
+  auth, the host the repo has trusted for months, cursor pages ≤100,
+  verified live against @MerrowLover (371 statuses, 133 media, author id
+  exactly matching the account).  The same afternoon it flapped 500/404
+  across seven attempts — the measured profile-backend blind spot — so
+  the channel's failure classification (tombstone vs retryable) is part
+  of its design (openspec change `add-x-timeline-ingestion`:
+  `catalog x-enrich timeline <native_id>`).
+- Also measured: Rettiwt guest mode grants upstream User Timeline but
+  the repo's wrapper is profile-only and guest credentials throttled
+  (2/17); gallery-dl's GraphQL UserTweets needs operator cookies;
+  oEmbed is existence-only; the legacy likes DB (q71) is operator-blocked
+  and orthogonal (historical handles).
+
+## 15. The 1118 abstentions, bucketed by missing evidence (2026-12-18)
+
+Every pending candidate's per-rule abstention reason, evaluated directly
+(`tmp/abstention_analysis.py`).  The population is NOT permanently
+unresolved — each bucket names its unblocking acquisition:
+
+| Bucket | Count | Missing evidence | Actionable channel |
+|---|---|---|---|
+| handle-claims never probed | 879 | no account history for the claimed handle | `catalog x-enrich claims` batches (the pass has probed 466; these are claims newer than the last sweep) + profile lookups |
+| handle-claims temporally unresolved | 115 | claim predates the account's current-handle window (renames) | display-name/rename evidence: pixiv web sweeps, artist-record aliases; R6/R7 fire on differing-value corroboration |
+| account-targets: alias restates the claim | 52 | the only agreement is the claimed handle itself (squatter guard) | differing-value evidence: artist records with display names (`sankaku-artist`, danbooru/e621 records) |
+| account-targets: no declared link | 42 | the subject entity declares no link to the account (danbooru 40, e621 2) | artist-record fetches for URL-bearing records; reciprocal-link probes |
+| entity-entity: name guard | 10 | names disagree at conservative rungs | correctly abstaining (collaboration-collision guard) |
+| entity-entity: same-platform | 8 | one provider's own records | correctly abstaining (not cross-platform) |
+| entity-entity: <3 shared components | 12 | too little shared work evidence | library expansion of the thinner side's portfolio |
+
+The correctly-abstaining buckets (30) are honest limits, not defects.  The
+994 handle-claim bucket dominates and is acquisition-addressable today;
+the 52+42 account-target buckets need exactly the display-name and
+declared-link evidence the artist-record channels now produce.
+
+## 16. Identity portfolio + deliberate harvesting (2026-12-18)
+
+Resolved identities became acquisition-useful (openspec change
+`add-identity-portfolio-harvesting`):
+
+- **`catalog library portfolio --identity N`** (offline, read-only): the
+  identity's members' works resolved into work components, coverage
+  classified per component (`file_verified` / `metadata_only` /
+  `listed_without_occurrence`), acquisition-candidate references for
+  uncovered components.  butterchalk (identity 2): 493 components —
+  3 verified, 341 metadata-only, 149 listed.
+- **`download-fresh` became deliberate harvesting**: uncovered work
+  components attempted first, then covered components' new
+  representations; `--identity` scopes to confirmed identities' members'
+  posts; occurrences declaring already-verified MD5s are skipped by
+  default (`--include-known-md5` overrides).  The reporting corrected per
+  operator review: the summary carries `new_verified_md5s` AND
+  `new_work_components` separately (the old `distinct_new_works` counted
+  hashes, not works).
+- **butterchalk end-to-end**: identity-scoped sankaku harvest — 130,959
+  out-of-scope posts excluded, 142 uncovered posts in scope, one
+  known-identical occurrence skipped, 5 attempted / 5 downloaded /
+  0 failed, 29.5 MB received, **5 new work components** (every download a
+  distinct new work).  Portfolio coverage moved 3 → 8 verified
+  components — the loop (report → harvest → re-report) closes.
+- **Representative sample** (identities 1, 3, 4, 5, 9, 21, 45, 101):
+  441 components, 8 file-verified, 432 metadata-only — the harvesting
+  runway is large and now quantified per identity.
