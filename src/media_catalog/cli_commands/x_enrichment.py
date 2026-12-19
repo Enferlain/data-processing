@@ -131,13 +131,15 @@ def register(commands: argparse._SubParsersAction) -> None:
     timeline = subcommands.add_parser(
         "timeline",
         description=(
-            "Ingest one stable X account's own timeline posts through"
-            " FxTwitter /2/profile/<account>/statuses: cursor-bounded pages"
-            " recorded as list_account_posts runs with raw retention; the"
-            " page author id is verified against the account before"
-            " anything is retained, reposts of foreign authors are"
-            " skipped, and a backend 404 is a pass tombstone, never an"
-            " absence-of-works verdict"
+            "Ingest one stable X account's own timeline posts: cursor-"
+            " bounded pages recorded as list_account_posts runs with raw"
+            " retention; the page author id is verified against the account"
+            " before anything is retained, reposts of foreign authors are"
+            " skipped, and a provider miss is a pass tombstone, never an"
+            " absence-of-works verdict. --source fxtwitter uses"
+            " /2/profile/<account>/statuses (zero auth); --source rettiwt"
+            " uses the pinned rettiwt-api guest CLI (measured limitation:"
+            " guest credentials do not serve every account)"
         ),
     )
     timeline.add_argument("catalog", type=Path)
@@ -145,6 +147,7 @@ def register(commands: argparse._SubParsersAction) -> None:
     timeline.add_argument("--max-pages", type=int, default=2)
     timeline.add_argument("--posts-per-page", type=int, default=20)
     timeline.add_argument("--max-posts", type=int)
+    timeline.add_argument("--source", choices=("fxtwitter", "rettiwt"), default="fxtwitter")
     add_json(timeline)
 
     existence = subcommands.add_parser(
@@ -213,9 +216,15 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
         elif arguments.x_enrich_command == "timeline":
             from media_catalog.remote_sync.x_timeline import ingest_account_timeline
 
+            if arguments.source == "rettiwt":
+                from media_catalog.remote_sync.rettiwt import RettiwtGuestClient
+
+                timeline_client = RettiwtGuestClient()
+            else:
+                timeline_client = client
             result = ingest_account_timeline(
                 database,
-                client,
+                timeline_client,
                 arguments.account_native_id,
                 max_pages=arguments.max_pages,
                 posts_per_page=arguments.posts_per_page,

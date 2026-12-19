@@ -9,7 +9,9 @@ re-invocation, budgets, and the no-identity-side-effects guarantee.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -485,3 +487,135 @@ def test_photo_media_types_are_harvestable(tmp_path: Path) -> None:
     assert "'photo'" in _IMAGE_MEDIA_SQL
     assert "'animated_gif'" in _IMAGE_MEDIA_SQL
     assert "LIKE 'image%'" in _IMAGE_MEDIA_SQL
+
+
+def _rettiwt_payload(rows: list[dict], next_cursor: str | None = "DAAA") -> dict:
+    return {"list": rows, "next": next_cursor}
+
+
+def _rettiwt_row(
+    post_id: str,
+    *,
+    author_id: str = NATIVE_ID,
+    handle: str = HANDLE,
+    photos: int = 1,
+) -> dict:
+    media = [
+        {"id": f"m{index}", "type": "PHOTO", "url": f"https://pbs.twimg.com/media/R{index}.jpg"}
+        for index in range(photos)
+    ]
+    return {
+        "id": post_id,
+        "url": f"https://x.com/{handle}/status/{post_id}",
+        "fullText": "a drawing",
+        # rettiwt's measured wire shape: ISO-8601 createdAt.
+        "createdAt": "2026-12-15T22:59:07.000Z",
+        "tweetBy": {"id": author_id, "userName": handle, "fullName": "MermaidLover"},
+        "media": media,
+    }
+
+
+def _rettiwt_client(payloads: list[str | dict], commands: list[list[str]]) -> Any:
+    from media_catalog.remote_sync.rettiwt import RettiwtGuestClient
+
+    def runner(command: list[str]) -> str:
+        commands.append(command)
+        value = payloads[len(commands) - 1]
+        return value if isinstance(value, str) else json.dumps(value)
+
+    return RettiwtGuestClient(runner=runner)
+
+
+def test_rettiwt_timeline_normalizes_to_the_shared_page() -> None:
+    """The measured rettiwt wire shape (list/next, tweetBy, ISO
+    createdAt, top-level PHOTO media) normalizes to the same
+    TimelinePage both providers share."""
+
+    commands: list[list[str]] = []
+    client = _rettiwt_client([_rettiwt_payload([_rettiwt_row("10", photos=2)])], commands)
+    page = client.fetch_statuses(NATIVE_ID, count=5, expected_author_id=NATIVE_ID)
+
+    assert len(page.posts) == 1
+    post = page.posts[0]
+    assert (post.post_id, post.author_id, post.author_handle) == ("10", NATIVE_ID, HANDLE)
+    assert post.created_at == "2026-12-15T22:59:07.000Z"
+    assert [image.source_url for image in post.images] == [
+        "https://pbs.twimg.com/media/R0.jpg",
+        "https://pbs.twimg.com/media/R1.jpg",
+    ]
+    assert page.cursor_bottom == "DAAA"
+    assert page.foreign_author_rows == 0
+    # The CLI takes the bare rest id, no id: prefix; count is positional.
+    assert commands[0][2:5] == ["user", "timeline", NATIVE_ID]
+    assert commands[0][5] == "5"
+
+
+def test_rettiwt_foreign_rows_are_skipped_and_counted() -> None:
+
+    client = _rettiwt_client(
+        [
+            _rettiwt_payload(
+                [
+                    _rettiwt_row("90", author_id="999", handle="Reposted"),
+                    _rettiwt_row("10"),
+                ]
+            )
+        ],
+        [],
+    )
+    page = client.fetch_statuses(NATIVE_ID, expected_author_id=NATIVE_ID)
+
+    assert [post.post_id for post in page.posts] == ["10"]
+    assert page.foreign_author_rows == 1
+
+
+def test_rettiwt_ingests_through_the_shared_pass(tmp_path: Path) -> None:
+    """A rettiwt-sourced page runs through the same ingest path: posts
+    materialize with ISO created_at, and the ledger records the rettiwt
+    identity, not fxtwitter's."""
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            _seed_account(database)
+        client = _rettiwt_client([_rettiwt_payload([_rettiwt_row("10")], next_cursor=None)], [])
+        result = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1)
+
+        assert result["posts_new"] == 1
+        assert result["stopped_reason"] == "end_of_timeline"
+        connection = database.connection
+        created_at = connection.execute("SELECT created_at FROM posts").fetchone()[0]
+        assert str(created_at).startswith("2026-12-15T22:59:07")
+        raw = connection.execute(
+            "SELECT adapter_version, schema_version FROM raw_observations"
+            " ORDER BY raw_observation_id DESC LIMIT 1"
+        ).fetchone()
+        assert tuple(raw) == ("rettiwt-guest-v1", "rettiwt-user-timeline-v1")
+
+
+def test_rettiwt_empty_guest_page_reads_as_end_of_timeline(tmp_path: Path) -> None:
+    """The measured guest limitation (an account the guest credential
+    does not serve answers an empty list) is an honest end-of-timeline for
+    THIS pass, never a tombstone and never an absence-of-works verdict."""
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            _seed_account(database)
+        client = _rettiwt_client([_rettiwt_payload([], next_cursor="")], [])
+        result = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1)
+
+        assert result["stopped_reason"] == "end_of_timeline"
+        assert result["posts_new"] == 0
+        connection = database.connection
+        run = connection.execute(
+            "SELECT status FROM remote_runs ORDER BY remote_run_id DESC LIMIT 1"
+        ).fetchone()
+        assert str(run[0]) == "complete"
+
+
+def test_rettiwt_non_json_failure_is_retryable_not_tombstone(tmp_path: Path) -> None:
+    """The guest CLI's silent ``undefined`` failure is a retryable
+    ProviderError (the module's honesty rules), never a tombstone."""
+    import pytest as _pytest
+
+    from media_catalog.remote_sync.rettiwt import RettiwtGuestClient
+
+    with _pytest.raises(Exception, match="did not return JSON"):
+        RettiwtGuestClient(runner=lambda command: "undefined\n").fetch_statuses(NATIVE_ID)

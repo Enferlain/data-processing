@@ -23,7 +23,13 @@ import json
 import subprocess
 from typing import Any
 
-from x_likes.provider import AccountMetadata, ProviderError
+from x_likes.provider import (
+    AccountMetadata,
+    ImageMetadata,
+    PostMetadata,
+    ProviderError,
+    TimelinePage,
+)
 
 RETTIWT_ADAPTER_VERSION = "rettiwt-guest-v1"
 RETTIWT_SCHEMA_VERSION = "rettiwt-user-details-v1"
@@ -42,6 +48,11 @@ class RettiwtGuestClient:
     an honest failure stays visible and the pass's cooldown decides when
     to retry).
     """
+
+    #: Ledger identity for pages fetched through this client (guest-mode
+    #: subprocess transport).
+    timeline_adapter_version = RETTIWT_ADAPTER_VERSION
+    timeline_schema_version = "rettiwt-user-timeline-v1"
 
     def __init__(self, *, runner: Any = None) -> None:
         #: subprocess runner: (command list) -> stdout string.  Production
@@ -88,6 +99,58 @@ class RettiwtGuestClient:
             )
         return _normalize_rettiwt_user(payload)
 
+    def fetch_statuses(
+        self,
+        account: str,
+        *,
+        count: int = 20,
+        cursor: str | None = None,
+        since: int | None = None,
+        expected_author_id: str | None = None,
+        attempts: int | None = None,
+    ) -> TimelinePage:
+        """One timeline page through the pinned guest CLI
+        (``user timeline <id> <count> [<cursor>]`` — measured live
+        2026-12-19: full payloads on public accounts, cursor ``next``).
+
+        ``account`` is the numeric rest id (no ``id:`` prefix — the CLI
+        takes the bare id); ``since`` is accepted for client-surface
+        compatibility and ignored (the CLI has no incremental mode — an
+        exhausted timeline re-reads its top, and idempotent upserts
+        contain the cost).  With ``expected_author_id``, rows naming a
+        different author (retweets) are skipped and counted.  Measured
+        limitation: guest credentials do not serve every account (an
+        adult-content artist returned an empty list while a public account
+        enumerated fully) — an honest empty page reads as
+        end-of-timeline for THIS pass, never an absence-of-works verdict.
+        Non-JSON or transport failure raises retryable ``ProviderError``,
+        never a tombstone (the module's honesty rules)."""
+
+        del attempts, since
+        rest_id = account.removeprefix("id:").strip()
+        if not rest_id:
+            raise ValueError("timeline account must be a non-empty id")
+        self.last_request_attempts = 1
+        self.last_status_codes = []
+        command = ["bunx", RETTIWT_PACKAGE, "user", "timeline", rest_id, str(max(1, count))]
+        if cursor:
+            command.append(cursor)
+        try:
+            stdout = self._runner(command)
+        except (OSError, subprocess.SubprocessError) as error:
+            self.last_status_codes = [None]
+            raise ProviderError(f"rettiwt guest transport failed: {error}") from error
+        self.last_status_codes = [200]
+        try:
+            payload = json.loads(stdout)
+        except ValueError as error:
+            raise ProviderError(
+                f"rettiwt timeline did not return JSON: {str(stdout)[:120]}"
+            ) from error
+        if not isinstance(payload, dict) or not isinstance(payload.get("list"), list):
+            raise ProviderError("rettiwt timeline returned no list object")
+        return _normalize_rettiwt_timeline(payload, expected_author_id)
+
 
 def _normalize_rettiwt_user(payload: dict[str, Any]) -> AccountMetadata:
     """Map the CLI's user-details JSON (a flat user object — the measured
@@ -111,6 +174,57 @@ def _normalize_rettiwt_user(payload: dict[str, Any]) -> AccountMetadata:
         following=_int_or_none(payload.get("followingsCount")),
         verified=bool(payload.get("isVerified")) if payload.get("isVerified") is not None else None,
         verification_type=None,
+        raw=payload,
+    )
+
+
+def _normalize_rettiwt_timeline(
+    payload: dict[str, Any], expected_author_id: str | None
+) -> TimelinePage:
+    """Map the CLI's timeline JSON (``{"list": [tweet, ...], "next": ...}``
+    — the measured output shape) to the shared timeline page: each row to
+    a ``PostMetadata`` with its PHOTO media as images, foreign-author rows
+    (retweets) skipped and counted."""
+
+    posts: list[PostMetadata] = []
+    foreign = 0
+    for row in payload["list"]:
+        if not isinstance(row, dict):
+            raise ProviderError("rettiwt timeline row is not an object")
+        author = row.get("tweetBy") if isinstance(row.get("tweetBy"), dict) else {}
+        author_id = str(author.get("id") or "").strip()
+        if expected_author_id is not None and author_id != expected_author_id:
+            foreign += 1
+            continue
+        post_id = str(row.get("id") or "").strip()
+        if not post_id:
+            raise ProviderError("rettiwt timeline row has no id")
+        images: list[ImageMetadata] = []
+        for index, medium in enumerate(row.get("media") or [], start=1):
+            if not isinstance(medium, dict):
+                continue
+            if str(medium.get("type", "")).upper() != "PHOTO":
+                continue
+            source_url = medium.get("url")
+            if isinstance(source_url, str) and source_url:
+                images.append(ImageMetadata(index=index, source_url=source_url))
+        posts.append(
+            PostMetadata(
+                post_id=post_id,
+                post_url=str(row.get("url") or f"https://x.com/i/web/status/{post_id}"),
+                text=row.get("fullText") if isinstance(row.get("fullText"), str) else None,
+                account=_normalize_rettiwt_user({**author, "id": author_id}) if author_id else None,
+                created_at=str(row["createdAt"]) if isinstance(row.get("createdAt"), str) else None,
+                images=tuple(images),
+                raw=row,
+            )
+        )
+    cursor_value = payload.get("next")
+    bottom = cursor_value if isinstance(cursor_value, str) and cursor_value else None
+    return TimelinePage(
+        posts=tuple(posts),
+        cursor_bottom=bottom,
+        foreign_author_rows=foreign,
         raw=payload,
     )
 

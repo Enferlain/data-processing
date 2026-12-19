@@ -42,7 +42,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import Any, Protocol
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.persistence.support import caller_connection
@@ -56,25 +56,57 @@ from media_catalog.remote_sync.x_enrichment import (
     _begin_run,
     _ledger_fetch,
     _tombstone_outcome,
-    _transport_report,
     now,
 )
 from media_catalog.writer import CatalogWriter
-from x_likes.provider import FxTwitterClient, ProviderError, ProviderUnavailable
+from x_likes.provider import ProviderError, ProviderUnavailable, TimelinePage
 
-#: The statuses endpoint accepts ``id:<rest_id>`` — the stable form that
-#: never drifts with handle renames.
+#: Checkpoint state provenance for the resumable timeline walk.
 _CHECKPOINT_ADAPTER = "x-timeline"
 _CHECKPOINT_VERSION = "x-timeline-v1"
+
+
+class TimelineClient(Protocol):
+    """The timeline surface both providers implement: one bounded page per
+    call plus the per-attempt telemetry the ledger records (rettiwt is a
+    one-attempt transport, so its telemetry list may carry a single
+    entry)."""
+
+    last_request_attempts: int
+    last_status_codes: list[int | None]
+    timeline_adapter_version: str
+    timeline_schema_version: str
+
+    def fetch_statuses(
+        self,
+        account: str,
+        *,
+        count: int = ...,
+        cursor: str | None = ...,
+        since: int | None = ...,
+        expected_author_id: str | None = ...,
+        attempts: int | None = ...,
+    ) -> TimelinePage: ...
 
 
 def _account_ref(native_id: str) -> str:
     return f"id:{native_id}"
 
 
+def _transport_report(client: TimelineClient) -> tuple[int, list[int | None]]:
+    """What the last page fetch actually did on the wire: its total
+    attempt count and one status code per attempt (None for transport
+    errors) — the same honest per-attempt telemetry the ledger records,
+    typed for the timeline surface."""
+
+    attempts = max(1, int(getattr(client, "last_request_attempts", 1) or 1))
+    codes = list(getattr(client, "last_status_codes", None) or [])
+    return attempts, codes
+
+
 def ingest_account_timeline(
     database: CatalogDatabase,
-    client: FxTwitterClient,
+    client: TimelineClient,
     account_native_id: str,
     *,
     max_pages: int = 2,
@@ -160,6 +192,8 @@ def ingest_account_timeline(
                 status="failed",
                 attempts=fetch_attempts,
                 attempt_status_codes=status_codes,
+                raw_adapter_version=client.timeline_adapter_version,
+                raw_schema_version=client.timeline_schema_version,
             )
             connection.commit()
             results["stopped_reason"] = f"tombstone:{error.reason}"
@@ -177,6 +211,8 @@ def ingest_account_timeline(
                 status="failed",
                 attempts=fetch_attempts,
                 attempt_status_codes=status_codes,
+                raw_adapter_version=client.timeline_adapter_version,
+                raw_schema_version=client.timeline_schema_version,
             )
             connection.commit()
             results["stopped_reason"] = "provider_error"
@@ -195,6 +231,8 @@ def ingest_account_timeline(
                 status="complete",
                 attempts=fetch_attempts,
                 attempt_status_codes=status_codes,
+                raw_adapter_version=client.timeline_adapter_version,
+                raw_schema_version=client.timeline_schema_version,
             )
             for post in page.posts:
                 if post_budget is not None and post_budget <= 0:
@@ -284,6 +322,8 @@ def ingest_account_timeline(
                 started,
                 None,
                 status="failed",
+                raw_adapter_version=client.timeline_adapter_version,
+                raw_schema_version=client.timeline_schema_version,
             )
             connection.commit()
             raise RuntimeError(f"timeline page materialization failed: {error}") from error
@@ -425,13 +465,19 @@ def _convergent_occurrence(connection: Any, post_id: int, image: Any) -> int | N
 
 
 def _twitter_timestamp(value: str | None) -> str | None:
-    """Timeline rows carry Twitter's own date format
-    (``Wed Dec 16 07:09:24 +0000 2026``); the catalog stores ISO-8601."""
+    """Timeline rows carry either of two wire date formats — FxTwitter's
+    Twitter spelling (``Wed Dec 16 07:09:24 +0000 2026``) or rettiwt's
+    ISO-8601 (``2026-12-15T22:59:07.000Z``); the catalog stores
+    ISO-8601, and an unparseable value lands as NULL, never a failed
+    post."""
 
     if value is None:
         return None
     try:
         parsed = parsedate_to_datetime(value)
     except (TypeError, ValueError):
-        return None
+        try:
+            parsed = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            return None
     return parsed.isoformat()

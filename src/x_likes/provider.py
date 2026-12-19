@@ -89,6 +89,11 @@ class TimelinePage:
 
 
 class FxTwitterClient:
+    #: Ledger identity for timeline pages fetched through this client,
+    #: matching the versions the x-enrichment ledger records for its runs.
+    timeline_adapter_version = "fxtwitter-client-v1"
+    timeline_schema_version = "fxtwitter-v2"
+
     def __init__(
         self,
         *,
