@@ -33,9 +33,42 @@ blind spot — so failure classification is part of the design, not an afterthou
   stay retryable (`transient_provider`). A local materialization failure finishes its run
   as `local_persistence` (never leaves a `running` row) and propagates; a single malformed
   row is contained per post with bounded examples, and the page keeps its ledger.
-- **Timestamps**: timeline rows carry Twitter's own date format
-  (`Wed Dec 16 07:09:24 +0000 2026`); `_twitter_timestamp` converts to the catalog's
-  ISO-8601, and an unparseable value lands as NULL (never fails the post).
+- **Timestamps**: timeline rows carry either provider's wire date format —
+  FxTwitter's Twitter spelling (`Wed Dec 16 07:09:24 +0000 2026`) or
+  rettiwt's ISO-8601 (`2026-12-15T22:59:07.000Z`); `_twitter_timestamp`
+  parses both, converts to the catalog's ISO-8601, and an unparseable value
+  lands as NULL (never fails the post).
+- **Alternative provider (no FxTwitter dependency)**:
+  `RettiwtGuestClient.fetch_statuses` in `remote_sync/rettiwt.py` — the
+  pinned rettiwt-api 7.2.0 guest CLI's `user timeline <id> <count>
+  [<cursor>]`, measured live (top-level PHOTO media, ISO createdAt, cursor
+  `next` on public accounts), normalized to the same shared `TimelinePage`
+  with its own ledger identity (`rettiwt-guest-v1` /
+  `rettiwt-user-timeline-v1`). The CLI takes the bare rest id (no `id:`
+  prefix) and has no incremental `since` mode — an exhausted timeline
+  re-reads its top, and idempotent upserts contain the cost. Measured
+  limitation recorded honestly: guest credentials do not serve every
+  account (an adult-content artist answered an empty list while a
+  high-volume public account enumerated fully) — an honest empty page
+  reads as end-of-timeline for THAT pass, never a tombstone; the silent
+  `undefined` guest failure stays a retryable `ProviderError`. The CLI
+  flag `--source fxtwitter|rettiwt` routes the pass; both providers share
+  the one ingestion implementation and its tests.
+- **Progressive resumability** (operator review): every completed page saves
+  its continuation as a remote checkpoint — `{"cursor": …}` mid-walk,
+  `{"exhausted": true}` at the end. A bounded invocation resumes from the
+  previous stop instead of restarting at the first page; after a full walk
+  the pass switches to incremental `since` mode (only posts newer than the
+  newest ingested one; the endpoint answers 204 for nothing-newer, which
+  reads as an empty page). A page whose retained rows are all foreign (a
+  reposts-only page) is NOT exhaustion while a continuation cursor exists —
+  only the provider's missing cursor is.
+- **Occurrence convergence** (operator review): a post that entered the
+  catalog through another channel (the bookmark import) may already hold
+  the same photo's occurrence; the ingest converges on the existing row —
+  matched by remote URL, then post + media index + photo kind — instead of
+  writing a cross-channel duplicate (`UNIQUE (post_id, source_key)` dedupes
+  within a channel but not across channels).
 - **Registry**: `records/common.py` x operation set widens from three to four operations
   (`list_account_posts` joins `fetch_account`, `fetch_post`, `check_existence`). No
   migration — the shared SQL CHECK already admitted the value.
@@ -58,4 +91,6 @@ blind spot — so failure classification is part of the design, not an afterthou
 None. The live-capture fixture task stays open until the backend serves a page during a
 work session (the wire contract is currently pinned by synthetic tests derived from the
 audit's live capture; the repo convention blesses response contracts only through the
-captured fixture suite).
+captured fixture suite). The rettiwt guest limitation (accounts the guest credential
+does not serve) is a measured external constraint, recorded honestly; the operator's
+cookies would lift it (the upstream supports user auth), a future decision.

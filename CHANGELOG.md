@@ -13,6 +13,21 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+
+## [2026-12-19]
+
+### Fixed
+
+- **Portfolio and harvest integration fixes (operator review of the harvesting loop)** — five narrow corrections: (1) the shared image predicate admits the X vocabulary (`photo`, `animated_gif`) alongside `image/*` spellings — portfolio coverage and harvest selection previously filtered all 3,401 x photo occurrences out entirely; (2) attribution restricted to authorship roles (`author`, `creator`) — a booru uploader's 44,622 participant rows are involvement, never authorship, and must not attribute a post to a confirmed identity; (3) timeline ingestion is progressively resumable — each completed page saves its continuation as a remote checkpoint, bounded invocations continue from the previous stop instead of restarting at the first page, an exhausted timeline switches to incremental `since` mode (only newer posts), and a reposts-only page is NOT exhaustion while a continuation cursor exists; (4) occurrence convergence — a post already in the catalog through another channel (the bookmark import) keeps its existing occurrence row instead of a cross-channel duplicate; (5) harvest selection skips occurrences with a recent non-retryable acquisition failure (retryable=0, 7-day cooldown) so repeated runs advance past permanently dead occurrences instead of re-spending budgets.
+
+### Added
+
+- **`x-enrich timeline --source rettiwt`: the alternative X timeline provider is wired (no FxTwitter dependency)** — the rettiwt-api 7.2.0 guest CLI's `user timeline <id> <count>` measured live (full payloads with top-level PHOTO media, ISO createdAt, cursor `next` on public accounts) and normalized to the same `TimelinePage` both providers share, with the same ingestion pass, ledger identity, author verification, and honest failure classification. Measured limitation recorded honestly: guest credentials do not serve every account (butterchalk's adult-content account answers an empty list while a high-volume public account enumerates fully) — an honest empty page reads as end-of-timeline for THAT pass, never a tombstone and never an absence-of-works verdict. The guest CLI's silent `undefined` failure stays a retryable `ProviderError`, never a tombstone.
+
+### Changed
+
+- **The never-probed handle-claim backlog is cleared: all 901 claims resolved through three bounded batches** — the 879 never-probed claims from the abstention analysis (plus new ones) were probed in three `x-enrich claims` batches (400 + 400 + 302 planned, ~500 requests): profiles resolved and materialized as today-observed account snapshots with reciprocal-link extraction; 404s keep claims unilateral. Discovery and automated resolution follow.
+
 ## [2026-12-18]
 
 ### Added

@@ -683,3 +683,75 @@ harvest → discover → resolve) is closed and repeatable; the timeline
 channel's live smoke remains open on the backend's measured flapping
 (openspec change `add-x-timeline-ingestion` stays open with its fixture
 and smoke tasks).
+
+## 17. Integration fixes and the claims backlog cleared (2026-12-19)
+
+Operator review of the harvesting loop surfaced five integration gaps;
+all measured against the live catalog before fixing:
+
+**The fixes**:
+
+- **Image predicate**: X occurrences carry provider-declared kinds
+  (`photo`, `animated_gif`), not `image/*` mime spellings — the
+  portfolio report and harvest selection filtered ALL 3,401 x photo
+  occurrences out.  The shared `_IMAGE_MEDIA_SQL` predicate now admits
+  both vocabularies.
+- **Authorship roles**: a booru `uploader`'s 44,622 participant rows are
+  involvement, not authorship — portfolio and harvest attribution now
+  restricts account participation to `author` and `creator` roles only.
+- **Progressive resumability**: every completed timeline page saves its
+  continuation as a remote checkpoint; a bounded invocation continues from
+  the previous stop instead of restarting at the first page.  An
+  exhausted timeline switches to incremental `since` mode (only posts
+  newer than the newest ingested one).  A reposts-only page is NOT
+  exhaustion while a continuation cursor exists.
+- **Occurrence convergence**: a post that entered the catalog through
+  another channel (the bookmark import) keeps its existing occurrence
+  row — the timeline representation converges on the prior row (matched
+  by remote URL, then post + media index + photo kind).
+- **Dead-occurrence advance**: harvest selection excludes occurrences
+  with a recent non-retryable acquisition failure (retryable=0 inside a
+  7-day cooldown, the tombstone-cooldown convention) — repeated runs
+  advance past permanently dead occurrences instead of re-spending
+  refresh and download budgets; past the window the post returns to
+  selection so provider-side recovery is re-tested.
+
+**The alternative timeline provider** (no FxTwitter dependency):
+rettiwt-api 7.2.0's guest-mode `user timeline` measured live — full
+payloads (top-level PHOTO media, ISO createdAt, cursor `next`) on public
+accounts, normalized to the same `TimelinePage` both providers share.
+Measured limitation recorded honestly: guest credentials do not serve
+every account (butterchalk's adult-content account answers an empty list
+while a high-volume public account enumerates fully) — an honest empty
+page reads as end-of-timeline for THAT pass, never a tombstone.  The
+silent `undefined` guest failure stays retryable, never a tombstone.
+`x-enrich timeline --source rettiwt` runs the same ingestion pass with
+rettiwt's own ledger identity.
+
+**The claims backlog cleared**: all 901 eligible x-handle claims probed
+across bounded batches (400 + 400 + 302 + 19 + 300 planned, ~700
+requests): profiles resolved and materialized as today-observed account
+snapshots with reciprocal-link extraction; 404s keep claims unilateral.
+The pass's cooldown semantics (recent resolutions and recent tombstones
+are skipped without spending a request) leave a small residual that
+future invocations reach as cooldowns expire — the dominant bucket from
+the abstention analysis (the 879 never-probed claims) is cleared.
+
+**Remote portfolio enumeration** (the sample identities' pixiv members):
+seven bounded `library run` enumerations (3 pages / 90 records each,
+630 post summaries total) — previously unknown works enumerated from
+remote portfolios through confirmed memberships.  The summaries carry no
+occurrences (the listing design: `details_required`), so they await
+per-artwork detail fetches before joining the portfolio's coverage view.
+
+**The bounded harvest** (sample identities, danbooru + sankaku):
+30 attempted / 30 downloaded / 0 failed, 28.5 MB received, **30 distinct
+new work components** — 20 danbooru (8 sample identities scoped,
+17,745 out-of-scope posts excluded, 48 uncovered in scope, 2
+known-identical skipped) + 10 sankaku (identities 1 and 3 scoped,
+130,710 out-of-scope excluded, 380 uncovered in scope, 7
+known-identical skipped).  Portfolio coverage moved 8 → 38 verified
+components across the 8 sample identities.  The dead-occurrence skip
+reported 0 excluded (no permanent failures among the in-scope
+occurrences — the first run's dead posts were in butterchalk's scope, not
+the sample's).
