@@ -20,6 +20,6 @@
 
 ## 4. Demonstration + verification
 
-- [ ] 4.1 butterchalk end-to-end: portfolio report over identity 2; bounded harvest over its members' uncovered components; post-acquisition discovery/resolution rerun
+- [x] 4.1 butterchalk end-to-end: portfolio report over identity 2; bounded harvest over its members' uncovered components; post-acquisition discovery/resolution rerun
 - [x] 4.2 Representative sample: portfolio report across N resolved identities; coverage distribution recorded in the plan doc
-- [ ] 4.3 Full gates: pytest, ruff check, ruff format, ty
+- [x] 4.3 Full gates: pytest, ruff check, ruff format, ty

@@ -671,3 +671,15 @@ Resolved identities became acquisition-useful (openspec change
 - **Representative sample** (identities 1, 3, 4, 5, 9, 21, 45, 101):
   441 components, 8 file-verified, 432 metadata-only — the harvesting
   runway is large and now quantified per identity.
+
+**The integration loop ran after the harvest** (discover-links run 11:
+215,490 scanned, 0 failed; work-graph: 0 new candidates — the 5 harvested
+works joined butterchalk's already-resolved sides; resolution apply: 18
+more R1 confirmations from the pass's materialized declared-link
+evidence; fixpoint verified: 0 would-confirm, 0 would-bind).  Standing:
+430 identities, 666 entity memberships, 415 account memberships, R1
+decisions 268 → 334.  The loop (portfolio →
+harvest → discover → resolve) is closed and repeatable; the timeline
+channel's live smoke remains open on the backend's measured flapping
+(openspec change `add-x-timeline-ingestion` stays open with its fixture
+and smoke tasks).
