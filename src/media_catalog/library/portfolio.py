@@ -26,6 +26,10 @@ COVERAGE_LISTED = "listed_without_occurrence"
 #: remaining candidates are counted, never silently dropped.
 MAX_CANDIDATES_PER_COMPONENT = 4
 
+#: The image predicate shared with harvest selection: provider image/*
+#: mime spellings plus the X vocabulary (photo, animated_gif).
+_IMAGE_MEDIA_SQL = "(mo.media_type LIKE 'image%' OR mo.media_type IN ('photo', 'animated_gif'))"
+
 
 @dataclass(frozen=True, slots=True)
 class PortfolioComponent:
@@ -137,7 +141,10 @@ def _member_posts(
     for account in members["accounts"]:
         side = f"account:{account['platform_key']}:{account['native_account_id']}"
         for post_id in connection.execute(
-            "SELECT DISTINCT post_id FROM post_participants WHERE account_id = ?",
+            """SELECT DISTINCT pp.post_id
+                 FROM post_participants pp
+                WHERE pp.account_id = ?
+                  AND pp.role IN ('author', 'creator')""",
             (int(account["account_id"]),),
         ):
             post_sides.setdefault(int(post_id[0]), set()).add(side)
@@ -164,10 +171,10 @@ def _coverage_facts(connection: sqlite3.Connection) -> dict[str, Any]:
     url_occurrences: dict[int, list[int]] = {}
     occurring_posts: set[int] = set()
     for row in connection.execute(
-        """SELECT mo.post_id,
+        f"""SELECT mo.post_id,
                   mo.media_occurrence_id,
                   CASE WHEN mo.remote_url IS NULL OR mo.remote_url = ''
-                             OR mo.media_type NOT LIKE 'image%' THEN 0 ELSE 1 END,
+                             OR NOT {_IMAGE_MEDIA_SQL} THEN 0 ELSE 1 END,
                   EXISTS (SELECT 1 FROM occurrence_assets oa
                             JOIN assets a ON a.asset_id = oa.asset_id
                            WHERE oa.media_occurrence_id = mo.media_occurrence_id

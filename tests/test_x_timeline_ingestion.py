@@ -46,7 +46,8 @@ def _status_row(
         "id": post_id,
         "url": f"https://x.com/{handle}/status/{post_id}",
         "text": text,
-        "created_at": "2026-12-16T10:00:00.000Z",
+        # The wire's own date format, per the live capture.
+        "created_at": "Wed Dec 16 10:00:00 +0000 2026",
         "author": {
             "id": author_id,
             "screen_name": handle,
@@ -95,11 +96,17 @@ def _timeline_handler(
 ):
     """Serve the given page payloads in order; ``statuses`` overrides the
     HTTP status code per page (the FxTwitter backend also signals backend
-    misses in the JSON body)."""
+    misses in the JSON body).  Each handler counts its OWN calls and
+    appends to the shared request log, so two handlers can share one
+    log across two invocations."""
+
+    served = 0
 
     def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal served
         requests.append(request)
-        index = len(requests) - 1
+        index = served
+        served += 1
         if statuses is not None:
             code = statuses[index]
             body = pages[index] if index < len(pages) else {"code": 404, "results": []}
@@ -336,3 +343,145 @@ def test_status_rows_normalize_the_catalog_shapes(tmp_path: Path) -> None:
             1000,
             800,
         )
+
+
+def test_foreign_only_page_continues_when_cursor_exists(tmp_path: Path) -> None:
+    """A page whose rows are ALL foreign (a reposts-only page) is not
+    exhaustion: the walk continues through the continuation cursor to the
+    next page's own-author rows."""
+    requests: list[httpx.Request] = []
+    foreign_page = _page_payload(
+        [_status_row("90", author_id="999", handle="Reposted")], bottom="cursor-2"
+    )
+    own_page = _page_payload([_status_row("10")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([foreign_page, own_page], requests)) as client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        result = ingest_account_timeline(database, client, NATIVE_ID, max_pages=2)
+
+        assert len(requests) == 2
+        assert dict(requests[1].url.params)["cursor"] == "cursor-2"
+        assert result["pages"] == 2
+        assert result["posts_new"] == 1
+        assert result["reposts_skipped"] == 1
+        assert result["stopped_reason"] == "end_of_timeline"
+
+
+def test_cursor_checkpoint_resumes_mid_walk(tmp_path: Path) -> None:
+    """A bounded invocation stopped mid-timeline saves its continuation;
+    the next invocation continues from that page instead of restarting at
+    the first."""
+    requests: list[httpx.Request] = []
+    page_one = _page_payload([_status_row("10")], bottom="cursor-2")
+    page_two = _page_payload([_status_row("11")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([page_one], requests)) as first_client,
+        _client(_timeline_handler([page_two], requests)) as second_client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        first = ingest_account_timeline(database, first_client, NATIVE_ID, max_pages=1)
+        assert first["stopped_reason"] == "pages"
+        connection = database.connection
+        checkpoint = connection.execute(
+            "SELECT continuation_json FROM remote_checkpoints"
+        ).fetchone()
+        assert checkpoint is not None and "cursor-2" in str(checkpoint[0])
+
+        second = ingest_account_timeline(database, second_client, NATIVE_ID, max_pages=1)
+        # The resumed invocation's first request continues at the saved
+        # cursor, never at the top of the timeline.
+        assert dict(requests[1].url.params)["cursor"] == "cursor-2"
+        assert second["mode"] == "resumed_cursor"
+        assert second["posts_new"] == 1
+        assert second["stopped_reason"] == "end_of_timeline"
+
+
+def test_exhausted_timeline_runs_incrementally_with_since(tmp_path: Path) -> None:
+    """After a full walk, later invocations enumerate incrementally: only
+    posts newer than the newest ingested one (the endpoint's ``since``
+    parameter), answered 204 when nothing is newer."""
+    requests: list[httpx.Request] = []
+    full_page = _page_payload([_status_row("10")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([full_page], requests)) as first_client,
+        _client(
+            _timeline_handler(
+                [{"code": 204, "results": [], "cursor": None}],
+                requests,
+                statuses=[204],
+            )
+        ) as second_client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        first = ingest_account_timeline(database, first_client, NATIVE_ID, max_pages=1)
+        assert first["stopped_reason"] == "end_of_timeline"
+
+        second = ingest_account_timeline(database, second_client, NATIVE_ID, max_pages=1)
+        assert second["mode"] == "incremental"
+        assert "since" in dict(requests[1].url.params)
+        assert second["posts_new"] == 0
+        assert second["stopped_reason"] == "end_of_timeline"
+
+
+def test_occurrences_converge_with_prior_channel_rows(tmp_path: Path) -> None:
+    """A post that already reached the catalog through another channel
+    (the bookmark import) keeps its existing occurrence: the timeline
+    representation converges on the prior row instead of duplicating it."""
+    requests: list[httpx.Request] = []
+    row = _status_row("10", photos=1)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([_page_payload([row])], requests)) as client,
+    ):
+        connection = database.connection
+        with database.transaction():
+            _seed_account(database)
+            platform_id = int(
+                connection.execute(
+                    "SELECT platform_id FROM platforms WHERE platform_key = 'x'"
+                ).fetchone()[0]
+            )
+            cursor = connection.execute(
+                """INSERT INTO posts (post_id, platform_id, native_post_id,
+                                       first_seen_at, last_seen_at)
+                   VALUES (1, ?, '10', ?, ?)""",
+                (platform_id, NOW, NOW),
+            )
+            assert cursor.lastrowid is not None
+            connection.execute(
+                """INSERT INTO media_occurrences (
+                       post_id, source_key, media_index, media_type, remote_url,
+                       availability, observed_at)
+                   VALUES (1, 'xarchive:0', 0, 'photo',
+                           'https://pbs.twimg.com/media/PRIOR?name=orig',
+                           'available', ?)""",
+                (NOW,),
+            )
+
+        result = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1)
+
+        assert result["posts_existing"] == 1
+        assert result["media_converged"] == 1
+        assert result["media_new"] == 0
+        occurrences = connection.execute(
+            "SELECT COUNT(*) FROM media_occurrences WHERE post_id = 1"
+        ).fetchone()[0]
+        assert occurrences == 1
+
+
+def test_photo_media_types_are_harvestable(tmp_path: Path) -> None:
+    """The X vocabulary (photo, animated_gif) participates in harvest
+    selection alongside image/* spellings — regression pin for the shared
+    image predicate."""
+    from media_catalog.acquisition.interleaved import _IMAGE_MEDIA_SQL
+
+    assert "'photo'" in _IMAGE_MEDIA_SQL
+    assert "'animated_gif'" in _IMAGE_MEDIA_SQL
+    assert "LIKE 'image%'" in _IMAGE_MEDIA_SQL

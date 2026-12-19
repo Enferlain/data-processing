@@ -11,20 +11,36 @@ classifies as a tombstone for THIS pass, never as an absence-of-works
 verdict, and transport/5xx failures stay retryable.
 
 The pass is explicit and bounded: one selected stable account, page after
-page under page/post/request budgets, every page recorded as a
+page under page/post budgets, every page recorded as a
 ``list_account_posts`` remote run with per-attempt ledger rows and raw
 retention (the x_enrichment conventions).  Only the account's OWN rows are
 retained — each row's author id is verified against the account's stable
 id, foreign rows (reposts) are skipped and counted — and materialization
-goes through the standard writer path (upsert post, author participant,
-media occurrences), so re-invocation is idempotent and no identity,
-binding, or candidate state changes.
+goes through the standard writer path, so re-invocation is idempotent and
+no identity, binding, or candidate state changes.
+
+Progressive resumability (operator review): every completed page saves its
+continuation as a remote checkpoint (``{"cursor": …}`` mid-walk,
+``{"exhausted": true}`` at the end), so a bounded invocation continues from
+the previous stop instead of restarting at the first page; once the
+timeline has been fully walked, later invocations run incrementally through
+the endpoint's ``since`` parameter (only posts newer than the newest
+ingested one).  A page whose retained rows are all foreign (a reposts-only
+page) is NOT exhaustion while a continuation cursor exists.
+
+Occurrence convergence (operator review): a post that entered the catalog
+through another channel (the bookmark import) may already hold the same
+photo's occurrence; the ingest converges on the existing row — same remote
+URL, or same post + media index + photo kind — instead of writing a
+cross-channel duplicate.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -34,6 +50,7 @@ from media_catalog.records import (
     AccountRecord,
     MediaOccurrenceRecord,
     PostRecord,
+    RemoteCheckpointRecord,
 )
 from media_catalog.remote_sync.x_enrichment import (
     _begin_run,
@@ -45,9 +62,12 @@ from media_catalog.remote_sync.x_enrichment import (
 from media_catalog.writer import CatalogWriter
 from x_likes.provider import FxTwitterClient, ProviderError, ProviderUnavailable
 
-
 #: The statuses endpoint accepts ``id:<rest_id>`` — the stable form that
 #: never drifts with handle renames.
+_CHECKPOINT_ADAPTER = "x-timeline"
+_CHECKPOINT_VERSION = "x-timeline-v1"
+
+
 def _account_ref(native_id: str) -> str:
     return f"id:{native_id}"
 
@@ -63,7 +83,8 @@ def ingest_account_timeline(
     minimum_interval_seconds: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Ingest one stable X account's own timeline posts, page-bounded."""
+    """Ingest one stable X account's own timeline posts, page-bounded and
+    progressively resumable."""
 
     native_id = account_native_id.strip()
     if not native_id:
@@ -81,18 +102,26 @@ def ingest_account_timeline(
 
     results: dict[str, Any] = {
         "account_native_id": native_id,
+        "mode": "fresh",
         "pages": 0,
         "posts_new": 0,
         "posts_existing": 0,
         "posts_failed": 0,
         "media_new": 0,
         "media_existing": 0,
+        "media_converged": 0,
         "reposts_skipped": 0,
         "stopped_reason": "pages",
         "failure_examples": [],
         "run_ids": [],
     }
-    cursor: str | None = None
+    resume_cursor, since = _load_timeline_state(connection, native_id, account_id)
+    cursor: str | None = resume_cursor
+    if resume_cursor is not None:
+        results["mode"] = "resumed_cursor"
+    elif since is not None:
+        results["mode"] = "incremental"
+        results["since"] = since
     post_budget = max_posts
 
     for _page in range(max_pages):
@@ -115,6 +144,7 @@ def ingest_account_timeline(
                 _account_ref(native_id),
                 count=posts_per_page,
                 cursor=cursor,
+                since=since,
                 expected_author_id=native_id,
             )
         except ProviderUnavailable as error:
@@ -206,6 +236,13 @@ def ingest_account_timeline(
                         results["posts_existing"] += 1
                     writer.add_participant(post_result.id, account_result.id, "author")
                     for image in post.images:
+                        if _convergent_occurrence(connection, post_result.id, image) is not None:
+                            # The same photo reached the catalog through
+                            # another channel (the bookmark import): the
+                            # representations converge instead of
+                            # duplicating.
+                            results["media_converged"] += 1
+                            continue
                         media_result = writer.upsert_media(
                             post_result.id,
                             MediaOccurrenceRecord(
@@ -253,13 +290,20 @@ def ingest_account_timeline(
         connection.commit()
         results["pages"] += 1
         results["reposts_skipped"] += page.foreign_author_rows
-        if page.cursor_bottom is None or not page.posts:
+        if page.cursor_bottom is None:
+            # No continuation: the timeline (or the ``since`` window) is
+            # exhausted.  A page whose retained rows were all foreign is
+            # NOT exhaustion — only the provider's missing cursor is.
+            _save_checkpoint(writer, run_id, native_id, {"exhausted": True})
+            connection.commit()
             results["stopped_reason"] = "end_of_timeline"
             break
         if page.cursor_bottom == cursor:
             # A provider cursor that does not advance would loop forever.
             results["stopped_reason"] = "cursor_stalled"
             break
+        _save_checkpoint(writer, run_id, native_id, {"cursor": page.cursor_bottom})
+        connection.commit()
         cursor = page.cursor_bottom
         sleep(minimum_interval_seconds)
     return results
@@ -278,6 +322,106 @@ def _resolve_account(connection: Any, native_id: str) -> int:
             " (x-enrich claims or post-first recover it)"
         )
     return int(row[0])
+
+
+def _load_timeline_state(
+    connection: Any, native_id: str, account_id: int
+) -> tuple[str | None, int | None]:
+    """Where a resumed invocation continues from.
+
+    The account's latest timeline checkpoint names the state: a saved
+    cursor continues the walk from that page (a bounded previous invocation
+    stopped mid-timeline); the exhausted marker switches to incremental
+    mode — only posts newer than the newest ingested one (the endpoint's
+    ``since`` parameter, answered 204 when nothing is newer).  No
+    checkpoint: a fresh full enumeration from the top."""
+
+    row = connection.execute(
+        """SELECT rc.continuation_json
+             FROM remote_checkpoints rc
+             JOIN remote_runs rr ON rr.remote_run_id = rc.remote_run_id
+            WHERE rc.operation = 'list_account_posts'
+              AND rc.target = ?
+              AND rr.origin_kind = 'x_enrichment'
+            ORDER BY rc.committed_at DESC, rc.remote_checkpoint_id DESC
+            LIMIT 1""",
+        (native_id,),
+    ).fetchone()
+    if row is None:
+        return None, None
+    try:
+        state = json.loads(str(row[0]))
+    except (TypeError, ValueError):
+        return None, None
+    if not isinstance(state, dict):
+        return None, None
+    if isinstance(state.get("cursor"), str) and state["cursor"]:
+        return state["cursor"], None
+    if state.get("exhausted"):
+        return None, _newest_post_unix(connection, account_id)
+    return None, None
+
+
+def _newest_post_unix(connection: Any, account_id: int) -> int | None:
+    """The account's newest ingested post's created_at, in Unix seconds —
+    the incremental ``since`` boundary.  None when nothing is ingested
+    (a fresh walk, not an incremental one)."""
+
+    row = connection.execute(
+        """SELECT MAX(p.created_at) FROM posts p
+             JOIN post_participants pp ON pp.post_id = p.post_id
+            WHERE pp.account_id = ? AND p.created_at IS NOT NULL""",
+        (account_id,),
+    ).fetchone()
+    value = row[0] if row is not None else None
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return int(parsed.timestamp())
+
+
+def _save_checkpoint(
+    writer: CatalogWriter, run_id: int, native_id: str, state: dict[str, Any]
+) -> None:
+    writer.save_remote_checkpoint(
+        RemoteCheckpointRecord(
+            remote_run_id=run_id,
+            operation="list_account_posts",
+            target=native_id,
+            continuation_adapter=_CHECKPOINT_ADAPTER,
+            continuation_version=_CHECKPOINT_VERSION,
+            continuation_json=json.dumps(state, sort_keys=True),
+            committed_at=now(),
+        )
+    )
+
+
+def _convergent_occurrence(connection: Any, post_id: int, image: Any) -> int | None:
+    """An existing occurrence of the same photo on the same post, written
+    by another channel (the bookmark import's ``xarchive`` rows): matched
+    by remote URL, then by post + media index + photo kind.  Returns the
+    occurrence id when the representations converge; None when the ingest
+    should write its own row."""
+
+    by_url = connection.execute(
+        """SELECT media_occurrence_id FROM media_occurrences
+            WHERE post_id = ? AND remote_url = ? LIMIT 1""",
+        (post_id, image.source_url),
+    ).fetchone()
+    if by_url is not None:
+        return int(by_url[0])
+    by_index = connection.execute(
+        """SELECT media_occurrence_id FROM media_occurrences
+            WHERE post_id = ? AND media_index = ? AND media_type = 'photo'
+            LIMIT 1""",
+        (post_id, image.index - 1),
+    ).fetchone()
+    if by_index is not None:
+        return int(by_index[0])
+    return None
 
 
 def _twitter_timestamp(value: str | None) -> str | None:

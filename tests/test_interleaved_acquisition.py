@@ -751,3 +751,137 @@ def test_download_fresh_cli_dispatch(
     assert rendered["new_work_components"] == 0
     assert "managed" in rendered["managed_root"]
     assert str(tmp_path) not in json.dumps(rendered)
+
+
+def _seed_terminal_failure(connection, media_occurrence_id: int, *, updated_at: str) -> None:
+    """A completed acquisition run whose single item failed NON-retryably
+    (the terminal vocabulary carries ``retryable = 0``), in the ledger's
+    own join shape."""
+
+    root = connection.execute(
+        """INSERT INTO managed_roots (root_kind, root_identity, display_label,
+                                      private_path, created_at)
+           VALUES ('managed', 'test-root', 'test', '/private/media', ?)""",
+        (NOW,),
+    )
+    plan = connection.execute(
+        """INSERT INTO media_acquisition_plans (
+               plan_version, selection_digest, requested_count, eligible_count,
+               satisfied_count, excluded_count, created_at)
+           VALUES ('plan-v1', ?, 1, 1, 0, 0, ?)""",
+        ("d" * 64, NOW),
+    )
+    run = connection.execute(
+        """INSERT INTO media_acquisition_runs (
+               acquisition_plan_id, managed_root_id, status, termination_outcome,
+               max_items, max_item_bytes, max_total_bytes, max_attempts_per_item,
+               max_seconds, max_redirects, max_quarantine_bytes, concurrency,
+               planned_count, failed_count, started_at, finished_at)
+           VALUES (?, ?, 'failed', 'failed', 1, 1000, 1000, 1, 30, 1, 0, 1,
+                   1, 1, ?, ?)""",
+        (int(plan.lastrowid), int(root.lastrowid), NOW, NOW),
+    )
+    item = connection.execute(
+        """INSERT INTO media_acquisition_plan_items (
+               acquisition_plan_id, item_key, media_occurrence_id, variant_key,
+               material_digest, request_policy_key, request_policy_version,
+               eligibility, created_at)
+           VALUES (?, 'item-1', ?, 'primary', ?, 'policy', 'policy-v1',
+                   'eligible', ?)""",
+        (int(plan.lastrowid), media_occurrence_id, "c" * 64, NOW),
+    )
+    connection.execute(
+        """INSERT INTO media_acquisition_run_items (
+               acquisition_run_id, acquisition_plan_item_id, state, outcome,
+               retryable, attempt_count, received_bytes, created_at, updated_at)
+           VALUES (?, ?, 'failed', 'policy_failure', 0, 1, 0, ?, ?)""",
+        (int(run.lastrowid), int(item.lastrowid), NOW, updated_at),
+    )
+
+
+def test_recent_terminal_failures_are_skipped_and_runs_advance(
+    tmp_path: Path,
+) -> None:
+    """A post whose occurrence failed acquisition NON-retryably inside the
+    cooldown window is excluded from harvest selection with a reported
+    count — repeated runs advance past permanently dead occurrences
+    instead of re-spending budgets.  Photo media types participate in
+    selection (the X vocabulary under the shared image predicate)."""
+    events: list[str] = []
+    dead_payload, fresh_payload = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", dead_payload)
+            _seed_post(connection, 2, "200", "https://cdn.donmai.us/200.png", fresh_payload)
+            # The X vocabulary: both occurrences carry provider-declared
+            # kinds, not image/* mime spellings.
+            connection.execute("UPDATE media_occurrences SET media_type = 'photo'")
+            _seed_terminal_failure(connection, 1, updated_at="2026-12-18T00:00:00Z")
+        with httpx.Client(
+            transport=httpx.MockTransport(
+                _handler({"/100.png": dead_payload, "/200.png": fresh_payload}, events)
+            )
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            # The dead post is skipped BEFORE any refresh or download
+            # spend; the fresh post proceeds; both were photo-kind.
+            assert "refresh:100" not in events
+            assert events == ["refresh:200", "download:/200.png"]
+            assert result["selection"]["permanently_dead_skipped"] == 1
+            assert (result["attempted"], result["downloaded"]) == (1, 1)
+
+            events.clear()
+            again = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            # The second run also advances past the dead post — the
+            # exclusion is stable, not one-shot.
+            assert events == []
+            assert again["selection"]["permanently_dead_skipped"] == 1
+            assert again["attempted"] == 0
+
+
+def test_expired_terminal_failures_return_to_selection(tmp_path: Path) -> None:
+    """Past the cooldown window the dead post returns to selection: a
+    later run re-tests provider-side recovery."""
+    events: list[str] = []
+    payload = _png((10, 20, 30))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", payload)
+            _seed_terminal_failure(connection, 1, updated_at="2026-11-01T00:00:00Z")
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/100.png": payload}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            assert result["selection"]["permanently_dead_skipped"] == 0
+            assert events == ["refresh:100", "download:/100.png"]
+            assert result["attempted"] == 1

@@ -161,6 +161,7 @@ class FxTwitterClient:
         *,
         count: int = 20,
         cursor: str | None = None,
+        since: int | None = None,
         expected_author_id: str | None = None,
         attempts: int | None = None,
     ) -> TimelinePage:
@@ -168,14 +169,17 @@ class FxTwitterClient:
         ``/2/profile/{account}/statuses``).
 
         ``account`` is a handle or ``id:<rest_id>`` — the stable id form
-        never drifts with renames.  With ``expected_author_id`` every
-        row's author is verified against that stable id before inclusion;
-        foreign rows (reposts) are skipped and counted, and a page whose
-        rows name a different author entirely raises the tombstone the
-        caller records honestly.  A 404 is the measured profile-backend
-        blind spot (live accounts miss), so it classifies as a tombstone
-        for THIS pass — never as an absence-of-works verdict; 5xx and
-        transport errors stay retryable through the shared policy."""
+        never drifts with renames.  ``since`` (Unix seconds) resumes from
+        previously ingested territory: the endpoint answers 204 when
+        nothing is newer, which reads as an empty page.  With
+        ``expected_author_id`` every row's author is verified against that
+        stable id before inclusion; foreign rows (reposts) are skipped and
+        counted, and a page whose rows name a different author entirely
+        raises the tombstone the caller records honestly.  A 404 is the
+        measured profile-backend blind spot (live accounts miss), so it
+        classifies as a tombstone for THIS pass — never as an
+        absence-of-works verdict; 5xx and transport errors stay retryable
+        through the shared policy."""
 
         account_ref = account.strip()
         if not account_ref:
@@ -184,12 +188,16 @@ class FxTwitterClient:
         params: dict[str, Any] = {"count": page_size}
         if cursor:
             params["cursor"] = cursor
+        if since is not None:
+            params["since"] = int(since)
         payload = self._get_json(
             f"/2/profile/{account_ref}/statuses",
             attempts=attempts,
             params=params,
         )
         code = payload.get("code")
+        if code == 204:
+            return TimelinePage(posts=(), cursor_bottom=None, foreign_author_rows=0, raw=payload)
         if code == 404:
             message = payload.get("message") or "Timeline unavailable"
             raise ProviderUnavailable(message, reason="timeline_not_found", raw=payload)

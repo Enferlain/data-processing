@@ -32,6 +32,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from media_catalog.acquisition import AcquisitionSelection, plan_acquisition
@@ -53,11 +54,23 @@ _ITEM_SECONDS = 90
 _ITEM_ATTEMPTS = 2
 _ITEM_REDIRECTS = 4
 
-_UNVERIFIED_IMAGE_OCCURRENCES = """SELECT mo.media_occurrence_id, mo.declared_md5
+#: How long a non-retryable acquisition failure keeps a post out of harvest
+#: selection (the tombstone-cooldown convention): a repeated run inside
+#: the window advances instead of re-spending budgets on the same dead
+#: occurrence; a later run re-tests provider-side recovery.
+_DEAD_COOLDOWN_DAYS = 7
+
+#: The image predicate: provider image/* mime spellings plus the X
+#: vocabulary (photo, animated_gif) — the timeline and bookmark imports
+#: store provider-declared kinds, and both are downloadable images under
+#: the media policies.
+_IMAGE_MEDIA_SQL = "(mo.media_type LIKE 'image%' OR mo.media_type IN ('photo', 'animated_gif'))"
+
+_UNVERIFIED_IMAGE_OCCURRENCES = f"""SELECT mo.media_occurrence_id, mo.declared_md5
   FROM media_occurrences mo
  WHERE mo.post_id = ?
    AND mo.remote_url IS NOT NULL
-   AND mo.media_type LIKE 'image%'
+   AND {_IMAGE_MEDIA_SQL}
    AND NOT EXISTS (SELECT 1 FROM occurrence_assets oa
                     JOIN assets a ON a.asset_id = oa.asset_id
                    WHERE oa.media_occurrence_id = mo.media_occurrence_id)
@@ -131,6 +144,7 @@ def acquire_fresh(
             "uncovered_tier": selection["uncovered_tier"],
             "covered_tier": selection["covered_tier"],
             "out_of_scope": selection["out_of_scope"],
+            "permanently_dead_skipped": selection["permanently_dead_skipped"],
         },
         "downloaded_occurrence_ids": [],
         "downloaded_post_ids": [],
@@ -273,20 +287,23 @@ def _select_posts(
     Identity scope restricts to the named confirmed identities' members'
     posts; posts whose every unverified occurrence declares an
     already-verified MD5 are excluded as known-identical (unless explicitly
-    included).  No provider request is issued.
+    included); posts with a recent non-retryable acquisition failure are
+    excluded so repeated runs advance past permanently dead occurrences
+    instead of re-spending their budgets.  No provider request is issued.
     """
 
     scope = _identity_member_posts(connection, identity_ids) if identity_ids else None
     index = WorkComponentIndex(connection)
+    dead_posts = _permanently_dead_posts(connection)
     rows = connection.execute(
-        """SELECT p.post_id, p.native_post_id,
+        f"""SELECT p.post_id, p.native_post_id,
                   mo.media_occurrence_id, mo.declared_md5
              FROM posts p
              JOIN platforms pl ON pl.platform_id = p.platform_id
              JOIN media_occurrences mo ON mo.post_id = p.post_id
             WHERE pl.platform_key = ?
               AND mo.remote_url IS NOT NULL
-              AND mo.media_type LIKE 'image%'
+              AND {_IMAGE_MEDIA_SQL}
               AND NOT EXISTS (SELECT 1 FROM occurrence_assets oa
                                 JOIN assets a ON a.asset_id = oa.asset_id
                                WHERE oa.media_occurrence_id = mo.media_occurrence_id)
@@ -302,10 +319,14 @@ def _select_posts(
     covered: list[dict[str, Any]] = []
     known_identical_skipped = 0
     out_of_scope = 0
+    permanently_dead_skipped = 0
     for post_id in sorted(occurrences_by_post):
         post_rows = occurrences_by_post[post_id]
         if scope is not None and post_id not in scope:
             out_of_scope += 1
+            continue
+        if post_id in dead_posts:
+            permanently_dead_skipped += 1
             continue
         if _pick_occurrence(post_rows, known_md5s, include_known_md5) is None:
             known_identical_skipped += 1
@@ -323,13 +344,16 @@ def _select_posts(
         "uncovered_tier": len(uncovered),
         "covered_tier": len(covered),
         "known_identical_skipped": known_identical_skipped,
+        "permanently_dead_skipped": permanently_dead_skipped,
         "out_of_scope": out_of_scope,
     }
 
 
 def _identity_member_posts(connection: sqlite3.Connection, identity_ids: list[int]) -> set[int]:
     """Posts attributed to the identities' member entities (retained tag
-    links) or participated in by their member accounts."""
+    links) or AUTHORED by their member accounts — authorship roles only
+    (author, creator): a booru uploader's participation is involvement,
+    not authorship, and must never attribute a post to the identity."""
 
     posts: set[int] = set()
     for identity_id in identity_ids:
@@ -347,11 +371,41 @@ def _identity_member_posts(connection: sqlite3.Connection, identity_ids: list[in
             """SELECT DISTINCT pp.post_id
                  FROM post_participants pp
                  JOIN identity_accounts i ON i.account_id = pp.account_id
-                WHERE i.identity_id = ?""",
+                WHERE i.identity_id = ?
+                  AND pp.role IN ('author', 'creator')""",
             (identity_id,),
         ):
             posts.add(int(post_id))
     return posts
+
+
+def _permanently_dead_posts(connection: sqlite3.Connection) -> set[int]:
+    """Posts whose occurrences recently failed acquisition NON-retryably
+    (the terminal vocabulary carries ``retryable = 0``): a dead signed URL,
+    a policy-refused destination, an over-limit response.  Repeated runs
+    must advance past these — re-spending refresh and download budgets on
+    the same inaccessible occurrence is waste, not persistence.  The
+    cooldown bounds the exclusion so a later provider-side recovery can be
+    re-tested."""
+
+    cutoff = (
+        (datetime.now(UTC) - timedelta(days=_DEAD_COOLDOWN_DAYS)).isoformat().replace("+00:00", "Z")
+    )
+    return {
+        int(row[0])
+        for row in connection.execute(
+            """SELECT DISTINCT mo.post_id
+                 FROM media_acquisition_run_items i
+                 JOIN media_acquisition_plan_items pi
+                   ON pi.acquisition_plan_item_id = i.acquisition_plan_item_id
+                 JOIN media_occurrences mo
+                   ON mo.media_occurrence_id = pi.media_occurrence_id
+                WHERE i.state = 'failed'
+                  AND i.retryable = 0
+                  AND i.updated_at >= ?""",
+            (cutoff,),
+        )
+    }
 
 
 def _verified_md5s(connection: sqlite3.Connection) -> set[str]:
