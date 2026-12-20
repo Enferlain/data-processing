@@ -767,3 +767,51 @@ after the fixpoint (0 would-confirm, 0 would-bind, pending 1100 →
 261 → 296 (+35), identities 430 → 432, R6 decisions 88 → 156, R7 225 →
 243, R1 334 → 367, R2 408 → 438 — **149 new policy decisions, zero
 manual bindings**.
+
+## 18. Autonomous continuation: detail fetches, harvest batches, loop three (2026-12-19)
+
+The operator deferred review; the pre-approved acquisition loop ran
+autonomously (no new decisions).
+
+**Pixiv detail fetches**: 619 of the 630 enumerated summaries detailed
+(450 + 169 on the rate-limited retry), 1,338 occurrence rows materialized
+with author participants — the sample identities' pixiv portfolios now
+carry real coverage.  11 posts fail an adapter validation edge
+("unsupported post external reference kind", bead f23: the FETCH_POST
+normalize path refuses an external-reference kind those payloads carry;
+honest failures, retryable by adapter fix).  175 transient rate-limits
+retried clean; the honest failure vocabulary held.
+
+**Seven bounded harvest batches** (identities 1-5, 9, 21, 45, 101 +
+butterchalk): 198 attempted / 197 downloaded / 1 failed across danbooru
+(3 batches: 20 + 28 + 30 butterchalk), sankaku (3 batches: 10 + 30 + 40
+including butterchalk), and pixiv (2 batches: 10 + 30 — the first pixiv
+harvest, its occurrences materialized by the detail fetches).  **197
+distinct new work components** file-verified, ~559 MB received, every
+failure contained.  62 known-identical occurrences skipped by default
+(downloading known bytes adds no work).  Portfolio coverage across the
+nine identities: verified components 8 → 253 (the +1060 new components
+are the detail-fetched pixiv works joining the portfolios).
+
+**The e621 variant fix** (found live): e621 occurrences expose role-named
+variants (original/sample/preview) and the harvest's generic `primary`
+selection was excluded by the policy as unsupported — 4/4 items failed
+before any transfer.  `_variant_key` now selects the occurrence's explicit
+role (original > sample > preview; generic primary otherwise), pinned by
+tests.  The 4 d-rex posts still block on a separate adapter edge
+("post response lacks categorized tags", bead loos — the normalizer
+requires categorized tags these posts' responses lack; the strictness is
+fixture-contracted, so the fix needs a fixture review).
+
+**Loop three**: the discovery pass (217,316 scanned, 0 failed)
+materialized the new evidence; the resolution loop confirmed 34 more R1
+candidates (declared-link + alias agreement on the newly materialized
+pixiv-account posts).  Standing after the fixpoint: account memberships
+474 → 501, identities with accounts 296 → 313, identities 432 → 433,
+R1 decisions 367 → 401 — **183 policy decisions today across the three
+loops, zero manual bindings**.
+
+**FxTwitter timeline**: still flapping (multiple re-probes, all 5xx —
+the backend has been down for two days).  The rettiwt alternative covers
+the channel (measured guest limitation on adult-content accounts
+recorded); the live-capture fixture stays open on the FxTwitter blocker.
