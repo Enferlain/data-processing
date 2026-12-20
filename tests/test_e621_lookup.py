@@ -736,3 +736,64 @@ def test_lookup_interpreter_keeps_e621_attribution_weak_and_posts_reviewable(tmp
         assert tag_interpreted.account_candidate_id is None
         assert post_interpreted.result_kind == "post_match"
         assert post_interpreted.post_candidate_id is None
+
+
+def test_lookup_post_files_object_normalizes_with_flat_tags() -> None:
+    """(bead data-processing-loos) lookup posts arrive on the same migrated
+    wire as fetches (files object + flat tags array).  The shared coercion
+    covers the lookup's own field reads too: declared_md5 comes from
+    files.meta, and artist_tags/tag_categories stay honestly empty because
+    the flat array carries no provider categories."""
+    post = {
+        "id": 5757331,
+        "sources": ["https://x.com/d_rex_too/status/1798541649188180313"],
+        "uploader_id": 407834,
+        "uploader_name": "econiko",
+        "files": {
+            "meta": {
+                "md5": "93f89e23f37ad5345d9fc3149bfa417f",
+                "ext": "jpg",
+                "size": 497953,
+                "duration": None,
+            },
+            "original": {
+                "width": 1200,
+                "height": 922,
+                "url": "https://static1.e621.net/data/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg",
+            },
+            "preview": {
+                "width": 333,
+                "height": 256,
+                "jpg": "https://static1.e621.net/data/preview/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg",
+            },
+            "sample": {
+                "width": 1106,
+                "height": 850,
+                "jpg": "https://static1.e621.net/data/sample/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg",
+            },
+        },
+        "stats": {"score": {"up": 382, "down": -1, "total": 381}, "fav_count": 700},
+        "flags": {"deleted": False},
+        "relationships": {"parent_id": None, "children": []},
+        "tags": ["animal_genitalia", "areola", "bestiality"],
+    }
+    adapter = _lookup_adapter([post])
+    request = LookupRequest(
+        LookupStrategy.SOURCE_POST_URL, "https://x.com/d_rex_too/status/1798541649188180313"
+    )
+    page = adapter.normalize_lookup(adapter.fetch_lookup(request), request)
+
+    result = page.results[0]
+    assert result.result_kind == "post"
+    assert result.native_id == "5757331"
+    assert result.data["declared_md5"] == "93f89e23f37ad5345d9fc3149bfa417f"
+    assert result.data["artist_tags"] == []
+    assert result.data["tag_categories"] == {}
+    media = next(item for item in result.items if item.object_kind == "media_occurrence")
+    assert (
+        media.data["remote_url"]
+        == "https://static1.e621.net/data/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg"
+    )
+    tags = [item for item in result.items if item.object_kind == "post_tag"]
+    assert [item.data["spelling"] for item in tags] == ["animal_genitalia", "areola", "bestiality"]
+    assert all(item.data["category"] == "unknown" for item in tags)

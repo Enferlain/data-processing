@@ -545,3 +545,69 @@ def test_artist_fetch_by_name_fails_with_resolution_path() -> None:
     requirement and the name-resolution path (bead data-processing-r8b)."""
     with pytest.raises(ValueError, match="artist_exact_name"):
         _adapter().fetch(AdapterRequest(AdapterOperation.FETCH_ATTRIBUTION, "d-rex"))
+
+
+def test_files_object_post_normalizes_with_flat_unknown_tags() -> None:
+    """(bead data-processing-loos) e621's post wire migrated (live 2026-12-19):
+    the singular endpoint now serializes a ``files`` object (meta/original/
+    sample/preview, sample and preview carrying jpg+webp twins) and a FLAT
+    ``tags`` array, where every pre-migration capture and the archived suite
+    carry file/sample/preview objects and categorized tag dicts.  All four
+    first-seen posts of the d-rex e621 harvest were refused by the
+    categorized-tags contract.  The migrated shape is retained verbatim as
+    ``e621_wire_migration.json`` (raw_observation_id 88861): the files object
+    rebuilds onto the legacy container fields and flat tags land as honest
+    unknown-category observations — the provider did not categorize."""
+    migrated = load_fixture_suite(FIXTURES / "e621_wire_migration.json")
+    page = _adapter().normalize(migrated.cases[0].response)
+    by_kind = _by_kind(page)
+    post = by_kind["post"][0]
+    assert post.native_id == "5757331"
+    # Flat tags: one unknown-category observation per spelling, provider order.
+    tags = by_kind["post_tag"]
+    assert len(tags) == 75
+    assert {tag.data["category"] for tag in tags} == {"unknown"}
+    assert tags[0].data["spelling"] == "animal_genitalia"
+    assert [tag.data["position"] for tag in tags[:3]] == [0, 1, 2]
+    assert all(tag.data.get("native_category") is None for tag in tags)
+    # The original representation owns the declared facts from files.meta.
+    media = by_kind["media_occurrence"][0]
+    assert media.data["declared_md5"] == "93f89e23f37ad5345d9fc3149bfa417f"
+    variants = {variant["role"]: variant for variant in media.data["variants"]}
+    assert set(variants) == {"original", "sample", "preview"}
+    assert (
+        media.data["remote_url"]
+        == "https://static1.e621.net/data/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg"
+    )
+    # The jpg twins are recorded; the webp format twins stay in the raw.
+    assert variants["sample"]["url"].endswith(".jpg")
+    assert variants["preview"]["url"].endswith(".jpg")
+    # Stats-nested engagement counts lift onto the post item.
+    assert post.data["score"] == {"up": 382, "down": -1, "total": 381}
+    assert post.data["fav_count"] == 700
+    assert post.data["comment_count"] == 0
+    # Both declared sources land as evidence-only references; no relations.
+    assert len(by_kind["external_reference"]) == 2
+    assert "post_relation" not in by_kind
+
+
+def test_malformed_files_object_fails_closed() -> None:
+    body = json.loads(_case("normal_post").response.payload)
+    body["files"] = {"meta": {"md5": "abcdef0123456789abcdef0123456789"}}
+    envelope = ResponseEnvelope(
+        provider="e621",
+        instance="e621",
+        operation=AdapterOperation.FETCH_POST,
+        request_identity="e621:fetch_post:5001",
+        status_code=200,
+        headers={"content-type": "application/json"},
+        payload=json.dumps(body).encode(),
+        observed_at=NOW,
+        adapter_version=ADAPTER_VERSION,
+        schema_version=SCHEMA_VERSION,
+        request_target="5001",
+    )
+    with pytest.raises(AdapterFailure) as error:
+        _adapter().normalize(envelope)
+    assert error.value.outcome is AdapterOutcome.MALFORMED_RESPONSE
+    assert "files object" in error.value.public_message

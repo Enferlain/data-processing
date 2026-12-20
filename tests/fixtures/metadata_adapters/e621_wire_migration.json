@@ -1,0 +1,198 @@
+{
+ "manifest": {
+  "format_version": 1,
+  "provider": "e621",
+  "instance": "e621",
+  "captured_at": "2026-12-19T00:00:00Z",
+  "adapter_version": "e621-native-v2",
+  "schema_version": "e621-json-v1",
+  "redactions": [
+   "none: the case is a verbatim retained raw (raw_observation_id 88861, bead data-processing-loos); e621 is a public unauthenticated API and the payload carries no credentials"
+  ],
+  "source": "live capture 2026-12-19 proving e621's migrated post wire: a files object (meta/original/sample/preview, sample and preview carrying jpg+webp twins), stats-nested score/fav_count/comment_count, and a FLAT tags array, where every pre-migration capture and the archived e621.json suite carry file/sample/preview objects and categorized tag dicts; fetched during the d-rex e621 harvest, all four first-seen posts (5757331, 6741871, 6660303, 6332671) refused by the adapter's categorized-tags contract; siblings retained as raw_observations 88862-88864"
+ },
+ "cases": [
+  {
+   "name": "post_5757331_files_object_flat_tags",
+   "operation": "fetch_post",
+   "target": "5757331",
+   "request_identity": "e621:fetch_post:5757331",
+   "expected": {
+    "outcome": "success",
+    "post_ids": [
+     "5757331"
+    ],
+    "uploader_ids": [
+     "407834"
+    ],
+    "categories": [
+     "unknown"
+    ],
+    "declared_md5": "93f89e23f37ad5345d9fc3149bfa417f",
+    "variant_roles": [
+     "original",
+     "sample",
+     "preview"
+    ],
+    "wire_shape": "files_object_flat_tags"
+   },
+   "response": {
+    "status_code": 200,
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": {
+     "id": 5757331,
+     "created_at": "2025-08-04T23:59:34.824-04:00",
+     "updated_at": "2026-12-19T20:14:48.771-05:00",
+     "change_seq": 73383753,
+     "files": {
+      "meta": {
+       "md5": "93f89e23f37ad5345d9fc3149bfa417f",
+       "ext": "jpg",
+       "size": 497953,
+       "duration": null,
+       "has_sample": true
+      },
+      "original": {
+       "width": 1200,
+       "height": 922,
+       "url": "https://static1.e621.net/data/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg"
+      },
+      "preview": {
+       "width": 333,
+       "height": 256,
+       "jpg": "https://static1.e621.net/data/preview/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg",
+       "webp": "https://static1.e621.net/data/preview/93/f8/93f89e23f37ad5345d9fc3149bfa417f.webp"
+      },
+      "sample": {
+       "width": 1106,
+       "height": 850,
+       "jpg": "https://static1.e621.net/data/sample/93/f8/93f89e23f37ad5345d9fc3149bfa417f.jpg",
+       "webp": "https://static1.e621.net/data/sample/93/f8/93f89e23f37ad5345d9fc3149bfa417f.webp"
+      }
+     },
+     "uploader_id": 407834,
+     "uploader_name": "econiko",
+     "approver_id": 589819,
+     "stats": {
+      "score": {
+       "up": 382,
+       "down": -1,
+       "total": 381
+      },
+      "fav_count": 700,
+      "is_favorited": false,
+      "vote": 0,
+      "comment_count": 0,
+      "hotness": 4063.6142000328864
+     },
+     "flags": {
+      "pending": false,
+      "flagged": false,
+      "note_locked": false,
+      "status_locked": false,
+      "rating_locked": false,
+      "deleted": false
+     },
+     "has": {
+      "parent": false,
+      "children": false,
+      "active_children": false,
+      "notes": false,
+      "sample": true
+     },
+     "relationships": {
+      "parent_id": null,
+      "children": []
+     },
+     "pools": [],
+     "rating": "e",
+     "locked_tags": [],
+     "sources": [
+      "https://x.com/d_rex_too/status/1798541649188180313",
+      "https://x.com/d_rex_too/"
+     ],
+     "description": "",
+     "tags": [
+      "animal_genitalia",
+      "animal_penis",
+      "areola",
+      "bestiality",
+      "big_breasts",
+      "blue_eyes",
+      "breasts",
+      "brown_hair",
+      "canid",
+      "canine",
+      "canine_genitalia",
+      "canine_penis",
+      "canis",
+      "d-rex",
+      "dark_body",
+      "dark_hair",
+      "dark_skin",
+      "duo",
+      "elf",
+      "erection",
+      "female",
+      "female_humanoid",
+      "female_penetrated",
+      "feral",
+      "feral_on_top",
+      "feral_penetrating",
+      "feral_penetrating_humanoid",
+      "fur",
+      "genitals",
+      "grey_body",
+      "grey_fur",
+      "hair",
+      "humanoid",
+      "humanoid_on_feral",
+      "humanoid_penetrated",
+      "humanoid_pointy_ears",
+      "interspecies",
+      "jewelry",
+      "knot",
+      "knotted_penis",
+      "large_penetration",
+      "larger_feral",
+      "larger_male",
+      "male",
+      "male/female",
+      "male_feral",
+      "male_penetrating",
+      "male_penetrating_female",
+      "mammal",
+      "mythological_canine",
+      "mythological_creature",
+      "mythology",
+      "necklace",
+      "necklace_only",
+      "nipples",
+      "nude",
+      "penetration",
+      "penile",
+      "penile_penetration",
+      "penis",
+      "penis_in_vagina",
+      "pointy_ears",
+      "sex",
+      "size_difference",
+      "smaller_female",
+      "smaller_humanoid",
+      "smaller_penetrated",
+      "vaginal",
+      "vaginal_penetration",
+      "werecanid",
+      "werecanine",
+      "werecreature",
+      "werewolf",
+      "wolf",
+      "yellow_eyes"
+     ]
+    }
+   }
+  }
+ ]
+}

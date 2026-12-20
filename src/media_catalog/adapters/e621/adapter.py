@@ -55,6 +55,7 @@ from media_catalog.adapters.e621.config import (
 )
 from media_catalog.adapters.e621.shapes import (
     _bounded_lookup_text,
+    _coerce_post_body,
     _duration_ms,
     _exact_source_lookup_text,
     _lookup_query_tokens,
@@ -596,20 +597,37 @@ class E621Adapter:
         # e621 /posts.json lookup responses are full post objects.  Reuse the ordinary
         # normalizer so null media, dynamic categories, uploader role, sources, hashes,
         # and relationships keep exactly the same representation as explicit fetches.
+        # The files-object wire (2026-12-19, bead data-processing-loos) is coerced onto
+        # the legacy container fields first so the lookup's own field reads and the
+        # shared normalizer see one shape.
+        entry = _coerce_post_body(entry)
         items = self._with_lookup_provenance(tuple(self._post_items(entry)), provenance)
         post_id = str(entry["id"])
         sources = _source_values(entry.get("sources"))
         tags = entry.get("tags")
-        if not isinstance(tags, dict):
+        artist_tags: list[str] = []
+        tag_categories: dict[str, list[str]] = {}
+        if isinstance(tags, dict):
+            declared_artists = tags.get("artist", [])
+            if not isinstance(declared_artists, list) or any(
+                not isinstance(tag, str) or not tag for tag in declared_artists
+            ):
+                raise AdapterFailure(
+                    AdapterOutcome.MALFORMED_RESPONSE, "lookup post has malformed artist tags"
+                )
+            artist_tags = list(declared_artists)
+            tag_categories = {
+                category: list(values)
+                for category, values in tags.items()
+                if isinstance(category, str) and isinstance(values, list)
+            }
+        elif isinstance(tags, list):
+            # Flat tag array: the provider did not categorize, so there is no
+            # artist category to extract — the honest empty set, never a guess.
+            pass
+        else:
             raise AdapterFailure(
                 AdapterOutcome.MALFORMED_RESPONSE, "lookup post lacks categorized tags"
-            )
-        artist_tags = tags.get("artist", [])
-        if not isinstance(artist_tags, list) or any(
-            not isinstance(tag, str) or not tag for tag in artist_tags
-        ):
-            raise AdapterFailure(
-                AdapterOutcome.MALFORMED_RESPONSE, "lookup post has malformed artist tags"
             )
         declared_md5: str | None = None
         file_obj = entry.get("file")
@@ -633,12 +651,8 @@ class E621Adapter:
             "declared_md5": declared_md5,
             "uploader_id": entry.get("uploader_id"),
             "uploader_name": entry.get("uploader_name"),
-            "artist_tags": list(artist_tags),
-            "tag_categories": {
-                category: list(values)
-                for category, values in tags.items()
-                if isinstance(category, str) and isinstance(values, list)
-            },
+            "artist_tags": artist_tags,
+            "tag_categories": tag_categories,
             "availability": "deleted"
             if bool(isinstance(entry.get("flags"), dict) and entry["flags"].get("deleted"))
             else "available",
@@ -1007,6 +1021,13 @@ class E621Adapter:
             raise AdapterFailure(
                 AdapterOutcome.MALFORMED_RESPONSE, "post response has no stable numeric ID"
             )
+        # The post wire migrated (2026-12-19): the current API serializes a
+        # ``files`` object and a flat ``tags`` array where every pre-migration
+        # capture and the archived fixture carry ``file``/``sample``/
+        # ``preview`` and categorized tag dicts.  The files-object shape is
+        # rebuilt onto the legacy container fields (bead data-processing-loos)
+        # so media, score, and duration normalization stay single-path.
+        body = _coerce_post_body(body)
         _validate_post_shapes(body)
         post_id = str(body["id"])
         flags = body.get("flags")
@@ -1071,6 +1092,33 @@ class E621Adapter:
 
     def _tag_items(self, post_id: str, body: Mapping[str, Any]) -> list[NormalizedItem]:
         raw_tags = body.get("tags")
+        if isinstance(raw_tags, list):
+            # The migrated wire (2026-12-19) carries a flat tag array: the
+            # provider no longer categorizes post tags.  Honest unknown-
+            # category observations in provider order — the same stance as a
+            # missing category on the categorized wire, never invented ones
+            # (the sankaku name-array convention).
+            items: list[NormalizedItem] = []
+            for position, spelling in enumerate(raw_tags):
+                if not isinstance(spelling, str) or not spelling:
+                    raise AdapterFailure(
+                        AdapterOutcome.MALFORMED_RESPONSE, "post response has malformed tag name"
+                    )
+                items.append(
+                    NormalizedItem(
+                        "post_tag",
+                        f"{post_id}:unknown:{spelling}",
+                        {
+                            "platform": self.instance_key,
+                            "post_id": post_id,
+                            "category": "unknown",
+                            "normalized_name": spelling.casefold(),
+                            "spelling": spelling,
+                            "position": position,
+                        },
+                    )
+                )
+            return items
         if not isinstance(raw_tags, dict):
             raise AdapterFailure(
                 AdapterOutcome.MALFORMED_RESPONSE, "post response lacks categorized tags"

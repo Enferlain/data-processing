@@ -233,3 +233,73 @@ def _validate_media_shape(value: Mapping[str, Any], role: str) -> None:
         or any(char not in "0123456789abcdefABCDEF" for char in digest)
     ):
         raise AdapterFailure(AdapterOutcome.MALFORMED_RESPONSE, f"{role} media MD5 is malformed")
+
+
+def _coerce_post_body(body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Unify e621's two post wire shapes onto the fixture-contracted one.
+
+    The singular/list post wire migrated (first live evidence 2026-12-19,
+    posts 5757331 &c.): the current API serializes a ``files`` object
+    (``meta``/``original``/``sample``/``preview``, sample and preview each
+    carrying jpg+webp twins) and a FLAT ``tags`` array, while the archived
+    fixtures and every pre-migration capture carry ``file``/``sample``/
+    ``preview`` objects and categorized tag dicts.  Container fields are
+    rebuilt onto the legacy shape here so media, score, and duration
+    normalization stay single-path and keep their existing validators;
+    ``tags`` deliberately passes through untouched — a flat array means the
+    provider did not categorize, and ``_tag_items`` renders it as unknown
+    rather than inventing categories.  Sample/preview webp entries are
+    format twins of the jpg urls (same representation, md5-derived paths):
+    the jpg is recorded and the retained raw payload keeps both.
+    """
+
+    files = body.get("files")
+    if files is None:
+        return body
+    if not isinstance(files, dict):
+        raise AdapterFailure(AdapterOutcome.MALFORMED_RESPONSE, "post files object is malformed")
+    meta = files.get("meta")
+    original = files.get("original")
+    if not isinstance(meta, dict) or not isinstance(original, dict):
+        raise AdapterFailure(AdapterOutcome.MALFORMED_RESPONSE, "post files object is malformed")
+    converted: dict[str, Any] = {
+        name: value for name, value in body.items() if name not in ("files", "stats")
+    }
+    stats = body.get("stats")
+    if stats is not None:
+        if not isinstance(stats, dict):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE, "post stats object is malformed"
+            )
+        converted["score"] = stats.get("score")
+        converted["fav_count"] = stats.get("fav_count")
+        converted["comment_count"] = stats.get("comment_count")
+    # The original representation owns the declared file facts: ext, size,
+    # md5, and duration come from ``files.meta``; dimensions and url from
+    # ``files.original`` (the same ownership the legacy ``file`` object had).
+    converted["file"] = {
+        "url": original.get("url"),
+        "width": original.get("width"),
+        "height": original.get("height"),
+        "ext": meta.get("ext"),
+        "size": meta.get("size"),
+        "md5": meta.get("md5"),
+    }
+    converted["duration"] = meta.get("duration")
+    for role in ("sample", "preview"):
+        entry = files.get(role)
+        if entry is None:
+            continue
+        if not isinstance(entry, dict):
+            raise AdapterFailure(
+                AdapterOutcome.MALFORMED_RESPONSE, f"post {role} media is malformed"
+            )
+        url = _opt_str(entry.get("jpg")) or _opt_str(entry.get("webp"))
+        suffix = url.rsplit(".", 1)[-1].lower() if url and "." in url.rsplit("/", 1)[-1] else None
+        converted[role] = {
+            "url": url,
+            "width": entry.get("width"),
+            "height": entry.get("height"),
+            "ext": suffix,
+        }
+    return converted
