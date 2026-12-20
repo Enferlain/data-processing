@@ -205,6 +205,7 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.models import efficientnet_b0
 
+
 class GeM(nn.Module):
     def __init__(self, p=3.0):
         super().__init__()
@@ -212,6 +213,7 @@ class GeM(nn.Module):
 
     def forward(self, x):
         return x.clamp_min(1e-6).pow(self.p).mean((-2, -1)).pow(1 / self.p)
+
 
 class RDCDInference(nn.Module):
     def __init__(self, kd_dim=512, dim=256, p=3.0):

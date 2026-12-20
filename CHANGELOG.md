@@ -13,6 +13,11 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-20]
+
+### Fixed
+
+- **CI green again: the `ruff format` gate was red on every push since 2026-12-12** — `ruff format --check .` (whole tree) failed on `docs/research/OPEN-INVESTIGATIONS-FINDINGS-v2.md:208`: ruff formats the Python code blocks embedded in markdown, and the research doc's model-definition snippets carried one blank line between top-level classes where the formatter requires two. The file landed in `8284da1` without a whole-tree format pass, and every later session's scoped `ruff format --check` (changed files only) missed it — nine consecutive CI runs died at the format step (12-19s) before tests ever ran. Fixed by formatting the file (two blank-line insertions inside the code fences, no semantic change); the full CI gate sequence now passes locally end to end (`uv sync --frozen`, `ruff check .`, `ruff format --check .`, `ty check src`, `pytest -q`, `catalog adapter-doctor`, `uv build`).
 
 ## [2026-12-19]
 
