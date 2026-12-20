@@ -26,7 +26,7 @@ Rules:
 
 ### Changed
 
-- **The never-probed handle-claim backlog is cleared: all 901 claims resolved through three bounded batches** — the 879 never-probed claims from the abstention analysis (plus new ones) were probed in three `x-enrich claims` batches (400 + 400 + 302 planned, ~500 requests): profiles resolved and materialized as today-observed account snapshots with reciprocal-link extraction; 404s keep claims unilateral. Discovery and automated resolution follow.
+- **The never-probed handle-claim backlog is cleared and the resolution cascade ran: 149 new policy decisions, zero manual bindings** — the claims from the abstention analysis's dominant bucket (879 never-probed) were probed in bounded batches (~700 requests): 170 profiles resolved and materialized as today-observed account snapshots, 460 honest not-found. The discovery pass (216,557 scanned, 0 failed) materialized the evidence, and the resolution loop cascaded: 86 R6/R7 binds resolved the handle references (98 candidates retargeted to the resolved accounts), then 63 R1/R2 confirms landed on the retargeted candidates. Standing after the fixpoint (0 would-confirm, 0 would-bind): account memberships 415 → 474, identities with accounts 261 → 296, R6 decisions 88 → 156, R7 225 → 243, R1 334 → 367, R2 408 → 438.
 
 ## [2026-12-18]
 

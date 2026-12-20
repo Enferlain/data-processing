@@ -755,3 +755,15 @@ components across the 8 sample identities.  The dead-occurrence skip
 reported 0 excluded (no permanent failures among the in-scope
 occurrences — the first run's dead posts were in butterchalk's scope, not
 the sample's).
+
+**The resolution cascade** (claims → discovery → binds → retargeted
+confirms): the claims batches' 170 resolved profiles unlocked the handle
+claims' temporally-unresolved bucket — the discovery pass (216,557
+scanned, 0 failed) materialized the evidence, then the resolution loop
+cascaded: 86 R6/R7 binds (98 candidates retargeted to the resolved
+accounts) → 63 R1/R2 confirms on the retargeted candidates.  Standing
+after the fixpoint (0 would-confirm, 0 would-bind, pending 1100 →
+1037): account memberships 415 → 474 (+59), identities with accounts
+261 → 296 (+35), identities 430 → 432, R6 decisions 88 → 156, R7 225 →
+243, R1 334 → 367, R2 408 → 438 — **149 new policy decisions, zero
+manual bindings**.
