@@ -29,9 +29,13 @@ discarded in favor of a fresh walk, idempotent upserts containing the cost.
 A post budget that interrupts a page mid-way re-anchors the checkpoint to
 the cursor that FETCHED that page, so the page's unprocessed rows survive
 the stop: the resumed walk refetches the page (upserts re-cover the
-processed rows) and the unprocessed tail then lands.  Exhaustion is marked
-only when a fully-processed page carries no continuation cursor — a
-budget-interrupted final page is NOT exhaustion, or incremental ``since``
+processed rows) and the unprocessed tail then lands.  The post budget
+counts newly INGESTED posts only — already-materialized rows are idempotent
+re-covers that must not consume it, or repeated sub-page-size budgets would
+pin the walk on the same first row instead of traversing the page.
+Exhaustion is marked only when a fully-processed page carries no
+continuation cursor — a budget-interrupted final page is NOT exhaustion, or
+incremental ``since``
 mode would skip its unprocessed older rows forever.  Once the timeline has
 been fully walked, later invocations run incrementally through the
 endpoint's ``since`` parameter (only posts newer than the newest ingested
@@ -287,6 +291,15 @@ def ingest_account_timeline(
                     )
                     if post_result.outcome == "inserted":
                         results["posts_new"] += 1
+                        # The post budget counts newly INGESTED posts only.
+                        # A resumed call re-fetches an interrupted page and
+                        # its already-materialized rows are idempotent
+                        # re-covers — charging them would pin the walk on
+                        # the same first row forever (operator check
+                        # 2026-12-21).  Failed rows are contained by
+                        # max_pages the same way.
+                        if post_budget is not None:
+                            post_budget -= 1
                     else:
                         results["posts_existing"] += 1
                     writer.add_participant(post_result.id, account_result.id, "author")
@@ -323,8 +336,7 @@ def ingest_account_timeline(
                         results["failure_examples"].append(
                             {"native_post_id": post.post_id, "error": str(error)[:200]}
                         )
-                if post_budget is not None:
-                    post_budget -= 1
+                # (budget consumption moved to the inserted branch above)
         except Exception as error:
             # The ledger or the page commit itself failed: finish the run
             # honestly (never leave it "running" on a local error), then

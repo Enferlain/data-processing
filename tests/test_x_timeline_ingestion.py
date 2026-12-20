@@ -782,3 +782,51 @@ def test_legacy_checkpoint_without_provider_namespace_is_not_resumed(
         assert "cursor" not in dict(requests[-1].url.params)
         assert second["posts_existing"] == 1
         assert second["stopped_reason"] == "pages"
+
+
+def test_repeated_post_budget_calls_advance_through_the_interrupted_page(
+    tmp_path: Path,
+) -> None:
+    """(operator check 2026-12-21) A post budget below the page size must
+    still traverse the interrupted page across repeated invocations: a
+    resumed call re-fetches the page and its already-materialized rows are
+    idempotent re-covers, NOT budget consumption — only newly ingested
+    posts count.  Otherwise every call would re-process the same first row
+    and the walk would never pass it."""
+    requests: list[httpx.Request] = []
+    page_one = _page_payload(
+        [_status_row("10"), _status_row("11"), _status_row("12")], bottom="cursor-2"
+    )
+    page_two = _page_payload([_status_row("20")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(
+            _timeline_handler(
+                [page_one, page_one, page_one, page_two, _page_payload([], bottom=None)],
+                requests,
+            )
+        ) as client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+
+        # Four calls of max_posts=1 each ingest exactly one NEW post; the
+        # walk advances through the interrupted page and then reaches the
+        # timeline's end.
+        seen: list[set[str]] = []
+        for expected_new in (1, 1, 1, 1):
+            result = ingest_account_timeline(database, client, NATIVE_ID, max_pages=3, max_posts=1)
+            assert result["posts_new"] == expected_new
+            connection = database.connection
+            seen.append(
+                {str(row[0]) for row in connection.execute("SELECT native_post_id FROM posts")}
+            )
+        assert seen == [
+            {"10"},
+            {"10", "11"},
+            {"10", "11", "12"},
+            {"10", "11", "12", "20"},
+        ]
+        final = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1)
+        assert final["stopped_reason"] == "end_of_timeline"
+        assert final["mode"] == "incremental"
