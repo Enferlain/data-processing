@@ -955,7 +955,12 @@ class PixivAdapter:
                 {
                     "platform": self.provider_key,
                     "post_id": post_id,
-                    "reference_kind": "series",
+                    # The reference_kind vocabulary classifies the
+                    # reference's nature (URL evidence vs typed provider
+                    # id); the series-ness lives in the typed target's
+                    # object_kind below.  A series stable id IS a typed
+                    # provider reference — the record contract's kinds.
+                    "reference_kind": "provider_id",
                     "value": f"https://www.pixiv.net/artworks/series/{native}",
                     "target_platform": "pixiv",
                     "object_kind": "series",

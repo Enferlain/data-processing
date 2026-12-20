@@ -389,6 +389,11 @@ def test_series_membership_normalizes_as_evidence_only_external_reference() -> N
     assert item.data["native_identifier"] == "987654"
     assert item.data["value"] == "https://www.pixiv.net/artworks/series/987654"
     assert item.data["evidence_only"] is True
+    # (bead f23) the reference_kind is the record contract's typed kind —
+    # the series-ness lives in the platform reference's object_kind, and
+    # a non-contract kind made every series-bearing artwork's detail
+    # fetch fail validation.
+    assert item.data["reference_kind"] == "provider_id"
 
     captured = adapter.normalize(_suite_case("single_page_artwork").response)
     assert not [
@@ -396,3 +401,78 @@ def test_series_membership_normalizes_as_evidence_only_external_reference() -> N
         for item in captured.items
         if item.object_kind == "external_reference" and item.data.get("object_kind") == "series"
     ]
+
+
+def test_series_reference_persists_through_the_sync_service(tmp_path: Path) -> None:
+    """(bead data-processing-f23) the series item once carried a
+    ``reference_kind`` the record contract has never admitted, so every
+    series-bearing artwork's detail fetch failed ``local_persistence`` and
+    the post kept no occurrence (11 live posts, 2026-12-19).  With the
+    contract's typed kind the reference round-trips end to end: the typed
+    series platform reference, the retained external link, and the post's
+    occurrence all land, with the evidence-only guard intact."""
+    body = json.loads(_suite_case("artwork_in_series").response.payload)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            json=body,
+            request=request,
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        PixivAdapter(
+            client=client, base_url="https://app-api.pixiv.net", refresh_token_env=None
+        ) as adapter,
+    ):
+        service = MetadataSyncService(
+            database,
+            adapter,
+            minimum_interval_seconds=0,
+            maximum_retries=0,
+            monotonic=lambda: 0.0,
+            sleep=lambda _seconds: None,
+            clock=lambda: "2026-12-20T00:00:00Z",
+        )
+        result = service.synchronize(
+            AdapterOperation.FETCH_POST,
+            "2001",
+            limits=SyncLimits(1, 1, 20, 10),
+        )
+        assert result.status == "complete"
+        connection = database.connection
+        # The typed series platform reference: evidence-only, stable id.
+        reference = connection.execute(
+            """SELECT object_kind, identifier_kind, native_identifier,
+                      canonical_target_url
+                 FROM platform_references
+                WHERE native_identifier = '987654'"""
+        ).fetchone()
+        assert reference is not None
+        assert tuple(reference[:3]) == ("series", "stable_id", "987654")
+        assert str(reference[3]).endswith("/series/987654")
+        # The post's external reference row: the contract's typed kind, the
+        # series URL resolved to a retained external link.
+        external = connection.execute(
+            """SELECT per.reference_kind, el.canonical_url
+                 FROM post_external_references per
+                 JOIN external_links el USING(external_link_id)
+                 JOIN posts p ON p.post_id = per.post_id
+                WHERE p.native_post_id = '2001'"""
+        ).fetchone()
+        assert external is not None
+        assert tuple(external) == (
+            "provider_id",
+            "https://www.pixiv.net/artworks/series/987654",
+        )
+        # The artwork's occurrence landed too — the original failure left
+        # the post detail-less entirely.
+        occurrences = connection.execute(
+            """SELECT COUNT(*) FROM media_occurrences mo
+                 JOIN posts p ON p.post_id = mo.post_id
+                WHERE p.native_post_id = '2001'"""
+        ).fetchone()[0]
+        assert occurrences >= 1
