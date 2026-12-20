@@ -53,6 +53,9 @@ class RettiwtGuestClient:
     #: subprocess transport).
     timeline_adapter_version = RETTIWT_ADAPTER_VERSION
     timeline_schema_version = "rettiwt-user-timeline-v1"
+    #: Timeline continuation state is namespaced by this provider key:
+    #: cursors from another provider are incompatible and never resumed.
+    timeline_provider = "rettiwt"
 
     def __init__(self, *, runner: Any = None) -> None:
         #: subprocess runner: (command list) -> stdout string.  Production

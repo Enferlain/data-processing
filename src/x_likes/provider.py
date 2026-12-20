@@ -93,6 +93,9 @@ class FxTwitterClient:
     #: matching the versions the x-enrichment ledger records for its runs.
     timeline_adapter_version = "fxtwitter-client-v1"
     timeline_schema_version = "fxtwitter-v2"
+    #: Timeline continuation state is namespaced by this provider key:
+    #: cursors from another provider are incompatible and never resumed.
+    timeline_provider = "fxtwitter"
 
     def __init__(
         self,

@@ -46,3 +46,26 @@ The operation SHALL NOT attribute liked or bookmarked activity to the account, S
 
 - **WHEN** the pass materializes posts for an account that belongs to a confirmed identity
 - **THEN** no identity membership, binding decision, or match candidate changes
+
+### Requirement: Timeline continuation state is provider-namespaced and lossless under budgets
+The operation SHALL namespace its continuation state by provider: a checkpoint written under one provider (FxTwitter or rettiwt) MUST never resume under another, because their cursors are provider-specific and incompatible; interleaved walks under different providers SHALL keep independent continuation states. Checkpoints without a provider namespace (legacy state) SHALL NOT resume. A post budget that interrupts a page mid-way SHALL re-anchor the checkpoint to the cursor that fetched that page, so the page's unprocessed rows are preserved for the resumed walk. Exhaustion SHALL be marked only when a fully processed page carries no continuation cursor — never on a budget-interrupted page — and incremental `since` enumeration SHALL activate only from that true exhaustion marker.
+
+#### Scenario: A walk never resumes under another provider's cursor
+
+- **WHEN** an invocation runs under provider B while provider A's cursor checkpoint is the latest state
+- **THEN** provider B starts a fresh walk (its own state, or the top), and provider A's continuation survives for its own next invocation
+
+#### Scenario: A post budget interrupting a page preserves its unprocessed rows
+
+- **WHEN** the post budget stops a page mid-way, leaving rows of that page unprocessed
+- **THEN** the checkpoint names the cursor that fetched that page, and the resumed walk refetches it — idempotent upserts re-cover the processed rows while the unprocessed tail lands
+
+#### Scenario: An interrupted final page is not exhaustion
+
+- **WHEN** the post budget stops the last page (no continuation cursor) mid-way
+- **THEN** no exhaustion marker is written and the next invocation refetches the page; incremental `since` mode activates only after a fully processed page ends the walk
+
+#### Scenario: Legacy checkpoints are discarded, not resumed
+
+- **WHEN** the latest checkpoint predates provider namespacing and carries no provider key
+- **THEN** the walk starts fresh from the top; idempotent upserts contain the one-time re-walk cost and the state re-anchors under the current provider

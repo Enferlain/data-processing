@@ -619,3 +619,166 @@ def test_rettiwt_non_json_failure_is_retryable_not_tombstone(tmp_path: Path) -> 
 
     with _pytest.raises(Exception, match="did not return JSON"):
         RettiwtGuestClient(runner=lambda command: "undefined\n").fetch_statuses(NATIVE_ID)
+
+
+def test_post_budget_interruption_preserves_the_pages_unprocessed_rows(
+    tmp_path: Path,
+) -> None:
+    """(work order 2026-12-20) A post budget that stops a page mid-way
+    re-anchors the checkpoint to the cursor that FETCHED the page, so the
+    page's unprocessed rows survive the stop: the resumed walk refetches
+    the page (idempotent upserts re-cover the processed rows) and the
+    unprocessed tail then lands.  Saving the page's cursor_bottom instead
+    would strand those rows forever."""
+    requests: list[httpx.Request] = []
+    page_one = _page_payload(
+        [_status_row("10"), _status_row("11"), _status_row("12")], bottom="cursor-2"
+    )
+    page_two = _page_payload([_status_row("20")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([page_one], requests)) as first_client,
+        _client(_timeline_handler([page_one, page_two], requests)) as second_client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        first = ingest_account_timeline(database, first_client, NATIVE_ID, max_pages=2, max_posts=2)
+        assert first["stopped_reason"] == "posts"
+        assert first["posts_new"] == 2
+        connection = database.connection
+        checkpoint = connection.execute(
+            "SELECT continuation_json FROM remote_checkpoints"
+            " ORDER BY remote_checkpoint_id DESC LIMIT 1"
+        ).fetchone()
+        state = json.loads(str(checkpoint[0]))
+        # Re-anchored to THIS page's fetch cursor — the first page's
+        # fetch cursor is null, not cursor-2: the page is refetched whole,
+        # its unprocessed rows never skipped.
+        assert state == {"provider": "fxtwitter", "cursor": None}
+
+        boundary = len(requests)
+        second = ingest_account_timeline(database, second_client, NATIVE_ID, max_pages=3)
+        # The resumed walk refetches page one from the top (no cursor
+        # param) — the interrupted page's rows are never skipped.
+        resumed_request = requests[boundary]
+        assert "cursor" not in dict(resumed_request.url.params)
+        assert second["posts_existing"] == 2
+        assert second["posts_new"] == 2
+        assert second["stopped_reason"] == "end_of_timeline"
+        native_ids = {str(row[0]) for row in connection.execute("SELECT native_post_id FROM posts")}
+        assert native_ids == {"10", "11", "12", "20"}
+
+
+def test_interrupted_final_page_is_never_marked_exhausted(tmp_path: Path) -> None:
+    """(work order 2026-12-20) Exhaustion is only marked when a fully
+    processed page carries no continuation cursor.  A post budget that
+    stops the LAST page mid-way must not mark it — incremental ``since``
+    mode would otherwise skip the unprocessed older rows forever.  Only
+    after the page is fully walked does the marker land and since mode
+    activate."""
+    requests: list[httpx.Request] = []
+    page = _page_payload([_status_row("10"), _status_row("11")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([page, page, page], requests)) as client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        first = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1, max_posts=1)
+        assert first["stopped_reason"] == "posts"
+        connection = database.connection
+        state = json.loads(
+            str(
+                connection.execute(
+                    "SELECT continuation_json FROM remote_checkpoints"
+                    " ORDER BY remote_checkpoint_id DESC LIMIT 1"
+                ).fetchone()[0]
+            )
+        )
+        assert state == {"provider": "fxtwitter", "cursor": None}
+        assert "exhausted" not in state
+
+        # The interrupted final page did NOT poison since mode: the second
+        # walk refetches from the top (fresh), landing the missed row.
+        second = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1)
+        assert second["mode"] == "fresh"
+        assert second["posts_new"] == 1
+        assert second["stopped_reason"] == "end_of_timeline"
+
+        # Now the walk truly reached the end: since mode activates.
+        third = ingest_account_timeline(database, client, NATIVE_ID, max_pages=1)
+        assert third["mode"] == "incremental"
+        assert "since" in third
+
+
+def test_checkpoints_are_namespaced_by_provider(tmp_path: Path) -> None:
+    """(work order 2026-12-20) FxTwitter and rettiwt cursors are
+    provider-specific and incompatible: a walk begun under one never
+    resumes under the other, and interleaved walks keep independent
+    states — an alternating schedule must not shadow either provider's
+    own continuation into permanent fresh walks."""
+    requests: list[httpx.Request] = []
+    commands: list[list[str]] = []
+    page_one = _page_payload([_status_row("10")], bottom="cursor-2")
+    page_two = _page_payload([_status_row("21")], bottom=None)
+    rettiwt_client = _rettiwt_client(
+        [_rettiwt_payload([_rettiwt_row("11")], next_cursor=None)], commands
+    )
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([page_one], requests)) as first_client,
+        _client(_timeline_handler([page_two], requests)) as second_client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        first = ingest_account_timeline(database, first_client, NATIVE_ID, max_pages=1)
+        assert first["stopped_reason"] == "pages"  # fxtwitter cursor checkpoint saved
+
+        # rettiwt never resumes the fxtwitter cursor: its command carries
+        # no cursor argument (fresh walk), and its own exhaustion is its
+        # own state, namespaced apart.
+        rettiwt = ingest_account_timeline(database, rettiwt_client, NATIVE_ID, max_pages=1)
+        assert rettiwt["mode"] == "fresh"
+        assert len(commands) == 1
+        assert commands[0][-1] != "cursor-2"
+        assert rettiwt["stopped_reason"] == "end_of_timeline"
+
+        # The interleaved rettiwt walk did not shadow fxtwitter's own
+        # continuation: the fxtwitter invocation resumes at ITS cursor.
+        second = ingest_account_timeline(database, second_client, NATIVE_ID, max_pages=1)
+        assert second["mode"] == "resumed_cursor"
+        assert dict(requests[-1].url.params)["cursor"] == "cursor-2"
+        assert second["posts_new"] == 1
+        assert second["stopped_reason"] == "end_of_timeline"
+
+
+def test_legacy_checkpoint_without_provider_namespace_is_not_resumed(
+    tmp_path: Path,
+) -> None:
+    """Pre-namespace checkpoints carry no provider key: their channel is
+    unknowable, so they never resume — the fresh walk is idempotent and
+    re-anchors the state under the current provider."""
+    requests: list[httpx.Request] = []
+    page_one = _page_payload([_status_row("10")], bottom="cursor-2")
+    page_two = _page_payload([_status_row("21")], bottom=None)
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        _client(_timeline_handler([page_one], requests)) as first_client,
+        _client(_timeline_handler([page_one, page_two], requests)) as second_client,
+    ):
+        with database.transaction():
+            _seed_account(database)
+        first = ingest_account_timeline(database, first_client, NATIVE_ID, max_pages=1)
+        assert first["stopped_reason"] == "pages"
+        connection = database.connection
+        connection.execute(
+            "UPDATE remote_checkpoints"
+            " SET continuation_json = json_remove(continuation_json, '$.provider')"
+        )
+        connection.commit()
+
+        second = ingest_account_timeline(database, second_client, NATIVE_ID, max_pages=1)
+        assert second["mode"] == "fresh"
+        assert "cursor" not in dict(requests[-1].url.params)
+        assert second["posts_existing"] == 1
+        assert second["stopped_reason"] == "pages"

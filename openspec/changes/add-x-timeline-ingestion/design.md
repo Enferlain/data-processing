@@ -54,15 +54,29 @@ blind spot — so failure classification is part of the design, not an afterthou
   `undefined` guest failure stays a retryable `ProviderError`. The CLI
   flag `--source fxtwitter|rettiwt` routes the pass; both providers share
   the one ingestion implementation and its tests.
-- **Progressive resumability** (operator review): every completed page saves
-  its continuation as a remote checkpoint — `{"cursor": …}` mid-walk,
-  `{"exhausted": true}` at the end. A bounded invocation resumes from the
-  previous stop instead of restarting at the first page; after a full walk
-  the pass switches to incremental `since` mode (only posts newer than the
-  newest ingested one; the endpoint answers 204 for nothing-newer, which
-  reads as an empty page). A page whose retained rows are all foreign (a
-  reposts-only page) is NOT exhaustion while a continuation cursor exists —
-  only the provider's missing cursor is.
+- **Progressive resumability** (operator review, refined 2026-12-20): every
+  completed page saves its continuation as a remote checkpoint —
+  `{"provider": …, "cursor": …}` mid-walk, `{"provider": …, "exhausted": true}`
+  at the end — namespaced by provider: FxTwitter and rettiwt cursors are
+  provider-specific and incompatible, so the checkpoint query reads only the
+  current provider's own latest state (SQL `json_extract` on the provider
+  key), a walk begun under one never resumes under the other, and interleaved
+  walks keep independent states (an alternating schedule must not shadow
+  either provider's continuation into permanent fresh walks). Legacy
+  pre-namespace checkpoints carry no provider key and never match: the walk
+  starts fresh, idempotent upserts containing the one-time re-walk cost. A
+  bounded invocation resumes from the previous stop instead of restarting at
+  the first page; after a full walk the pass switches to incremental `since`
+  mode (only posts newer than the newest ingested one; the endpoint answers
+  204 for nothing-newer, which reads as an empty page). A post budget that
+  interrupts a page mid-way re-anchors the checkpoint to the cursor that
+  FETCHED that page — the resumed walk refetches it (upserts re-cover the
+  processed rows) so the unprocessed tail lands, never skipped. Exhaustion
+  is marked only when a fully processed page carries no continuation cursor:
+  a budget-interrupted final page is NOT exhaustion, or `since` mode would
+  strand its unprocessed older rows forever. A page whose retained rows are
+  all foreign (a reposts-only page) is NOT exhaustion while a continuation
+  cursor exists — only the provider's missing cursor is.
 - **Occurrence convergence** (operator review): a post that entered the
   catalog through another channel (the bookmark import) may already hold
   the same photo's occurrence; the ingest converges on the existing row —

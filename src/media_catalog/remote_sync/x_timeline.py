@@ -20,13 +20,23 @@ goes through the standard writer path, so re-invocation is idempotent and
 no identity, binding, or candidate state changes.
 
 Progressive resumability (operator review): every completed page saves its
-continuation as a remote checkpoint (``{"cursor": …}`` mid-walk,
-``{"exhausted": true}`` at the end), so a bounded invocation continues from
-the previous stop instead of restarting at the first page; once the
-timeline has been fully walked, later invocations run incrementally through
-the endpoint's ``since`` parameter (only posts newer than the newest
-ingested one).  A page whose retained rows are all foreign (a reposts-only
-page) is NOT exhaustion while a continuation cursor exists.
+continuation as a remote checkpoint (``{"provider": …, "cursor": …}``
+mid-walk, ``{"provider": …, "exhausted": true}`` at the end), namespaced by
+provider — FxTwitter and rettiwt cursors are provider-specific and
+incompatible, so a walk begun under one never resumes under the other, and
+a checkpoint from another provider (or a legacy pre-namespace one) is
+discarded in favor of a fresh walk, idempotent upserts containing the cost.
+A post budget that interrupts a page mid-way re-anchors the checkpoint to
+the cursor that FETCHED that page, so the page's unprocessed rows survive
+the stop: the resumed walk refetches the page (upserts re-cover the
+processed rows) and the unprocessed tail then lands.  Exhaustion is marked
+only when a fully-processed page carries no continuation cursor — a
+budget-interrupted final page is NOT exhaustion, or incremental ``since``
+mode would skip its unprocessed older rows forever.  Once the timeline has
+been fully walked, later invocations run incrementally through the
+endpoint's ``since`` parameter (only posts newer than the newest ingested
+one).  A page whose retained rows are all foreign (a reposts-only page) is
+NOT exhaustion while a continuation cursor exists.
 
 Occurrence convergence (operator review): a post that entered the catalog
 through another channel (the bookmark import) may already hold the same
@@ -61,9 +71,12 @@ from media_catalog.remote_sync.x_enrichment import (
 from media_catalog.writer import CatalogWriter
 from x_likes.provider import ProviderError, ProviderUnavailable, TimelinePage
 
-#: Checkpoint state provenance for the resumable timeline walk.
+#: Checkpoint state provenance for the resumable timeline walk.  v2
+#: namespaces the continuation state by provider (FxTwitter and rettiwt
+#: cursors are incompatible) and re-anchors budget-interrupted pages to
+#: their fetch cursor so unprocessed rows survive the stop.
 _CHECKPOINT_ADAPTER = "x-timeline"
-_CHECKPOINT_VERSION = "x-timeline-v1"
+_CHECKPOINT_VERSION = "x-timeline-v2"
 
 
 class TimelineClient(Protocol):
@@ -74,6 +87,7 @@ class TimelineClient(Protocol):
 
     last_request_attempts: int
     last_status_codes: list[int | None]
+    timeline_provider: str
     timeline_adapter_version: str
     timeline_schema_version: str
 
@@ -147,7 +161,8 @@ def ingest_account_timeline(
         "failure_examples": [],
         "run_ids": [],
     }
-    resume_cursor, since = _load_timeline_state(connection, native_id, account_id)
+    provider = client.timeline_provider
+    resume_cursor, since = _load_timeline_state(connection, native_id, account_id, provider)
     cursor: str | None = resume_cursor
     if resume_cursor is not None:
         results["mode"] = "resumed_cursor"
@@ -218,6 +233,7 @@ def ingest_account_timeline(
             results["stopped_reason"] = "provider_error"
             return results
 
+        budget_interrupted = False
         try:
             fetch_attempts, status_codes = _transport_report(client)
             _ledger_fetch(
@@ -236,6 +252,7 @@ def ingest_account_timeline(
             )
             for post in page.posts:
                 if post_budget is not None and post_budget <= 0:
+                    budget_interrupted = True
                     break
                 if post.account is None:
                     # The client verified the row's author; a normalized
@@ -330,11 +347,29 @@ def ingest_account_timeline(
         connection.commit()
         results["pages"] += 1
         results["reposts_skipped"] += page.foreign_author_rows
+        if budget_interrupted:
+            # The post budget stopped this page mid-way: its unprocessed
+            # rows must not be lost.  Re-anchor the checkpoint to the
+            # cursor that FETCHED this page — the resumed walk refetches
+            # it, idempotent upserts re-cover the processed rows, and the
+            # unprocessed tail then lands.  Exhaustion is never marked
+            # here: the walk did not reach the end, whatever cursor_bottom
+            # says — a since-mode skip would otherwise strand the
+            # unprocessed older rows forever.
+            _save_checkpoint(
+                writer,
+                run_id,
+                native_id,
+                {"provider": provider, "cursor": cursor},
+            )
+            connection.commit()
+            results["stopped_reason"] = "posts"
+            break
         if page.cursor_bottom is None:
             # No continuation: the timeline (or the ``since`` window) is
             # exhausted.  A page whose retained rows were all foreign is
             # NOT exhaustion — only the provider's missing cursor is.
-            _save_checkpoint(writer, run_id, native_id, {"exhausted": True})
+            _save_checkpoint(writer, run_id, native_id, {"provider": provider, "exhausted": True})
             connection.commit()
             results["stopped_reason"] = "end_of_timeline"
             break
@@ -342,7 +377,9 @@ def ingest_account_timeline(
             # A provider cursor that does not advance would loop forever.
             results["stopped_reason"] = "cursor_stalled"
             break
-        _save_checkpoint(writer, run_id, native_id, {"cursor": page.cursor_bottom})
+        _save_checkpoint(
+            writer, run_id, native_id, {"provider": provider, "cursor": page.cursor_bottom}
+        )
         connection.commit()
         cursor = page.cursor_bottom
         sleep(minimum_interval_seconds)
@@ -365,16 +402,24 @@ def _resolve_account(connection: Any, native_id: str) -> int:
 
 
 def _load_timeline_state(
-    connection: Any, native_id: str, account_id: int
+    connection: Any, native_id: str, account_id: int, provider: str
 ) -> tuple[str | None, int | None]:
     """Where a resumed invocation continues from.
 
-    The account's latest timeline checkpoint names the state: a saved
-    cursor continues the walk from that page (a bounded previous invocation
-    stopped mid-timeline); the exhausted marker switches to incremental
-    mode — only posts newer than the newest ingested one (the endpoint's
-    ``since`` parameter, answered 204 when nothing is newer).  No
-    checkpoint: a fresh full enumeration from the top."""
+    Checkpoint state is namespaced by provider: FxTwitter and rettiwt
+    cursors are provider-specific and incompatible, so a walk begun under
+    one never resumes under the other — the query reads only the current
+    provider's own latest checkpoint, and interleaved walks keep
+    independent states (an alternating schedule would otherwise shadow
+    each other into permanent fresh walks).  Legacy pre-namespace
+    checkpoints carry no provider key and never match: the walk starts
+    fresh, idempotent upserts containing the one-time re-walk cost.
+    Within the provider: a saved cursor continues the walk from that page
+    (a bounded previous invocation stopped mid-timeline); the exhausted
+    marker switches to incremental mode — only posts newer than the
+    newest ingested one (the endpoint's ``since`` parameter, answered 204
+    when nothing is newer).  No checkpoint: a fresh full enumeration from
+    the top."""
 
     row = connection.execute(
         """SELECT rc.continuation_json
@@ -383,9 +428,11 @@ def _load_timeline_state(
             WHERE rc.operation = 'list_account_posts'
               AND rc.target = ?
               AND rr.origin_kind = 'x_enrichment'
+              AND json_valid(rc.continuation_json)
+              AND json_extract(rc.continuation_json, '$.provider') = ?
             ORDER BY rc.committed_at DESC, rc.remote_checkpoint_id DESC
             LIMIT 1""",
-        (native_id,),
+        (native_id, provider),
     ).fetchone()
     if row is None:
         return None, None
@@ -394,6 +441,10 @@ def _load_timeline_state(
     except (TypeError, ValueError):
         return None, None
     if not isinstance(state, dict):
+        return None, None
+    if state.get("provider") != provider:
+        # Defense in depth: the SQL filter already namespaced the row; a
+        # mismatched state never resumes.
         return None, None
     if isinstance(state.get("cursor"), str) and state["cursor"]:
         return state["cursor"], None
