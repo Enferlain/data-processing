@@ -15,9 +15,17 @@ Rules:
 
 ## [2026-12-20]
 
+### Added
+
+- **Offline similarity-corpus report (`catalog corpus report`)** — the deferred matching experiments' material categories derived offline from retained facts (work components, verified assets, identity attribution): byte-identical cross-platform copies (hash-value keyed), cross-platform same-work re-encode candidates, version groups, multi-page works, and per-identity hard-negative pools counting distinct components (C(n,2), pages never inflate). Exact totals with capped listings; deterministic; no provider requests, no model downloads. First live measurement: 899 verified components, 5 byte-identical copies, 2 version groups, 21 identity pools totaling 20,563 hard-negative pairs.
+
 ### Fixed
 
 - **CI green again: the `ruff format` gate was red on every push since 2026-12-12** — `ruff format --check .` (whole tree) failed on `docs/research/OPEN-INVESTIGATIONS-FINDINGS-v2.md:208`: ruff formats the Python code blocks embedded in markdown, and the research doc's model-definition snippets carried one blank line between top-level classes where the formatter requires two. The file landed in `8284da1` without a whole-tree format pass, and every later session's scoped `ruff format --check` (changed files only) missed it — nine consecutive CI runs died at the format step (12-19s) before tests ever ran. Fixed by formatting the file (two blank-line insertions inside the code fences, no semantic change); the full CI gate sequence now passes locally end to end (`uv sync --frozen`, `ruff check .`, `ruff format --check .`, `ty check src`, `pytest -q`, `catalog adapter-doctor`, `uv build`).
+- **pixiv series references (bead f23)** — the series external-reference item emitted `reference_kind: "series"`, a kind the record contract never admitted; every series-bearing artwork's detail fetch failed validation (11 live posts). The series-ness lives in the typed platform reference's `object_kind`; the item now emits the contract's `provider_id`. All 11 blocked posts detailed — the pixiv batch is 630/630.
+- **e621 wire migration (bead loos)** — the current API serializes a `files` object, stats-nested engagement counts, and a FLAT tags array; the categorized-tags contract refused all four first-seen posts. The files-object shape is coerced onto the legacy container fields (single-path normalization, existing validators, malformed shapes fail closed) and flat tags land as honest unknown-category observations, never invented categories. The live capture is retained verbatim as a new fixture suite; all four posts downloaded (4 new verified components).
+- **Timeline continuation state is provider-namespaced and lossless under budgets** — FxTwitter and rettiwt cursors are incompatible, so checkpoints carry a provider key and only the current provider's own state resumes (legacy checkpoints discard in favor of one idempotent fresh re-walk); a post budget interrupting a page re-anchors the checkpoint to the page's fetch cursor so unprocessed rows are never stranded; exhaustion — and incremental `since` mode — only activates from a fully processed cursorless page.
+- **Harvest terminal-failure cooldowns are occurrence-level** — one non-retryable occurrence failure no longer excludes the post's every mirror representation for the cooldown window; selection and the batch loop filter occurrences, not posts, and the batch loop no longer re-spends dead occurrences it previously re-picked mid-batch.
 
 ## [2026-12-19]
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from media_catalog.cli_commands import (
     admin,
+    corpus,
     crosscheck,
     discovery,
     dossier,
@@ -37,6 +38,7 @@ FAMILIES = (
     metadata,
     lookup,
     crosscheck,
+    corpus,
     resolve,
     export,
     relationships,
@@ -49,6 +51,7 @@ FAMILIES = (
 __all__ = [
     "FAMILIES",
     "admin",
+    "corpus",
     "crosscheck",
     "discovery",
     "dossier",

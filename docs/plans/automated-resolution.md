@@ -815,3 +815,107 @@ loops, zero manual bindings**.
 the backend has been down for two days).  The rettiwt alternative covers
 the channel (measured guest limitation on adult-content accounts
 recorded); the live-capture fixture stays open on the FxTwitter blocker.
+
+## 19. Work order 2026-12-20: adapter edges closed, resumability hardened, abstention re-measured, corpus report (2026-12-20)
+
+**f23 (pixiv series references) — root cause and fix**: the series
+external-reference item emitted `reference_kind: "series"`, a kind the
+record contract (`PostExternalReferenceRecord` and the
+`post_external_references` CHECK) has never admitted — every
+series-bearing artwork's detail fetch failed validation (11 live posts).
+The correct reading was already in the contract: `reference_kind`
+classifies the reference's nature (`source_url` vs typed `provider_id`);
+the series-ness lives in the typed platform reference's
+`object_kind='series'` (migration, bead 7jx).  The item now emits
+`provider_id` — evidence-only, typed target, correctly excluded from the
+search-teaching path.  No schema change.  Regression tests pin the kind and
+persist the captured `artwork_in_series` fixture end to end through the
+sync service.  Live re-run: all 11 blocked posts detailed — the pixiv
+detail batch is 630/630 complete.
+
+**loos (e621 wire migration) — root cause and fix**: e621's post wire
+migrated.  The current API serializes a `files` object (meta/original/
+sample/preview, sample and preview carrying jpg+webp twins), stats-nested
+score/fav/comment counts, and a FLAT `tags` array — every pre-migration
+capture and the archived fixtures carry `file`/`sample`/`preview` objects
+and categorized tag dicts.  The categorized-tags contract refused all four
+first-seen posts of the d-rex harvest.  `_coerce_post_body` rebuilds the
+files-object shape onto the legacy container fields before validation
+(media/score/duration normalization stays single-path under its existing
+validators; the jpg twin is recorded and the webp format twin stays in the
+retained raw); flat tags land as honest unknown-category observations in
+provider order — the same stance as a missing category on the categorized
+wire (sankaku's name-array convention), never invented categories.  The
+lookup path coerces identically; malformed files objects fail closed.  The
+live capture is retained verbatim as a dedicated fixture suite
+(`e621_wire_migration.json`; the shared suite is past its 20 KB cap).
+Live re-run: all 4 posts detail-complete, then the bounded harvest
+downloaded all 4 — 4 new verified work components.
+
+**Timeline resumability hardened** (operator items 2a-c): checkpoint state
+is namespaced by provider (`{"provider": …, "cursor": …}`; SQL
+`json_extract` reads only the current provider's own latest state) — a
+walk begun under FxTwitter never resumes rettiwt cursors and interleaved
+walks keep independent states; the 772 legacy checkpoints carry no
+provider key and discard in favor of one idempotent fresh re-walk.  A post
+budget interrupting a page mid-way re-anchors the checkpoint to the cursor
+that FETCHED the page (the resumed walk refetches it; upserts re-cover the
+processed rows) — previously the interrupted page's unprocessed rows were
+stranded forever.  Exhaustion is marked only when a fully processed page
+carries no continuation cursor — a budget-interrupted final page never
+poisons incremental `since` mode.  Four regression tests in the timeline
+suite (23 green); the open change's design doc and spec delta carry the
+requirement (33/33 specs validate).
+
+**Occurrence-level cooldowns** (operator item 3): a post with ONE
+non-retryable occurrence failure was excluded from harvest selection
+entirely — every mirror on every other channel condemned for the whole
+7-day window.  `_permanently_dead_occurrences` now returns the failed
+occurrence ids; selection and the batch loop filter occurrences, not
+posts (the batch loop previously re-picked dead occurrences mid-batch —
+`_live_occurrences` mirrors the filter there).  A post drops out only when
+ALL its occurrences are dead; the metric counts skipped occurrences.
+Regression: a two-occurrence post downloads its live mirror while the
+dead one spends nothing.
+
+**Abstention re-measured after the X batches** (operator item 4).  The
+pending population is 1,003; the §15 baseline was 994/94/30:
+
+| bucket | §15 baseline | now | missing evidence | acquisition channel |
+|---|---|---|---|---|
+| handle-reference | 994 (879 never-probed / 115 temporal) | 896 (688 / 208) | account history for the claimed handle | `x-enrich claims` batches (never-probed shrank 191 — the batches + cascades resolved 170 and moved the rest to honest temporal or not-found) |
+| account-target | 94 | 77 (42 no-declared-link / 35 alias-restates) | the target account declaring the subject's link | profile refreshes of the target accounts (all 42 subjects carry urls — the target side just never declared back) |
+| entity-entity | 30 | 30 (10 no-name-agreement / 8 same-platform / 12 below the 3-work threshold) | shared VERIFIED works | the 12 below-threshold pairs are acquisition-addressable (more covered works on both sides) |
+
+The never-probed handle bucket is still the dominant actionable gap (688),
+and it remains `x-enrich claims`-addressable; the 208 temporally-unresolved
+claims are honestly stuck on historical handle windows (operator review,
+never auto-bindable); the 12 below-threshold entity pairs want more
+verified works, not more enumeration.
+
+**Marginal acquisition yield** (the operator's ask): claims batches ~24%
+resolved per request (170/~700) — expensive but it is the only channel for
+the never-probed bucket; the three bounded harvests today ran 115/115
+attempted→downloaded, **0 failures, 112 new verified work components**
+(butterchalk danbooru 40 + 152 MB, identity-3 pixiv 40 + 33 MB,
+d-rex sankaku 35 + 46 MB) — the harvest channel is effectively
+exhausting its uncovered tiers at ~100% yield; the pixiv detail fetch
+channel reached 630/630 after the f23 fix (11 stragglers cleared at
+zero request cost from retained raws — a validation-only re-run).  The
+marginal yield ranking: harvests ≫ detail refreshes ≫ claims batches.
+
+**Similarity-corpus report** (operator item 6, change
+`add-similarity-corpus-report`): the deferred matching experiments need
+copies, versions, and hard negatives identified by stable ids — previously
+only a scratch script.  New offline derivation `catalog corpus report`
+(`src/media_catalog/corpus.py`): byte-identical cross-platform copies
+(hash-value keyed), cross-platform same-work components with differing
+hashes (re-encode candidates), version groups, multi-page works, and
+per-identity hard-negative pools (distinct components, C(n,2) pairs —
+pages of one work never inflate).  First live measurement (post-harvest):
+899 verified components; 5 byte-identical copies (danbooru↔pixiv ×3,
+aibooru↔sankaku, e621↔gelbooru); 2 version groups; 1 multi-page work;
+21 identity pools totaling 20,563 hard-negative pairs (identity 2:
+157 components/12,246 pairs; identity 1: 105/5,460; identity 3: 69/2,346).
+No model downloads, no GPU inference — the report is the durable,
+re-runnable surface; the experiments consume it later.
