@@ -887,6 +887,78 @@ def test_expired_terminal_failures_return_to_selection(tmp_path: Path) -> None:
             assert result["attempted"] == 1
 
 
+def test_terminal_failure_cooldown_is_occurrence_level(tmp_path: Path) -> None:
+    """One occurrence's terminal failure must not condemn the post's
+    OTHER occurrences (operator review 2026-12-20): the cooldown skips the
+    dead occurrence only — the post's live mirror stays harvestable, and
+    the batch downloads the live representation instead of skipping the
+    post or re-spending the dead one.  The metric counts skipped
+    occurrences, not posts."""
+    events: list[str] = []
+    dead_payload, live_payload = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100-dead.png", dead_payload)
+            live_url = "https://cdn.donmai.us/100-live.png"
+            connection.execute(
+                """INSERT INTO media_occurrences (
+                       media_occurrence_id, post_id, source_key, media_index, media_type,
+                       remote_url, mime_type, width, height, declared_md5,
+                       declared_file_size, variants_json, availability, observed_at)
+                   VALUES (11, 1, '100:p1', 1, 'image/png', ?, 'image/png', 4, 3, ?, ?,
+                           ?, 'available', ?)""",
+                (
+                    live_url,
+                    _md5(live_payload),
+                    len(live_payload),
+                    json.dumps({"variants": [{"role": "original", "url": live_url}]}),
+                    NOW,
+                ),
+            )
+            _seed_terminal_failure(connection, 1, updated_at="2026-12-18T00:00:00Z")
+        with httpx.Client(
+            transport=httpx.MockTransport(
+                _handler(
+                    {"/100-dead.png": dead_payload, "/100-live.png": live_payload},
+                    events,
+                )
+            )
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            # The post was NOT excluded: its live occurrence downloaded,
+            # the dead occurrence spent nothing.
+            assert result["selection"]["permanently_dead_skipped"] == 1
+            assert events == ["refresh:100", "download:/100-live.png"]
+            assert (result["attempted"], result["downloaded"]) == (1, 1)
+
+            events.clear()
+            again = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            # The live occurrence is now file-verified; the dead one stays
+            # under cooldown — the post advances without re-spending it.
+            assert again["selection"]["permanently_dead_skipped"] == 1
+            assert again["attempted"] == 0
+            assert events == []
+
+
 def _seed_e621_post(connection, post_id: int, payload: bytes) -> None:
     """An e621-platform post whose occurrence exposes role-named variants
     (the e621 shape: the policy refuses the generic ``primary`` selection

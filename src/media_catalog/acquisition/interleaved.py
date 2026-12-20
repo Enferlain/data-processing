@@ -124,6 +124,7 @@ def acquire_fresh(
     connection = database.connection
     known_md5s = _verified_md5s(connection)
     verified_posts = _verified_posts(connection)
+    dead_occurrences = _permanently_dead_occurrences(connection)
     selection = _select_posts(
         connection,
         platform,
@@ -131,6 +132,7 @@ def acquire_fresh(
         known_md5s,
         verified_posts,
         include_known_md5,
+        dead_occurrences,
     )
 
     results: dict[str, Any] = {
@@ -169,7 +171,7 @@ def acquire_fresh(
         post_id = int(post_row["post_id"])
         # Prior-completion skip: a post completed between selection and
         # processing is skipped without spending a refresh request.
-        occurrences = connection.execute(_UNVERIFIED_IMAGE_OCCURRENCES, (post_id,)).fetchall()
+        occurrences = _live_occurrences(connection, post_id, dead_occurrences)
         if not occurrences:
             results["skipped"] += 1
             continue
@@ -188,7 +190,7 @@ def acquire_fresh(
                 results["failed"] += 1
                 continue
             # Fresh metadata may carry new declared MD5s or new occurrences.
-            occurrences = connection.execute(_UNVERIFIED_IMAGE_OCCURRENCES, (post_id,)).fetchall()
+            occurrences = _live_occurrences(connection, post_id, dead_occurrences)
             occurrence = _pick_occurrence(occurrences, running_known, include_known_md5)
             if occurrence is None:
                 results["skipped"] += 1
@@ -314,6 +316,7 @@ def _select_posts(
     known_md5s: set[str],
     verified_posts: set[int],
     include_known_md5: bool,
+    dead_occurrences: set[int],
 ) -> dict[str, Any]:
     """Offline, deterministic harvest selection.
 
@@ -323,14 +326,17 @@ def _select_posts(
     Identity scope restricts to the named confirmed identities' members'
     posts; posts whose every unverified occurrence declares an
     already-verified MD5 are excluded as known-identical (unless explicitly
-    included); posts with a recent non-retryable acquisition failure are
-    excluded so repeated runs advance past permanently dead occurrences
-    instead of re-spending their budgets.  No provider request is issued.
+    included); occurrences with a recent non-retryable acquisition failure
+    are excluded so repeated runs advance past permanently dead occurrences
+    instead of re-spending their budgets.  The cooldown is occurrence-level,
+    never post-level: one dead representation does not condemn a post's
+    other occurrences (a mirror on another channel stays harvestable); a
+    post leaves selection only when ALL of its occurrences are dead.  No
+    provider request is issued.
     """
 
     scope = _identity_member_posts(connection, identity_ids) if identity_ids else None
     index = WorkComponentIndex(connection)
-    dead_posts = _permanently_dead_posts(connection)
     rows = connection.execute(
         f"""SELECT p.post_id, p.native_post_id,
                   mo.media_occurrence_id, mo.declared_md5
@@ -361,14 +367,21 @@ def _select_posts(
         if scope is not None and post_id not in scope:
             out_of_scope += 1
             continue
-        if post_id in dead_posts:
-            permanently_dead_skipped += 1
+        # Occurrence-level cooldown: only the dead representations are
+        # skipped — the post's other occurrences stay harvestable, and a
+        # post leaves selection only when every occurrence is dead.  The
+        # metric counts skipped occurrences, not posts.
+        live_rows = [
+            row for row in post_rows if int(row["media_occurrence_id"]) not in dead_occurrences
+        ]
+        permanently_dead_skipped += len(post_rows) - len(live_rows)
+        if not live_rows:
             continue
-        if _pick_occurrence(post_rows, known_md5s, include_known_md5) is None:
+        if _pick_occurrence(live_rows, known_md5s, include_known_md5) is None:
             known_identical_skipped += 1
             continue
         component = index.component_for_post(post_id)
-        post = {"post_id": post_id, "native_post_id": post_rows[0]["native_post_id"]}
+        post = {"post_id": post_id, "native_post_id": live_rows[0]["native_post_id"]}
         if component is not None and any(
             member in verified_posts for member in index.posts_of(component.key)
         ):
@@ -415,14 +428,15 @@ def _identity_member_posts(connection: sqlite3.Connection, identity_ids: list[in
     return posts
 
 
-def _permanently_dead_posts(connection: sqlite3.Connection) -> set[int]:
-    """Posts whose occurrences recently failed acquisition NON-retryably
-    (the terminal vocabulary carries ``retryable = 0``): a dead signed URL,
-    a policy-refused destination, an over-limit response.  Repeated runs
+def _permanently_dead_occurrences(connection: sqlite3.Connection) -> set[int]:
+    """Occurrences that recently failed acquisition NON-retryably (the
+    terminal vocabulary carries ``retryable = 0``): a dead signed URL, a
+    policy-refused destination, an over-limit response.  Repeated runs
     must advance past these — re-spending refresh and download budgets on
     the same inaccessible occurrence is waste, not persistence.  The
     cooldown bounds the exclusion so a later provider-side recovery can be
-    re-tested."""
+    re-tested.  The set is occurrence-level, never post-level: the failed
+    occurrence's post keeps its other representations."""
 
     cutoff = (
         (datetime.now(UTC) - timedelta(days=_DEAD_COOLDOWN_DAYS)).isoformat().replace("+00:00", "Z")
@@ -430,18 +444,30 @@ def _permanently_dead_posts(connection: sqlite3.Connection) -> set[int]:
     return {
         int(row[0])
         for row in connection.execute(
-            """SELECT DISTINCT mo.post_id
+            """SELECT pi.media_occurrence_id
                  FROM media_acquisition_run_items i
                  JOIN media_acquisition_plan_items pi
                    ON pi.acquisition_plan_item_id = i.acquisition_plan_item_id
-                 JOIN media_occurrences mo
-                   ON mo.media_occurrence_id = pi.media_occurrence_id
                 WHERE i.state = 'failed'
                   AND i.retryable = 0
                   AND i.updated_at >= ?""",
             (cutoff,),
         )
     }
+
+
+def _live_occurrences(
+    connection: sqlite3.Connection, post_id: int, dead_occurrences: set[int]
+) -> list[sqlite3.Row]:
+    """The post's unverified image occurrences outside the terminal-failure
+    cooldown — dead occurrences never spend refresh or download budgets in
+    the batch loop, mirroring the selection's occurrence-level filter."""
+
+    return [
+        row
+        for row in connection.execute(_UNVERIFIED_IMAGE_OCCURRENCES, (post_id,)).fetchall()
+        if int(row["media_occurrence_id"]) not in dead_occurrences
+    ]
 
 
 def _verified_md5s(connection: sqlite3.Connection) -> set[str]:
