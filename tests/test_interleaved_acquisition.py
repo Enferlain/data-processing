@@ -885,3 +885,92 @@ def test_expired_terminal_failures_return_to_selection(tmp_path: Path) -> None:
             assert result["selection"]["permanently_dead_skipped"] == 0
             assert events == ["refresh:100", "download:/100.png"]
             assert result["attempted"] == 1
+
+
+def _seed_e621_post(connection, post_id: int, payload: bytes) -> None:
+    """An e621-platform post whose occurrence exposes role-named variants
+    (the e621 shape: the policy refuses the generic ``primary`` selection
+    and admits only the explicit original/sample/preview roles)."""
+    platform_id = int(
+        connection.execute(
+            "SELECT platform_id FROM platforms WHERE platform_key = 'e621'"
+        ).fetchone()[0]
+    )
+    url = f"https://static1.e621.net/data/{post_id}.png"
+    connection.execute(
+        """INSERT INTO posts (post_id, platform_id, native_post_id, first_seen_at,
+                              last_seen_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (post_id, platform_id, str(post_id), NOW, NOW),
+    )
+    connection.execute(
+        """INSERT INTO media_occurrences (
+               media_occurrence_id, post_id, source_key, media_index, media_type,
+               remote_url, mime_type, width, height, declared_md5, declared_file_size,
+               variants_json, availability, observed_at
+           ) VALUES (?, ?, ?, 0, 'image/png', ?, 'image/png', 4, 3, ?, ?, ?,
+                     'available', ?)""",
+        (
+            post_id,
+            post_id,
+            f"{post_id}:p0",
+            url,
+            _md5(payload),
+            len(payload),
+            json.dumps({"variants": [{"role": "original", "url": url}]}),
+            NOW,
+        ),
+    )
+
+
+def test_role_named_variants_download_under_their_explicit_role(tmp_path: Path) -> None:
+    """e621-style occurrences (role-named variants, policy refusing the
+    generic default) download through their explicit ``original`` role —
+    previously every such selection was an unsupported-variant exclusion
+    and the item failed before any transfer."""
+    events: list[str] = []
+    payload = _png((10, 20, 30))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            _seed_e621_post(database.connection, 1, payload)
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/data/1.png": payload}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "e621",
+                max_items=5,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+            assert events == ["refresh:1", "download:/data/1.png"]
+            assert result["downloaded"] == 1
+            assert result["failed"] == 0
+
+
+def test_variant_key_shapes() -> None:
+    """The variant-key preference: explicit roles (original > sample >
+    preview), the generic default otherwise, malformed JSON safely."""
+    from media_catalog.acquisition.interleaved import _variant_key
+
+    def _row(variants_json):
+        class _Row:
+            def __getitem__(self, key):
+                assert key == "variants_json"
+                return variants_json
+
+        return _Row()
+
+    assert _variant_key(_row(None)) == "primary"
+    assert _variant_key(_row("")) == "primary"
+    assert _variant_key(_row("not-json")) == "primary"
+    assert _variant_key(_row('{"variants": []}')) == "primary"
+    assert (
+        _variant_key(_row('{"variants": [{"role": "sample"}, {"role": "original"}]}')) == "original"
+    )
+    assert _variant_key(_row('{"variants": [{"role": "preview"}]}')) == "preview"
+    assert _variant_key(_row('{"other": true}')) == "primary"

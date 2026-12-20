@@ -29,6 +29,7 @@ this operation) — mirrors never inflate the work count.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable
@@ -66,7 +67,8 @@ _DEAD_COOLDOWN_DAYS = 7
 #: the media policies.
 _IMAGE_MEDIA_SQL = "(mo.media_type LIKE 'image%' OR mo.media_type IN ('photo', 'animated_gif'))"
 
-_UNVERIFIED_IMAGE_OCCURRENCES = f"""SELECT mo.media_occurrence_id, mo.declared_md5
+_UNVERIFIED_IMAGE_OCCURRENCES = f"""SELECT mo.media_occurrence_id, mo.declared_md5,
+       mo.variants_json
   FROM media_occurrences mo
  WHERE mo.post_id = ?
    AND mo.remote_url IS NOT NULL
@@ -193,7 +195,11 @@ def acquire_fresh(
                 continue
             occurrence_id = int(occurrence["media_occurrence_id"])
 
-            preview = plan_acquisition(database, [AcquisitionSelection(occurrence_id)], max_items=1)
+            preview = plan_acquisition(
+                database,
+                [AcquisitionSelection(occurrence_id, _variant_key(occurrence))],
+                max_items=1,
+            )
             summary = downloader.execute(
                 preview,
                 AcquisitionLimits(
@@ -253,6 +259,36 @@ def _pick_occurrence(
         if declared is None or str(declared) not in known_md5s:
             return occurrence
     return None
+
+
+def _variant_key(occurrence: sqlite3.Row) -> str:
+    """The explicit variant the occurrence names, for platforms whose
+    policy refuses the generic default (e621 exposes role-named
+    original/sample/preview variants and reports ``primary`` as an
+    unsupported-variant exclusion).  Prefers the ``original`` role, then
+    ``sample``, then ``preview``; the generic ``primary`` otherwise (the
+    planner treats primary and original equivalently where both are
+    admitted)."""
+
+    raw = occurrence["variants_json"]
+    if not raw:
+        return "primary"
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return "primary"
+    variants = parsed.get("variants") if isinstance(parsed, dict) else None
+    if not isinstance(variants, list):
+        return "primary"
+    roles = {
+        str(entry.get("role"))
+        for entry in variants
+        if isinstance(entry, dict) and entry.get("role")
+    }
+    for role in ("original", "sample", "preview"):
+        if role in roles:
+            return role
+    return "primary"
 
 
 def _note_verified_md5(
