@@ -234,3 +234,53 @@ algorithm version, and a new kind keeps each size's lineage explicit), never as 
 version" of `phash` (which would blur the @8 legacy values already stored in `assets.phash` — see
 the managed-vs-legacy caveat above). The matching-quality side remains open on qi7
 (crop-resistant/feature-based evaluation), which this decision deliberately does not prejudice.
+
+## Catalog-fed corpus: offline manifest and first measurement (2026-12-21)
+
+Operator milestone (2026-12-21 feedback): prepare a meaningful evaluation
+corpus while ordinary acquisition continues, as CANDIDATE generation — never
+benchmark ground truth — connected to this harness, not a competing
+framework. `scripts/matching-spike/corpus_manifest.py` builds the same
+manifest schema `measure.py` consumes, entirely offline: fixture bytes are
+CAS copies of catalog-verified assets (recorded SHA-256 checked at copy
+time; no network), synthetic transforms derive from those originals through
+the shared `transforms` module (extracted from `fetch.py` — one
+implementation), and only pair-participating assets become fixtures.
+
+The pair classes carry their binding evidence in the manifest:
+`catalog_byte_identical` (a shared verified hash spanning platforms — 5
+real-world copies, mirrored per platform), `catalog_version_candidate` /
+`catalog_cross_platform_candidate` (distinct hashes within a
+label/relationship-bound component — 2 today), and
+`catalog_hard_negative_candidate` (distinct components of one identity,
+balanced at a 60-pair per-identity cap so butterchalk/d-rex cannot dominate
+the class). Every pair also carries a work-level calibration/evaluation
+split — a seeded component shuffle assigns whole works, never straddling
+both sets — and `measure.py --split calibration|evaluation` runs the sweep
+on one set. Real-world and synthetic positives stay separate by class and
+provenance.
+
+First measurement over the live catalog (878 fixtures, 810 pairs, phash@8
+Hamming distance):
+
+| class | n | d8 min/p50/max |
+| --- | --- | --- |
+| catalog_byte_identical | 5 | 0/0/0 |
+| catalog_hard_negative_candidate | 271 | 18/30/42 |
+| catalog_version_candidate | 2 | 0/17/34 |
+| synthetic crop_center / crop_corner | 76 each | 20-22/30/40 |
+| synthetic text_overlay / censor_bars / color_adjust | 76 each | 0-2/2-8/8-20 |
+| synthetic transcode_jpeg / transcode_webp | 76 each | 0/0/0-2 |
+
+The balanced hard-negative band (18-42) reproduces the first spike's
+same-artist distribution, now across 20+ identities instead of two
+dominant artists. The crop classes again sit INSIDE the negative band
+(crop min 20 vs negative min 18) — the crop-blindness conclusion of the
+crop-resistant note extends to this corpus. The two version candidates
+split (one near-identical at 0, one far at 34): exactly the corroboration
+burden candidates are supposed to carry — these two are measured as
+distributions, never as labels. The cross-platform candidate class is
+empty today; the new experiment acquisition mode
+(`download-fresh --selection experiment`) grows it by completing
+cross-platform mirrors, corroborated versions, and provider sample pairs,
+and the corpus manifest re-derives from the catalog at any time.

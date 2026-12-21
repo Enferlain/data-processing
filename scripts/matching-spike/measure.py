@@ -147,8 +147,18 @@ def measure(
     manifest_path: Path,
     fixtures_dir: Path,
     output_dir: Path,
+    *,
+    split: str = "all",
 ) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if split != "all":
+        # Corpus manifests carry a work-level split per pair (corpus_manifest.py);
+        # a single-set run measures only that set, and cross-split negatives
+        # drop from both single-set filters by design.  Pairs without a split
+        # (the live-fetch manifest) only ever measure under "all".
+        manifest["pairs"] = [
+            pair for pair in manifest.get("pairs", []) if pair.get("split") == split
+        ]
     entries = {str(entry["key"]): entry for entry in manifest.get("entries", [])}
     fixtures = _fixture_map(fixtures_dir)
 
@@ -173,6 +183,7 @@ def measure(
         pair_records.append(
             {
                 "class": pair["class"],
+                "split": pair.get("split"),
                 "group": pair["group"],
                 "a": first,
                 "b": second,
@@ -243,6 +254,7 @@ def measure(
 
     report = {
         "manifest": manifest_path.name,
+        "split_filter": split,
         "fixtures_measured": len(measured),
         "fixtures_missing": sorted(set(entries) - set(measured)),
         "pairs_measured": len(pair_records),
@@ -279,9 +291,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output-dir", type=Path, default=Path("private-exports/matching-spike/results/")
     )
+    parser.add_argument("--split", choices=("all", "calibration", "evaluation"), default="all")
     parser.add_argument("--json", action="store_true")
     arguments = parser.parse_args(argv)
-    report = measure(arguments.manifest, arguments.fixtures_dir, arguments.output_dir)
+    report = measure(
+        arguments.manifest,
+        arguments.fixtures_dir,
+        arguments.output_dir,
+        split=arguments.split,
+    )
     if arguments.json:
         print(
             json.dumps(
