@@ -145,8 +145,8 @@ def test_empty_catalog_reports_zero_totals(tmp_path: Path) -> None:
         ):
             assert report[category]["total"] == 0
             assert report[category]["listed"] == []
-        assert report["identity_negative_pools"]["total"] == 0
-        assert report["identity_negative_pools"]["pairs_total"] == 0
+        assert report["identity_negative_candidate_pools"]["total"] == 0
+        assert report["identity_negative_candidate_pools"]["pairs_total"] == 0
 
 
 def test_byte_identical_copy_spans_platforms_by_hash_value(tmp_path: Path) -> None:
@@ -168,6 +168,8 @@ def test_byte_identical_copy_spans_platforms_by_hash_value(tmp_path: Path) -> No
         assert entry["verified_md5"] == "a" * 32
         assert entry["platforms"] == ["danbooru", "sankaku"]
         assert len(entry["asset_ids"]) == 2
+        # The bytes themselves bind this pair.
+        assert entry["binding_evidence"] == "byte_identity"
         # One hash, two platforms: a copy, not a version component.
         assert report["cross_platform_components"]["total"] == 0
         assert report["version_components"]["total"] == 0
@@ -196,9 +198,13 @@ def test_cross_platform_reencode_is_a_copy_candidate_and_version_group(
         entry = cross["listed"][0]
         assert entry["platforms"] == ["danbooru", "sankaku"]
         assert set(entry["assets_by_platform"]) == {"danbooru", "sankaku"}
+        # The operator's same label binds this candidate — named, never
+        # asserted as an equivalence verdict.
+        assert entry["binding_evidence"] == ["label"]
         versions = report["version_components"]
         assert versions["total"] == 1
         assert versions["listed"][0]["distinct_hashes"] == 2
+        assert versions["listed"][0]["binding_evidence"] == ["label"]
         assert set(versions["listed"][0]["assets_by_hash"]) == {"b" * 32, "c" * 32}
         # The whole report must render as JSON (sets leak non-serializable
         # values into hash-keyed groups otherwise).
@@ -249,7 +255,7 @@ def test_identity_pools_count_components_never_pages(tmp_path: Path) -> None:
             _seed_identity_authorship(connection, 8, [10])
 
         report = _report(database)
-        pools = report["identity_negative_pools"]
+        pools = report["identity_negative_candidate_pools"]
         # Only identity 7 qualifies (2 verified components); the
         # single-component identity is not a pool at all.
         assert pools["total"] == 1
@@ -274,7 +280,7 @@ def test_listings_cap_with_exact_totals_and_remainder(tmp_path: Path) -> None:
                 _seed_identity_authorship(connection, identity_id, posts)
 
         report = _report(database, list_limit=4)
-        pools = report["identity_negative_pools"]
+        pools = report["identity_negative_candidate_pools"]
         assert pools["total"] == 6
         assert pools["list_limit"] == 4
         assert len(pools["listed"]) == 4
@@ -321,7 +327,7 @@ def test_corpus_report_cli_returns_the_module_result(tmp_path: Path, capsys) -> 
     assert copies["list_limit"] == 1
     assert len(copies["listed"]) == 1
     assert copies["listed"][0]["platforms"] == ["danbooru", "sankaku"]
-    assert rendered["identity_negative_pools"]["pairs_total"] == 0
+    assert rendered["identity_negative_candidate_pools"]["pairs_total"] == 0
 
 
 def test_nonpositive_list_limit_fails_closed(tmp_path: Path) -> None:

@@ -1,15 +1,21 @@
 """Offline similarity-experiment corpus report (change
 ``add-similarity-corpus-report``).
 
-The deferred matching experiments need three material categories over the
-verified corpus: copies (the same work on more than one platform), versions
-(distinct bytes of one work), and hard negatives (distinct works sharing an
-artist).  Every input is retained fact — work components (the same read-time
-derivation the resolution policy counts through), byte verification
-(``occurrence_assets`` → ``assets.verified_md5``), and identity attribution —
-so the report derives them offline and read-only, exactly like the portfolio
-report.  It issues no provider request and writes no catalog state; no model
-or embedding is computed here.
+The deferred matching experiments need material CANDIDATES over the verified
+corpus: copies (the same work on more than one platform), versions (distinct
+bytes of one work), and hard negatives (distinct works sharing an artist).
+This is candidate generation, never benchmark ground truth (operator
+feedback 2026-12-21): distinct work components are hard-negative candidates,
+not established true negatives; distinct hashes within one component are
+version candidates, not established equivalent representations.  Every
+entry names its binding evidence — the retained fact that groups it — and
+corroboration stays a review act outside this report.  Every input is
+retained fact — work components (the same read-time derivation the
+resolution policy counts through), byte verification (``occurrence_assets``
+→ ``assets.verified_md5``), and identity attribution — so the report derives
+them offline and read-only, exactly like the portfolio report.  It issues no
+provider request and writes no catalog state; no model or embedding is
+computed here.
 """
 
 from __future__ import annotations
@@ -135,6 +141,10 @@ def similarity_corpus_report(
                         "verified_md5": md5,
                         "asset_ids": sorted(hash_assets[md5]),
                         "platforms": sorted(span),
+                        # A shared verified hash value IS byte identity —
+                        # the one candidate class whose binding evidence is
+                        # the bytes themselves.
+                        "binding_evidence": "byte_identity",
                     }
                 )
         if len(platforms) >= 2 and len(hashes) >= 2:
@@ -147,6 +157,10 @@ def similarity_corpus_report(
                     "component_key": component.key,
                     "platforms": sorted(platforms),
                     "assets_by_platform": dict(sorted(per_platform.items())),
+                    # The component's binding kinds (operator label,
+                    # relationship, shared hash) — named, never asserted as
+                    # an equivalence verdict.
+                    "binding_evidence": sorted(component.bindings),
                 }
             )
         if len(hashes) >= 2:
@@ -157,6 +171,10 @@ def similarity_corpus_report(
                     "assets_by_hash": {
                         md5: sorted(asset_ids) for md5, asset_ids in sorted(hash_assets.items())
                     },
+                    # Distinct hashes within one component are version
+                    # CANDIDATES — the binding evidence names what grouped
+                    # them; corroboration stays a review act.
+                    "binding_evidence": sorted(component.bindings),
                 }
             )
         per_post_assets: dict[int, set[int]] = {}
@@ -188,7 +206,7 @@ def similarity_corpus_report(
         "cross_platform_components": _bounded(cross_platform, list_limit),
         "version_components": _bounded(versions, list_limit),
         "multi_page_works": _bounded(multi_page, list_limit),
-        "identity_negative_pools": {
+        "identity_negative_candidate_pools": {
             **_bounded(pools, list_limit),
             "pairs_total": pair_total,
         },
