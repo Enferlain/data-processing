@@ -14,9 +14,9 @@ import sqlite3
 from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.projections.attribution import _tag_implied
 from media_catalog.records import AttributionRecord
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-11-05T12:00:00Z"
 

@@ -16,7 +16,7 @@ from media_catalog.adapters.contracts import (
     LookupPlanContext,
     LookupStrategy,
 )
-from media_catalog.crosscheck import CrosscheckBudget, select_corpus
+from media_catalog.candidate_lookup.crosscheck import CrosscheckBudget, select_corpus
 from media_catalog.database import CatalogDatabase
 
 MD5 = "0123456789abcdef0123456789abcdef"
@@ -150,11 +150,11 @@ def catalog(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def fake_provider(monkeypatch: pytest.MonkeyPatch) -> type[_FakeService]:
-    import media_catalog.crosscheck as crosscheck_module
+    import media_catalog.candidate_lookup.crosscheck as crosscheck_module
 
     monkeypatch.setattr(crosscheck_module, "CandidateLookupService", _FakeService)
     monkeypatch.setattr(
-        "media_catalog.adapter_factory.adapter_construction",
+        "media_catalog.adapters.factory.adapter_construction",
         lambda platform: (lambda client: _FakeAdapter(), 0.0),
     )
     _FakeService.calls.clear()
@@ -176,7 +176,7 @@ def test_corpus_selection_distinguishes_material(catalog: Path) -> None:
 def test_budget_stops_at_item_boundary_and_resumes(
     catalog: Path, fake_provider: type[_FakeService]
 ) -> None:
-    from media_catalog.crosscheck import run_crosscheck
+    from media_catalog.candidate_lookup.crosscheck import run_crosscheck
 
     with CatalogDatabase(catalog) as database:
         first = run_crosscheck(
@@ -210,7 +210,7 @@ def test_matches_recorded_as_candidates_never_relationships(
         ("post:1", "declared_md5"): 3,
         ("post:2", "declared_md5"): 1,
     }
-    from media_catalog.crosscheck import run_crosscheck
+    from media_catalog.candidate_lookup.crosscheck import run_crosscheck
 
     with CatalogDatabase(catalog) as database:
         result = run_crosscheck(
@@ -235,7 +235,7 @@ def test_rate_limit_surfaces_as_failed_reason(
     catalog: Path, fake_provider: type[_FakeService]
 ) -> None:
     _FakeService.retry_once_for = {("post:1", "declared_md5"): "120"}
-    from media_catalog.crosscheck import run_crosscheck
+    from media_catalog.candidate_lookup.crosscheck import run_crosscheck
 
     with CatalogDatabase(catalog) as database:
         result = run_crosscheck(
@@ -277,7 +277,7 @@ def test_file_seeds_corpus_selects_canonical_bare_file_seeds(catalog: Path) -> N
 def test_file_seed_subjects_crosscheck_via_verified_md5(
     catalog: Path, fake_provider: type[_FakeService]
 ) -> None:
-    from media_catalog.crosscheck import run_crosscheck
+    from media_catalog.candidate_lookup.crosscheck import run_crosscheck
 
     with CatalogDatabase(catalog) as database, database.transaction():
         seed_id = _insert_file_seed(database.connection, MD5)

@@ -31,9 +31,9 @@ from media_catalog.adapters.e621 import (
 )
 from media_catalog.candidate_lookup.interpretation import LookupInterpreter
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import PostRecord, RawRecord
 from media_catalog.remote_sync.persistence import NormalizedPageWriter
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 

@@ -598,8 +598,8 @@ def _normalized_post_page(platform: str, native_id: str, md5: str, url: str):
 
 
 def test_committed_provider_posts_teach_registered_indexes(catalog: Path, tmp_path: Path) -> None:
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     projection = _gelbooru_projection(tmp_path)
     _register(catalog, "gelbooru", projection)
@@ -625,8 +625,8 @@ def test_committed_provider_posts_teach_registered_indexes(catalog: Path, tmp_pa
 
 
 def test_rolled_back_transactions_do_not_teach(catalog: Path, tmp_path: Path) -> None:
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     projection = _gelbooru_projection(tmp_path)
     _register(catalog, "gelbooru", projection)
@@ -647,8 +647,8 @@ def test_rolled_back_transactions_do_not_teach(catalog: Path, tmp_path: Path) ->
 
 
 def test_unwritable_index_never_fails_the_catalog_write(catalog: Path, tmp_path: Path) -> None:
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     # Registered path that does not exist: teach silently no-ops.
     _register(catalog, "gelbooru", tmp_path / "absent.sqlite", missing=True)
@@ -853,8 +853,8 @@ def test_teaching_new_content_invalidates_zero_result_searches(
 ) -> None:
     """A remote result that teaches the exact md5 of a prior miss must make
     that miss non-fresh: the overlay generation rides the version."""
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     projection = _gelbooru_projection(tmp_path)
     _register(catalog, "gelbooru", projection)
@@ -898,8 +898,8 @@ def test_teaching_new_content_invalidates_zero_result_searches(
 
 
 def test_reconfirmation_teach_does_not_bump_generation(catalog: Path, tmp_path: Path) -> None:
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     projection = _gelbooru_projection(tmp_path)
     _register(catalog, "gelbooru", projection)
@@ -950,8 +950,8 @@ def test_failed_teach_batch_rolls_back_completely(catalog: Path, tmp_path: Path)
 
 
 def test_teach_log_records_landed_batches(catalog: Path, tmp_path: Path) -> None:
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     projection = _gelbooru_projection(tmp_path)
     _register(catalog, "gelbooru", projection)
@@ -977,8 +977,8 @@ def test_teach_log_records_landed_batches(catalog: Path, tmp_path: Path) -> None
 
 def test_teach_populates_source_urls_and_artist_tags(catalog: Path, tmp_path: Path) -> None:
     from media_catalog.adapters import NormalizedItem, NormalizedPage
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     projection = _gelbooru_projection(tmp_path)
     _register(catalog, "gelbooru", projection)
@@ -1665,8 +1665,8 @@ def test_review_fixes(catalog: Path, tmp_path: Path) -> None:
     _write_artists_export(export, _artist_rows())
     import_e621_artists_export(export, destination=artists_projection)
     _register(catalog, "e621-artists", artists_projection)
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.remote_sync.persistence import NormalizedPageWriter
-    from media_catalog.writer import CatalogWriter
 
     with CatalogDatabase(catalog) as database:
         writer = CatalogWriter(database)

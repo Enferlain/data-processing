@@ -23,8 +23,8 @@ from media_catalog.links import (
     SCORING_VERSION,
     recognize_url,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import LinkOccurrence
-from media_catalog.writer import CatalogWriter
 
 
 @dataclass(frozen=True, slots=True)

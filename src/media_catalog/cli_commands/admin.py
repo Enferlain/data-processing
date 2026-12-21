@@ -6,10 +6,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from media_catalog.adapters.doctor import DOCTOR_PLATFORMS, render_report, run_doctor
 from media_catalog.backup import backup_catalog, backup_doctor_section, restore_catalog
 from media_catalog.cli_commands.support import add_json
 from media_catalog.database import CatalogDatabase
-from media_catalog.doctor import DOCTOR_PLATFORMS, render_report, run_doctor
 from media_catalog.output import public_path
 
 COMMANDS = (

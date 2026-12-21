@@ -6,9 +6,9 @@ import argparse
 from pathlib import Path
 
 from media_catalog.cli_commands.support import add_json
-from media_catalog.corpus import DEFAULT_LIST_LIMIT, similarity_corpus_report
 from media_catalog.database import CatalogDatabase
 from media_catalog.output import public_path
+from media_catalog.projections.corpus import DEFAULT_LIST_LIMIT, similarity_corpus_report
 
 COMMANDS = ("corpus",)
 

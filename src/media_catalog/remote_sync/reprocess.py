@@ -24,9 +24,9 @@ from media_catalog.adapters.contracts import (
     ResponseEnvelope,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records.remote import RemoteRunRecord
 from media_catalog.remote_sync.persistence import NormalizedPageWriter
-from media_catalog.writer import CatalogWriter
 
 REPROCESS_ORIGIN_KIND = "reprocess"
 _MAX_BATCH = 10_000

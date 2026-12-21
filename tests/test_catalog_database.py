@@ -272,8 +272,8 @@ def test_like_search_escapes_wildcards(tmp_path: Path) -> None:
 
 
 def test_like_and_fts_search_account_profile_fields(tmp_path: Path) -> None:
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.records import AccountRecord, PostRecord
-    from media_catalog.writer import CatalogWriter
 
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         writer = CatalogWriter(database)

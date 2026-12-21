@@ -18,8 +18,8 @@ from media_catalog.candidate_lookup import (
 )
 from media_catalog.database import CatalogDatabase, current_schema_version
 from media_catalog.discovery import DiscoveryService
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, AssetRecord, MediaOccurrenceRecord, PostRecord
-from media_catalog.writer import CatalogWriter
 
 
 def _seed_post(database: CatalogDatabase) -> int:

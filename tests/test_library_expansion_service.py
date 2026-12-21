@@ -16,10 +16,10 @@ from media_catalog.library import (
     plan_library_expansion,
     replan_library_execution,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, AttributionRecord
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
 from media_catalog.remote_sync.service import RemoteSyncOrigin
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-12T20:00:00Z"
 LATER = "2026-08-12T21:00:00Z"

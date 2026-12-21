@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from media_catalog.corpus import similarity_corpus_report
 from media_catalog.database import CatalogDatabase
+from media_catalog.projections.corpus import similarity_corpus_report
 
 NOW = "2026-12-20T00:00:00Z"
 

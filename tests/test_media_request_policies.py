@@ -27,6 +27,7 @@ from media_catalog.acquisition.policies import (
     validate_redirect,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionAttemptRecord,
     AcquisitionLimits,
@@ -35,7 +36,6 @@ from media_catalog.records import (
     AcquisitionRunItemRecord,
     AcquisitionRunRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-10T12:00:00Z"
 

@@ -8,8 +8,8 @@ import pytest
 import media_catalog.persistence
 from media_catalog.database import CatalogDatabase
 from media_catalog.persistence import support
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, AdoptionRunRecord, ManagedRootRecord
-from media_catalog.writer import CatalogWriter
 
 
 def test_support_helpers_share_the_caller_connection(tmp_path: Path) -> None:
@@ -44,7 +44,7 @@ def test_inserted_id_contract(tmp_path: Path) -> None:
 
 
 def test_write_result_is_one_shared_type() -> None:
-    from media_catalog import writer
+    from media_catalog.persistence import writer
 
     assert writer.WriteResult is support.WriteResult
     assert writer.WriteResult(id=1, outcome="inserted") == support.WriteResult(

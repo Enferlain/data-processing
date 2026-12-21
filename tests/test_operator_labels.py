@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.operator_labels import (
+from media_catalog.labeling.operator_labels import (
     apply_label,
     create_label,
     current_labels,

@@ -19,6 +19,7 @@ from media_catalog.adapters import (
     ResponseEnvelope,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     CandidateLookupCheckpointRecord,
     CandidateLookupRequestRecord,
@@ -29,7 +30,6 @@ from media_catalog.records import (
 from media_catalog.remote_sync.budget import BudgetExhausted, BudgetTracker, SyncLimits
 from media_catalog.remote_sync.executor import BoundedRemoteExecutor, RetainedPage
 from media_catalog.remote_sync.persistence import NormalizedPageWriter
-from media_catalog.writer import CatalogWriter
 
 from .interpretation import LookupInterpreter
 from .planning import CandidateLookupPlan, LookupLimits, PlannedLookup, plan_candidate_lookup

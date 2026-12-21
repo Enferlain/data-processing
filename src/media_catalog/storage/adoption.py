@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AdoptionAttemptRecord,
     AdoptionItemRecord,
@@ -45,7 +46,6 @@ from media_catalog.storage.cas import (
     _same_source,
     _stream_hash,
 )
-from media_catalog.writer import CatalogWriter
 
 _ALGORITHM_VERSION = "adoption-v1"
 _SHA256_ALGORITHM = "sha256-v1"

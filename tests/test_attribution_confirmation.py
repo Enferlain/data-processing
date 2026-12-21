@@ -578,8 +578,8 @@ def test_confirmed_entity_is_eligible_expansion_target(tmp_path: Path) -> None:
     """A confirmed e621 tag entity remains an eligible explicit
     library-expansion target after joining an identity."""
     from media_catalog.library import plan_library_expansion
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.records import TagObservationRecord
-    from media_catalog.writer import CatalogWriter
 
     catalog = tmp_path / "catalog.sqlite3"
     with _open(catalog):

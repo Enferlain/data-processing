@@ -7,8 +7,8 @@ from pathlib import Path
 
 import httpx
 
-from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters.e621 import E621_INSTANCES
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.adapters.pixiv import PixivAdapter
 from media_catalog.cli_commands.support import (
     add_json,

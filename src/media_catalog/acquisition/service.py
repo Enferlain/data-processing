@@ -29,6 +29,7 @@ from media_catalog.acquisition.transfer import (
     TransferLimits,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionAttemptRecord,
     AcquisitionLimits,
@@ -43,7 +44,6 @@ from media_catalog.storage.cas import (
     InspectionLimits,
     RemotePartialState,
 )
-from media_catalog.writer import CatalogWriter
 
 
 def _now() -> str:

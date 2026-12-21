@@ -369,8 +369,8 @@ def test_materialization_reviews_a_seeded_relationship(tmp_path: Path) -> None:
     status to reviewed -- not silently report "existing" unreviewed.
     """
 
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.records import RelationshipRecord
-    from media_catalog.writer import CatalogWriter
 
     catalog = tmp_path / "catalog.sqlite3"
     ids = _seed(catalog)

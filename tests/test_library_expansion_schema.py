@@ -12,6 +12,7 @@ from media_catalog.database import (
     available_migrations,
     current_schema_version,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     LibraryExpansionExecutionRecord,
@@ -21,7 +22,6 @@ from media_catalog.records import (
     PostRecord,
     RemoteRunRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-12T20:00:00Z"
 

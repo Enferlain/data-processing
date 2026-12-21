@@ -16,13 +16,13 @@ from media_catalog.adapters.e621.config import ADAPTER_VERSION
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery import DiscoveryService
 from media_catalog.library import plan_library_expansion
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AttributionRecord,
     PostRecord,
     TagObservationRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-11-05T12:00:00Z"
 TAG_ID = "12345"

@@ -15,8 +15,8 @@ from __future__ import annotations
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import RelationshipRecord
-from media_catalog.writer import CatalogWriter
 
 SEEDER_VERSION = "relationship-seeder-v1"
 

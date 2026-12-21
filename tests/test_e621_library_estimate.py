@@ -23,13 +23,13 @@ from media_catalog.adapters.e621.config import ADAPTER_VERSION, PROVIDER_KEY
 from media_catalog.database import CatalogDatabase
 from media_catalog.library import ArtistLibraryExpansionService, plan_library_expansion
 from media_catalog.library.planning import CAPABILITY_VERSION
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AttributionRecord,
     TagAliasObservationRecord,
     TagObservationRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 OBSERVED_AT = "2026-08-12T12:00:00Z"

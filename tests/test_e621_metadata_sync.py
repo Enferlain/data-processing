@@ -28,8 +28,8 @@ from media_catalog.adapters.e621 import (
     E621Credentials,
 )
 from media_catalog.database import CatalogDatabase
-from media_catalog.remote_queries import get_remote_run, list_attributions
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+from media_catalog.remote_sync.queries import get_remote_run, list_attributions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "metadata_adapters"
 NOW = "2026-08-13T00:00:00Z"

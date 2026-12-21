@@ -30,6 +30,7 @@ from media_catalog.library import (
     ExpansionLimits,
     plan_library_expansion,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AcquisitionLimits,
@@ -38,7 +39,6 @@ from media_catalog.records import (
 )
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
 from media_catalog.storage.cas import InspectionLimits
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 FIXTURES = Path(__file__).parent / "fixtures" / "metadata_adapters"

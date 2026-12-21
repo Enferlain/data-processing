@@ -18,7 +18,7 @@ from typing import Any
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery.support import now
 from media_catalog.persistence.support import caller_connection
-from media_catalog.writer import CatalogWriter
+from media_catalog.persistence.writer import CatalogWriter
 
 #: Every sync run carries a time budget of at most a few minutes (the
 #: x-enrichment passes use 60s, the metadata syncs 300s), so a run still

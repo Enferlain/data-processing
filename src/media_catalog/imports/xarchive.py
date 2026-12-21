@@ -8,8 +8,8 @@ from typing import Any, cast
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.imports.common import CountMap, ImportReport, now, run_import
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, MediaOccurrenceRecord, PostRecord, RawRecord
-from media_catalog.writer import CatalogWriter
 
 
 class XArchiveError(ValueError):

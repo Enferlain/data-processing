@@ -8,15 +8,15 @@ from pathlib import Path
 
 import httpx
 
-from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters.contracts import (
     LookupQueryMaterial,
     LookupRequest,
     LookupStrategy,
 )
 from media_catalog.adapters.danbooru import SHARKGONE, DanbooruAdapter, DanbooruCredentials
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.adapters.fixtures import load_fixture_suite
-from media_catalog.crosscheck import PROVIDERS as CROSSCHECK_PROVIDERS
+from media_catalog.candidate_lookup.crosscheck import PROVIDERS as CROSSCHECK_PROVIDERS
 from media_catalog.discovery.planning import LOOKUP_PROVIDERS
 from media_catalog.link_resolution import RESOLVED_PLATFORMS, resolve_link
 from media_catalog.links import BOORU_INSTANCES, recognize_url

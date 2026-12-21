@@ -11,12 +11,12 @@ from media_catalog.adapters import AdapterFailure, AdapterOperation, AdapterOutc
 from media_catalog.adapters.pixiv.transport import PixivAdapter
 from media_catalog.database import CatalogDatabase
 from media_catalog.library.contracts import LibraryExpansionPlan
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     LibraryExpansionPlanRecord,
     LibraryExpansionProbeRecord,
     RawRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 Clock = Callable[[], datetime | str]
 

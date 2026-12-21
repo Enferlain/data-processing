@@ -18,8 +18,8 @@ import sqlite3
 from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import RawRecord
-from media_catalog.writer import CatalogWriter
 
 SPIKE_VERSION = "package-watchlist-spike-v1"
 SOURCE = "pypi"

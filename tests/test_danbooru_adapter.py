@@ -16,8 +16,8 @@ from media_catalog.adapters.danbooru import (
 )
 from media_catalog.adapters.fixtures import FixtureCase, load_fixture_suite
 from media_catalog.database import CatalogDatabase
-from media_catalog.remote_queries import list_post_external_references, list_post_tags
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+from media_catalog.remote_sync.queries import list_post_external_references, list_post_tags
 
 FIXTURES = Path(__file__).parent / "fixtures" / "metadata_adapters"
 NOW = "2026-08-10T00:00:00Z"

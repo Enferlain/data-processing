@@ -13,10 +13,10 @@ import hashlib
 from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.projections import plan_export, run_export
 from media_catalog.projections.output import parse_jsonl
 from media_catalog.records import RelationshipRecord
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-10-21T00:00:00Z"
 

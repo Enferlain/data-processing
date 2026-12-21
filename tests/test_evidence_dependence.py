@@ -14,10 +14,10 @@ import hashlib
 from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import PostMetadataObservationRecord, RelationshipRecord
 from media_catalog.relationships import lineage_components, materialize_works, review_relationship
 from media_catalog.relationships.seed import seed_relationships
-from media_catalog.writer import CatalogWriter
 
 CHAIN = (
     # (platform, native post id) reposted_from the previous entry.

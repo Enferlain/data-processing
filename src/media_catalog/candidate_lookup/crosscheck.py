@@ -310,7 +310,7 @@ def run_crosscheck(
 
     import httpx
 
-    from media_catalog.adapter_factory import adapter_construction
+    from media_catalog.adapters.factory import adapter_construction
     from media_catalog.database import CatalogDatabase
 
     if recheck not in RECHECK_MODES:

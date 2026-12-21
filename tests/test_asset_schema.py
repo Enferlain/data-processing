@@ -7,6 +7,7 @@ import pytest
 
 from media_catalog.database import CatalogDatabase, available_migrations, current_schema_version
 from media_catalog.imports.x_likes_db import import_x_likes_database
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AdoptionAttemptRecord,
     AdoptionItemRecord,
@@ -21,7 +22,6 @@ from media_catalog.records import (
     PostRecord,
 )
 from media_catalog.storage.queries import get_asset_detail, legacy_assertion_summary, list_assets
-from media_catalog.writer import CatalogWriter
 from x_likes.database import SCHEMA
 
 NOW = "2026-08-09T00:00:00Z"

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from media_catalog.acquisition.planning import PlannedAcquisitionItem
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionQuarantineRecord,
     AcquisitionRunItemRecord,
@@ -22,7 +23,6 @@ from media_catalog.storage.cas import (
     LimitExceededError,
     StagedAsset,
 )
-from media_catalog.writer import CatalogWriter
 
 SHA256_VERSION = "sha256-v1"
 MD5_VERSION = "md5-v1"

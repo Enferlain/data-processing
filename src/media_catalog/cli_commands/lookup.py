@@ -7,10 +7,10 @@ from pathlib import Path
 
 import httpx
 
-from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters import LookupPlanConfiguration
 from media_catalog.adapters.danbooru import AIBOORU, DANBOORU, SHARKGONE
 from media_catalog.adapters.e621 import E621_INSTANCES
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.adapters.gelbooru import GELBOORU_INSTANCES
 from media_catalog.candidate_lookup import (
     CandidateLookupQueryService,

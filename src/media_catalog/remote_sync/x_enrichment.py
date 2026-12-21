@@ -63,9 +63,9 @@ from media_catalog.database import CatalogDatabase
 from media_catalog.discovery.support import digest, now
 from media_catalog.persistence.catalog import account_snapshot_digest
 from media_catalog.persistence.support import caller_connection
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records.catalog import AccountRecord, RawRecord
 from media_catalog.records.remote import RemoteRequestRecord, RemoteRunRecord
-from media_catalog.writer import CatalogWriter
 from x_likes.provider import AccountMetadata, PostMetadata, ProviderError, ProviderUnavailable
 
 ORIGIN_KIND = "x_enrichment"

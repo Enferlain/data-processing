@@ -512,9 +512,9 @@ def test_list_and_show_queries_return_relationships(tmp_path: Path) -> None:
     """list_relationships/get_relationship crashed on every call: the query
     carried an unbound LIMIT placeholder (found live 2026-11-05 running the
     Milestone B flow)."""
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.records import RelationshipRecord
     from media_catalog.relationships import get_relationship, list_relationships
-    from media_catalog.writer import CatalogWriter
 
     catalog = tmp_path / "catalog.sqlite3"
     _seed(catalog)

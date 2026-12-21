@@ -17,12 +17,12 @@ from media_catalog.library.planning import (
     replan_library_execution,
 )
 from media_catalog.library.probes import materialize_expansion_plan
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import LibraryExpansionExecutionRecord, LibraryExpansionPostRecord
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits, SyncResult
 from media_catalog.remote_sync.executor import RetainedPage
 from media_catalog.remote_sync.persistence import NormalizedWriteResult
 from media_catalog.remote_sync.service import RemoteSyncOrigin
-from media_catalog.writer import CatalogWriter
 
 
 def _now() -> str:

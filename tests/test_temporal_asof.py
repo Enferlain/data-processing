@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.temporal import (
+from media_catalog.projections.temporal import (
     change_report,
     review_state_snapshot,
     timeline,

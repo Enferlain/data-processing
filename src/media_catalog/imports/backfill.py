@@ -34,8 +34,8 @@ from media_catalog.database import CatalogDatabase
 from media_catalog.imports.x_author import extract_x_author
 from media_catalog.persistence.catalog import account_snapshot_digest
 from media_catalog.persistence.support import caller_connection, platform_id
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord
-from media_catalog.writer import CatalogWriter
 
 _OBSERVATION_SQL = """
     SELECT o.raw_observation_id, o.source_schema, o.object_kind,

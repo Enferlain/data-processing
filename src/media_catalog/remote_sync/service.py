@@ -17,13 +17,13 @@ from media_catalog.adapters import (
     validate_transport_pair,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     RawRecord,
     RemoteCheckpointRecord,
     RemoteRequestRecord,
     RemoteRunRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 from .budget import BudgetExhausted, BudgetTracker, SyncLimits
 from .executor import BoundedRemoteExecutor, RetainedPage

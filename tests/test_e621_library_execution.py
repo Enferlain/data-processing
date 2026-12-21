@@ -18,9 +18,9 @@ from media_catalog.library import (
     ExpansionLimits,
     plan_library_expansion,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, AttributionRecord, TagObservationRecord
-from media_catalog.remote_queries import get_remote_run
-from media_catalog.writer import CatalogWriter
+from media_catalog.remote_sync.queries import get_remote_run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "metadata_adapters"
 NOW = "2026-08-13T00:00:00Z"

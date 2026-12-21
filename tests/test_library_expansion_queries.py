@@ -13,13 +13,13 @@ from media_catalog.library import (
     LibraryExpansionQueryService,
     plan_library_expansion,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     LibraryExpansionProbeRecord,
     MediaOccurrenceRecord,
     PostRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-12T20:00:00Z"
 

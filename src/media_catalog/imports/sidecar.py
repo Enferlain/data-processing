@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records.catalog import RawRecord
-from media_catalog.writer import CatalogWriter
 
 SOURCE_KIND = "folder_sidecar"
 SIDECAR_SCHEMA = "grabber-sidecar-v1"

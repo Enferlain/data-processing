@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.projections import plan_export, run_export
 from media_catalog.projections.output import parse_jsonl
 from media_catalog.records import PostMetadataObservationRecord
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-10-21T00:00:00Z"
 
@@ -234,8 +234,8 @@ def test_as_of_boundary_handles_fractional_seconds(tmp_path: Path) -> None:
     an observation exactly at the cutoff must be included.
     """
 
+    from media_catalog.persistence.writer import CatalogWriter
     from media_catalog.records import PostMetadataObservationRecord
-    from media_catalog.writer import CatalogWriter
 
     catalog = tmp_path / "catalog.sqlite3"
     ids = _seed(catalog)

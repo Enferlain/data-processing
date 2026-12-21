@@ -23,8 +23,8 @@ from media_catalog.records import (
     RemoteRequestRecord,
     RemoteRunRecord,
 )
-from media_catalog.remote_queries import get_remote_run
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+from media_catalog.remote_sync.queries import get_remote_run
 
 NOW = "2026-08-14T00:00:00Z"
 

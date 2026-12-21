@@ -341,7 +341,7 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 **calibration_report(database.connection),
             }
     if arguments.command == "as-of":
-        from media_catalog.temporal import (
+        from media_catalog.projections.temporal import (
             change_report,
             review_state_snapshot,
             validate_cutoff,
@@ -364,7 +364,7 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 **change_report(database.connection, start, end),
             }
     if arguments.command == "timeline":
-        from media_catalog.temporal import timeline
+        from media_catalog.projections.temporal import timeline
 
         with CatalogDatabase(arguments.catalog) as database:
             return {

@@ -18,13 +18,13 @@ from typing import Any
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.links import recognize_url
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import PostRecord, RawRecord
 from media_catalog.records.catalog import MediaOccurrenceRecord
 from media_catalog.records.metadata import PostExternalReferenceRecord
 from media_catalog.records.storage import ManagedRootRecord, OccurrenceSourceRecord
 from media_catalog.storage.adoption import adopt_assets
 from media_catalog.storage.cas import InspectionLimits
-from media_catalog.writer import CatalogWriter
 
 BUNDLE_VERSION = 1
 SOURCE_KIND = "operator_seed"

@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from media_catalog.cli_commands.support import add_json
-from media_catalog.crosscheck import (
+from media_catalog.candidate_lookup.crosscheck import (
     CORPORA,
     PROVIDERS,
     RECHECK_MODES,
     CrosscheckBudget,
     run_crosscheck,
 )
+from media_catalog.cli_commands.support import add_json
 from media_catalog.database import CatalogDatabase
 from media_catalog.output import public_path
 

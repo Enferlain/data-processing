@@ -10,13 +10,13 @@ import media_catalog.database as database_module
 from media_catalog.adapters import NormalizedItem, NormalizedPage, load_fixture_suite
 from media_catalog.adapters.e621 import E621, E621Adapter
 from media_catalog.database import CatalogDatabase, SchemaVersionError, available_migrations
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import RawRecord, TagObservationRecord
-from media_catalog.remote_queries import (
+from media_catalog.remote_sync.persistence import NormalizedPageWriter
+from media_catalog.remote_sync.queries import (
     RemoteQueryService,
     list_post_tags,
 )
-from media_catalog.remote_sync.persistence import NormalizedPageWriter
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 FIXTURE = Path(__file__).parent / "fixtures" / "metadata_adapters" / "e621.json"

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from media_catalog.adapters import NormalizedPage
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AttributionRecord,
@@ -18,7 +19,6 @@ from media_catalog.records import (
     TagAliasObservationRecord,
     TagObservationRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 
 @dataclass(frozen=True, slots=True)

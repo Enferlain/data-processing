@@ -38,8 +38,8 @@ from media_catalog.candidate_lookup import (
     plan_candidate_lookup,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import PostRecord
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-10-06T00:00:00Z"
 CREDENTIALS = GelbooruCredentials("12345", "abcdef1234567890abcdef1234567890")

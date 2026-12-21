@@ -12,6 +12,7 @@ from media_catalog.database import (
     available_migrations,
     current_schema_version,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionAttemptRecord,
     AcquisitionLimits,
@@ -23,7 +24,6 @@ from media_catalog.records import (
     AcquisitionRunRecord,
     AcquisitionVerificationRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-10T12:00:00Z"
 

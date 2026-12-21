@@ -10,6 +10,7 @@ import pytest
 
 import media_catalog.records as records
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AssetRecord,
@@ -19,7 +20,6 @@ from media_catalog.records import (
     PostRecord,
     RawRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 # Re-pinned 2026-11-26 (bead data-processing-vnq, change
 # write-attribution-tag-links): AttributionRecord gained the optional

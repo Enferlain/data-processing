@@ -15,8 +15,8 @@ from media_catalog.adapters import (
 )
 from media_catalog.adapters.pixiv import PixivAdapter
 from media_catalog.database import CatalogDatabase
-from media_catalog.remote_queries import list_account_external_links, list_post_tags
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+from media_catalog.remote_sync.queries import list_account_external_links, list_post_tags
 
 FIXTURE = Path(__file__).parent / "fixtures" / "metadata_adapters" / "pixiv.json"
 

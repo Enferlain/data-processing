@@ -22,6 +22,7 @@ from xml.etree import ElementTree
 
 from media_catalog.adapters import AdapterOperation, AdapterRequest, ResponseEnvelope
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     PostCommentaryObservationRecord,
     PostNoteObservationRecord,
@@ -31,7 +32,6 @@ from media_catalog.records import (
     validate_remote_outcome,
 )
 from media_catalog.remote_sync.service import _response_outcome
-from media_catalog.writer import CatalogWriter
 
 ENRICHMENT_SCHEMA_VERSION = "post-text-enrichment-v1"
 

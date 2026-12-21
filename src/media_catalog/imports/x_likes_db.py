@@ -8,6 +8,7 @@ from pathlib import Path
 from media_catalog.database import CatalogDatabase
 from media_catalog.imports.common import CountMap, ImportReport, now, run_import
 from media_catalog.imports.x_author import fx_author_fields
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AssetFingerprintRecord,
@@ -19,7 +20,6 @@ from media_catalog.records import (
     RawRecord,
     normalize_timestamp,
 )
-from media_catalog.writer import CatalogWriter
 
 REQUIRED_COLUMNS = {
     "accounts": {"author_id", "fetched_at", "raw_json"},

@@ -10,6 +10,7 @@ from media_catalog.acquisition.planning import PlannedAcquisitionItem
 from media_catalog.acquisition.policies import E621_MEDIA_POLICY, PIXIV_MEDIA_POLICY
 from media_catalog.acquisition.publication import verify_publish_and_persist
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionLimits,
     AcquisitionPlanRecord,
@@ -18,7 +19,6 @@ from media_catalog.records import (
     ManagedRootRecord,
 )
 from media_catalog.storage.cas import AssetStorage, InspectionLimits, StagedAsset
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-10T12:00:00Z"
 

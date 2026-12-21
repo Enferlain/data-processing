@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import RelationshipRecord
 from media_catalog.relationships.materialize import ensure_work_anchor
-from media_catalog.writer import CatalogWriter
 
 # Candidate relation kind -> (relationship kind, endpoint altitude).
 _POST_LEVEL = {"sourced_from": "reposted_from", "repost_of": "reposted_from"}

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from media_catalog.cli_commands.support import add_json
 from media_catalog.database import CatalogDatabase
-from media_catalog.operator_labels import (
+from media_catalog.labeling.operator_labels import (
     SUBJECT_KINDS,
     apply_label,
     create_label,

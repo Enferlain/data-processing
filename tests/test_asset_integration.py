@@ -9,10 +9,10 @@ import pytest
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.imports.x_likes_db import import_x_likes_database
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import ManagedRootRecord, OccurrenceSourceRecord
 from media_catalog.storage.adoption import adopt_assets, plan_adoption
 from media_catalog.storage.queries import find_exact_duplicates
-from media_catalog.writer import CatalogWriter
 from x_likes.database import SCHEMA
 
 NOW = "2026-08-09T00:00:00Z"

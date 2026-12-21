@@ -46,7 +46,9 @@ from media_catalog.adapters.pawchive import PAWCHIVE, PawchiveAdapter
 from media_catalog.adapters.pixiv import PixivAdapter
 from media_catalog.adapters.sankaku import SANKAKU, SankakuAdapter, SankakuCredentials
 
-FIXTURES = Path(__file__).parent.parent.parent / "tests" / "fixtures" / "metadata_adapters"
+FIXTURES = (
+    Path(__file__).parent.parent.parent.parent / "tests" / "fixtures" / "metadata_adapters"
+)
 OBSERVED_AT = "2026-11-01T00:00:00Z"
 
 # Credential policy per live probe: environment variable names that must all

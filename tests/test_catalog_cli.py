@@ -21,6 +21,7 @@ from media_catalog.adapters.gelbooru import GELBOORU, GELBOORU_INSTANCES
 from media_catalog.candidate_lookup import LookupExecutionResult, LookupLimits
 from media_catalog.cli import build_parser, main
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AttributionRecord,
@@ -33,7 +34,6 @@ from media_catalog.records import (
     TagObservationRecord,
 )
 from media_catalog.remote_sync import SyncResult
-from media_catalog.writer import CatalogWriter
 from x_likes.database import SCHEMA
 
 NOW = "2026-08-12T20:00:00Z"

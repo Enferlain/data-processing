@@ -934,8 +934,8 @@ def test_crosscheck_lane_construction_supports_sankaku(
 ) -> None:
     monkeypatch.delenv(SANKAKU.login_env, raising=False)
     monkeypatch.delenv(SANKAKU.password_env, raising=False)
-    from media_catalog.adapter_factory import adapter_construction
-    from media_catalog.crosscheck import PROVIDERS
+    from media_catalog.adapters.factory import adapter_construction
+    from media_catalog.candidate_lookup.crosscheck import PROVIDERS
 
     assert "sankaku" in PROVIDERS
     build, interval = adapter_construction("sankaku")

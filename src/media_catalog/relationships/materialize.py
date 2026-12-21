@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import WorkRecord
-from media_catalog.writer import CatalogWriter
 
 
 def ensure_work_anchor(writer: Any, connection: Any, post_id: int, now: str) -> int | None:

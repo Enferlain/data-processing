@@ -20,8 +20,7 @@ from media_catalog.adapters.contracts import (
     NormalizedItem,
     NormalizedPage,
 )
-from media_catalog.adapters.fixtures import FixtureCase, FixtureManifest, FixtureSuite
-from media_catalog.doctor import (
+from media_catalog.adapters.doctor import (
     DOCTOR_PLATFORMS,
     DOCTOR_SURFACES,
     DoctorReport,
@@ -32,6 +31,7 @@ from media_catalog.doctor import (
     _replay_case,
     run_doctor,
 )
+from media_catalog.adapters.fixtures import FixtureCase, FixtureManifest, FixtureSuite
 
 NOW = "2026-11-01T00:00:00Z"
 
@@ -306,9 +306,9 @@ def test_catalog_doctor_names_failing_surfaces(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from media_catalog.adapters.doctor import CaseResult, SurfaceReport
     from media_catalog.cli import main
     from media_catalog.database import CatalogDatabase
-    from media_catalog.doctor import CaseResult, SurfaceReport
 
     failing_surface = SurfaceReport(
         platform="pawchive",
@@ -349,8 +349,8 @@ def test_every_surface_registers_a_probe_case() -> None:
 
 
 def test_every_registered_probe_case_exists_in_its_suite() -> None:
+    from media_catalog.adapters.doctor import FIXTURES
     from media_catalog.adapters.fixtures import load_fixture_suite
-    from media_catalog.doctor import FIXTURES
 
     for surface in DOCTOR_SURFACES:
         suite = load_fixture_suite(FIXTURES / surface.suite_file)

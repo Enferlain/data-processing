@@ -31,8 +31,8 @@ from media_catalog.adapters.gelbooru import (
     GelbooruHtmlAdapter,
 )
 from media_catalog.database import CatalogDatabase
-from media_catalog.remote_queries import get_remote_run
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+from media_catalog.remote_sync.queries import get_remote_run
 
 FIXTURES = Path(__file__).parent / "fixtures" / "metadata_adapters"
 NOW = "2026-10-02T00:00:00Z"

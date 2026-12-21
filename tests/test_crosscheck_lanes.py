@@ -16,7 +16,7 @@ from media_catalog.adapters.contracts import (
     LookupPlanContext,
     LookupStrategy,
 )
-from media_catalog.crosscheck import CrosscheckBudget, run_crosscheck
+from media_catalog.candidate_lookup.crosscheck import CrosscheckBudget, run_crosscheck
 from media_catalog.database import CatalogDatabase
 
 MD5 = "0123456789abcdef0123456789abcdef"
@@ -111,11 +111,11 @@ def catalog(tmp_path: Path) -> Path:
 
 @pytest.fixture()
 def fake_provider(monkeypatch: pytest.MonkeyPatch) -> type[_LaneFakeService]:
-    import media_catalog.crosscheck as crosscheck_module
+    import media_catalog.candidate_lookup.crosscheck as crosscheck_module
 
     monkeypatch.setattr(crosscheck_module, "CandidateLookupService", _LaneFakeService)
     monkeypatch.setattr(
-        "media_catalog.adapter_factory.adapter_construction",
+        "media_catalog.adapters.factory.adapter_construction",
         lambda platform: (lambda client: _FakeAdapter(), 0.0),
     )
     _LaneFakeService.calls.clear()

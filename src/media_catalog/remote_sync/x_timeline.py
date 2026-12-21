@@ -60,6 +60,7 @@ from typing import Any, Protocol
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.persistence.support import caller_connection
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     MediaOccurrenceRecord,
@@ -72,7 +73,6 @@ from media_catalog.remote_sync.x_enrichment import (
     _tombstone_outcome,
     now,
 )
-from media_catalog.writer import CatalogWriter
 from x_likes.provider import ProviderError, ProviderUnavailable, TimelinePage
 
 #: Checkpoint state provenance for the resumable timeline walk.  v2

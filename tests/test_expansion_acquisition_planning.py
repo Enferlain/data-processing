@@ -22,8 +22,8 @@ from media_catalog.library import (
     ExpansionLimits,
     plan_library_expansion,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, MediaOccurrenceRecord
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-10-03T00:00:00Z"
 LIMITS = ExpansionLimits(requests=1, pages=2, records=10, seconds=60)

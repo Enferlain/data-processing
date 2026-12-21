@@ -14,8 +14,8 @@ import sqlite3
 from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, RawRecord
-from media_catalog.writer import CatalogWriter
 
 _NOW = "2026-01-01T00:00:00Z"
 

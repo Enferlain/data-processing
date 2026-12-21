@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters import AdapterOperation
 from media_catalog.adapters.contracts import LookupStrategy
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.candidate_lookup.planning import (
     LookupLimits,
     _account_materials,

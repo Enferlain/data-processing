@@ -19,6 +19,7 @@ from media_catalog.library import (
     LibraryExpansionQueryService,
     plan_library_expansion,
 )
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AccountRecord,
     AttributionRecord,
@@ -29,7 +30,6 @@ from media_catalog.records import (
     TagAliasObservationRecord,
     TagObservationRecord,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 OBSERVED_AT = "2026-08-12T12:00:00Z"

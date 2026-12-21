@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from media_catalog.database import CatalogDatabase, available_migrations, current_schema_version
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AttributionRecord,
     MediaOccurrenceRecord,
@@ -15,8 +16,7 @@ from media_catalog.records import (
     RemoteRunRecord,
     TagObservationRecord,
 )
-from media_catalog.remote_queries import get_remote_run, list_attributions, list_post_tags
-from media_catalog.writer import CatalogWriter
+from media_catalog.remote_sync.queries import get_remote_run, list_attributions, list_post_tags
 
 NOW = "2026-08-10T00:00:00Z"
 

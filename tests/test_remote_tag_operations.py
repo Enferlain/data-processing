@@ -16,6 +16,7 @@ from media_catalog.adapters import (
 )
 from media_catalog.adapters.e621 import E621, E621Adapter
 from media_catalog.database import CatalogDatabase, SchemaVersionError, available_migrations
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import RawRecord, RemoteRequestRecord, RemoteRunRecord
 from media_catalog.remote_sync import (
     BudgetExhausted,
@@ -23,7 +24,6 @@ from media_catalog.remote_sync import (
     MetadataSyncService,
     SyncLimits,
 )
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 FIXTURE = Path(__file__).parent / "fixtures" / "metadata_adapters" / "e621.json"

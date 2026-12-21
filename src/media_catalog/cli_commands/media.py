@@ -16,7 +16,7 @@ from media_catalog.acquisition import (
 )
 from media_catalog.acquisition.interleaved import acquire_fresh
 from media_catalog.acquisition.planning import AcquisitionSelection
-from media_catalog.adapter_factory import adapter_construction
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.cli_commands.support import (
     SANKAKU_CREDENTIAL_GUIDANCE,
     acquisition_limits,

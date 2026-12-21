@@ -15,8 +15,8 @@ from media_catalog.candidate_lookup import (
 )
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery import DiscoveryService
+from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import AccountRecord, PostRecord
-from media_catalog.writer import CatalogWriter
 
 NOW = "2026-08-13T00:00:00Z"
 PIXIV_URL = "https://www.pixiv.net/artworks/9001"

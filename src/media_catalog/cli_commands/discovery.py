@@ -9,8 +9,8 @@ from typing import Any
 
 import httpx
 
-from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters.contracts import LookupStrategy
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.adapters.pixiv import PixivAdapter
 from media_catalog.cli_commands.support import add_json, add_sync_limits
 from media_catalog.database import CatalogDatabase

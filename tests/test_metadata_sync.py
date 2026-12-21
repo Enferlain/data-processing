@@ -14,8 +14,8 @@ from media_catalog.adapters import (
     ResponseEnvelope,
 )
 from media_catalog.database import CatalogDatabase
-from media_catalog.remote_queries import get_remote_run, list_post_external_references
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
+from media_catalog.remote_sync.queries import get_remote_run, list_post_external_references
 
 NOW = "2026-08-10T00:00:00Z"
 

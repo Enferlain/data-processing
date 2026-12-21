@@ -7,10 +7,10 @@ from pathlib import Path
 
 import httpx
 
-from media_catalog.adapter_factory import adapter_construction
 from media_catalog.adapters import AdapterOperation
 from media_catalog.adapters.danbooru import AIBOORU, DANBOORU
 from media_catalog.adapters.e621 import E621_INSTANCES
+from media_catalog.adapters.factory import adapter_construction
 from media_catalog.adapters.gelbooru import GELBOORU, GELBOORU_INSTANCES, GelbooruHtmlAdapter
 from media_catalog.adapters.pixiv import PixivAdapter
 from media_catalog.cli_commands.support import (
@@ -24,11 +24,11 @@ from media_catalog.cli_commands.support import (
 )
 from media_catalog.database import CatalogDatabase
 from media_catalog.output import public_path
-from media_catalog.remote_queries import get_remote_run, list_remote_runs
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits
 from media_catalog.remote_sync.artist_sweep import DEFAULT_PAGES_PER_ARTIST
 from media_catalog.remote_sync.enrichment import fetch_commentary, fetch_notes
 from media_catalog.remote_sync.pools import fetch_pool
+from media_catalog.remote_sync.queries import get_remote_run, list_remote_runs
 
 OPERATIONS = {
     "pixiv-profile": False,
