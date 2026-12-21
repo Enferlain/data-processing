@@ -919,3 +919,80 @@ aibooru↔sankaku, e621↔gelbooru); 2 version groups; 1 multi-page work;
 157 components/12,246 pairs; identity 1: 105/5,460; identity 3: 69/2,346).
 No model downloads, no GPU inference — the report is the durable,
 re-runnable surface; the experiments consume it later.
+
+## 20. Operator feedback round: corpus-prep milestone, integration checks, experiment selection (2026-12-21)
+
+**Integration check 1 — timeline post budgets advance** (operator
+suspicion confirmed): repeated calls with a post budget below the page
+size did NOT advance — every processed row consumed budget, including the
+idempotent re-covers of already-materialized rows, so each resumed call
+re-processed the same first row forever.  Proven by a failing test first
+(a three-row page walked with four `max_posts=1` calls stuck on row two),
+then fixed: the budget decrements only on newly inserted posts
+(`5cc0649`).  The interrupted-page re-anchor design is thereby sound —
+the walk now traverses.
+
+**Integration check 2 — the 688 never-probed claims reconciled against the
+ledger**: 500 are attempted-but-unresolved (each probe ended
+`unavailable` — the handle is dead on X today; re-probing inside the
+tombstone cooldown is waste), and 188 are genuinely unattempted.  The
+188 decompose: 180 are NUMERIC claims whose source URLs are not x.com at
+all (dtiblog/mixi/mugimugi author pages misparsed as handle references) —
+154 distinct ids with no materialized account; probing them needs a
+stable-id account route the claims pass does not have (a candidate new
+channel, deliberately not built this round).  The remaining 8 are
+off-platform handle spellings (baraag/bsky/tumblr) whose actual x.com
+variants were already probed (tombstoned) or are live accounts
+(correctly skipped).  Zero genuinely-unattempted x.com handle claims
+remain; the claims channel needs no further request spend.
+
+**Candidate framing** (`2a20cd4`): every corpus-report pair now names its
+`binding_evidence` (byte identity, or the component's binding kinds);
+the negative pools renamed `identity_negative_candidate_pools`.  The
+report asserts no equivalence and no true-negative verdicts — candidates
+are pending corroboration, review stays the deciding act.
+
+**Experiment-oriented acquisition** (`8ed1aff`,
+`download-fresh --selection experiment`): three deterministic tiers —
+E1 cross-platform mirrors, E2 corroborated versions, E3 provider-scale
+sample pairs (the sample is named explicitly; a completed sample leaves
+the tier; the original never re-downloads).  Live behavior found and
+handled: danbooru mirrors are byte-identical re-hosts, so the normal
+known-identical skip blocked exactly the completion the mode exists for —
+the cross-platform tier runs with `--include-known-md5`, where the
+download's value is the mirror-side occurrence→asset link, not new
+bytes.  Today's runs completed **56 cross-platform mirrors + 58 sample
+pairs across danbooru and sankaku** (0 new work components — pair
+completion by design); corpus-report categories grew: byte-identical
+copies 5→42, cross-platform components 0→15, version components 2→16.
+
+**The harness extension** (`8e905df`, change
+`extend-matching-spike-corpus`): `scripts/matching-spike/
+corpus_manifest.py` builds the corpus manifest entirely offline from
+retained facts — fixture bytes are CAS copies of file-verified assets
+(recorded SHA-256 checked at copy), synthetic transforms derive through
+the shared `transforms.py` (extracted from `fetch.py`; one
+implementation), only pair-participating assets become fixtures.
+Every pair carries its binding evidence, a 60-pair per-identity balance
+cap, and a seeded work-level calibration/evaluation split (components
+never straddle); `measure.py --split` sweeps one set.  Two latent bugs
+fixed en route: the transform temporary suffix broke every
+extension-inferred PIL save (`X.png.part` → `X.part.png` — the October
+fixtures predated the temporary dance, hiding it), and non-image verified
+assets are skipped honestly instead of crashing the builder.  The
+original manifest re-measures identically (239/212 — regression held).
+
+**Second corpus measurement** (after the experiment harvests; 1,002
+fixtures, 869 pairs): `catalog_byte_identical` 45 at phash@8 distance 0;
+**`catalog_cross_platform_candidate` 18, ALL at distance 0** — booru
+re-encodes are perceptually identical to their originals, visually
+corroborating what the labels/relationships bound, while the balanced
+271 hard-negative candidates sit at 18/30/42 across 20+ identities; the
+third version candidate splits 0/34 — the corroboration burden candidates
+carry by design.  Crops again land inside the negative band (min 20 vs
+18), extending the crop-blindness conclusion to the balanced corpus.
+
+**Standing after the round**: discovery scanned 217,480 links (534 new
+observations, 0 failed), the work-graph pass corroborated 269 candidates,
+and the resolution fixpoint held — 0 would-accept, 0 would-bind across
+1,003 pending.  Full suite 1,554 green; whole-tree gates green.
