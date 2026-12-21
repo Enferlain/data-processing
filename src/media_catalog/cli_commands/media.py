@@ -139,6 +139,17 @@ def register(commands: argparse._SubParsersAction) -> None:
     download_fresh.add_argument("--max-total-bytes", type=int, default=2 * 1024**3)
     download_fresh.add_argument("--max-seconds", type=int, default=300)
     download_fresh.add_argument("--identity", type=int, action="append", metavar="IDENTITY_ID")
+    download_fresh.add_argument(
+        "--selection",
+        choices=("missing_work", "experiment"),
+        default="missing_work",
+        help=(
+            "missing_work (default): the normal harvest tiers;"
+            " experiment: pair-completing representations for the deferred"
+            " similarity experiments (cross-platform mirrors, corroborated"
+            " versions, sample variants of verified originals)"
+        ),
+    )
     download_fresh.add_argument("--include-known-md5", action="store_true")
     add_json(download_fresh)
 
@@ -310,6 +321,7 @@ def _execute_assets(arguments: argparse.Namespace) -> dict[str, object]:
                 max_seconds=arguments.max_seconds,
                 identity_ids=list(arguments.identity) if arguments.identity else None,
                 include_known_md5=bool(arguments.include_known_md5),
+                selection=str(arguments.selection),
             )
         return {
             "catalog": catalog_label,

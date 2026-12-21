@@ -690,6 +690,7 @@ def test_download_fresh_cli_dispatch(
         max_seconds,
         identity_ids=None,
         include_known_md5=False,
+        selection="missing_work",
     ) -> dict[str, object]:
         captured.update(
             platform=platform,
@@ -698,6 +699,7 @@ def test_download_fresh_cli_dispatch(
             max_seconds=max_seconds,
             identity_ids=identity_ids,
             include_known_md5=include_known_md5,
+            selection=selection,
         )
         return {
             "attempted": 0,
@@ -746,7 +748,31 @@ def test_download_fresh_cli_dispatch(
         "max_seconds": 60,
         "identity_ids": [2],
         "include_known_md5": True,
+        "selection": "missing_work",
     }
+    capsys.readouterr()
+    main(
+        [
+            "assets",
+            "download-fresh",
+            str(catalog),
+            "--media-root",
+            str(managed),
+            "--platform",
+            "danbooru",
+            "--max-items",
+            "5",
+            "--max-total-bytes",
+            "1000",
+            "--max-seconds",
+            "60",
+            "--selection",
+            "experiment",
+            "--json",
+        ]
+    )
+    capsys.readouterr()
+    assert captured["selection"] == "experiment"
     assert rendered["new_verified_md5s"] == 0
     assert rendered["new_work_components"] == 0
     assert "managed" in rendered["managed_root"]
@@ -1046,3 +1072,274 @@ def test_variant_key_shapes() -> None:
     )
     assert _variant_key(_row('{"variants": [{"role": "preview"}]}')) == "preview"
     assert _variant_key(_row('{"other": true}')) == "primary"
+
+
+def _seed_sankaku_verified_post(connection, post_id: int, payload: bytes) -> None:
+    """A SANKAKU-platform post whose occurrence is file-verified — the
+    cross-platform side of a component (seeds the other platform without
+    the danbooru-hardcoded helper)."""
+    platform_id = int(
+        connection.execute(
+            "SELECT platform_id FROM platforms WHERE platform_key = 'sankaku'"
+        ).fetchone()[0]
+    )
+    url = f"https://s.sankakucomplex.com/data/{post_id}.png"
+    connection.execute(
+        """INSERT INTO posts (post_id, platform_id, native_post_id, first_seen_at,
+                              last_seen_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (post_id, platform_id, str(post_id), NOW, NOW),
+    )
+    connection.execute(
+        """INSERT INTO media_occurrences (
+               media_occurrence_id, post_id, source_key, media_index, media_type,
+               remote_url, mime_type, width, height, declared_md5, declared_file_size,
+               variants_json, availability, observed_at
+           ) VALUES (?, ?, ?, 0, 'image/png', ?, 'image/png', 4, 3, ?, ?, ?,
+                     'available', ?)""",
+        (
+            post_id,
+            post_id,
+            f"{post_id}:p0",
+            url,
+            _md5(payload),
+            len(payload),
+            json.dumps({"variants": [{"role": "original", "url": url}]}),
+            NOW,
+        ),
+    )
+    _seed_verified_occurrence(connection, post_id, _md5(payload))
+
+
+def _label_same(connection, post_a: int, post_b: int) -> None:
+    """A reviewed operator same label joining two posts into one work
+    component (the reviewed-equivalence evidence)."""
+    connection.execute(
+        """INSERT INTO pair_labels (post_a_id, post_b_id, queue_signal, verdict,
+                                    relation_note, labeled_at)
+           VALUES (?, ?, 'test', 'same', 'seeded', ?)""",
+        (post_a, post_b, NOW),
+    )
+
+
+def test_experiment_selection_completes_cross_platform_pairs(tmp_path: Path) -> None:
+    """Tier 1 (change extend-matching-spike-corpus): an unverified post
+    whose work component holds a file-verified member on ANOTHER platform
+    is selected first — acquiring it completes a real-world cross-platform
+    pair for the experiment corpus (a re-encode mirror, bound by a
+    reviewed label, NOT byte-identical)."""
+    events: list[str] = []
+    original, mirror = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            # The danbooru mirror: unverified, different bytes (a re-encode).
+            _seed_post(connection, 3, "300", "https://cdn.donmai.us/300.png", mirror)
+            # The verified sankaku side of the same work.
+            _seed_sankaku_verified_post(connection, 4, original)
+            _label_same(connection, 3, 4)
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/300.png": mirror}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+                selection="experiment",
+            )
+        assert result["selection"]["experiment_cross_platform"] == 1
+        assert result["selection"]["experiment_corroborated_version"] == 0
+        assert result["selection"]["experiment_sample_variant"] == 0
+        assert result["experiment_tiers_attempted"] == {
+            "cross_platform": 1,
+            "corroborated_version": 0,
+            "sample_variant": 0,
+        }
+        assert events == ["refresh:300", "download:/300.png"]
+        assert result["downloaded"] == 1
+        # The completed pair: both sides of the component now file-verified,
+        # on two platforms, with differing bytes.
+        verified_platforms = {
+            str(row[0])
+            for row in database.connection.execute(
+                """SELECT DISTINCT pl.platform_key
+                     FROM posts p
+                     JOIN platforms pl ON pl.platform_id = p.platform_id
+                     JOIN media_occurrences mo ON mo.post_id = p.post_id
+                     JOIN occurrence_assets oa
+                       ON oa.media_occurrence_id = mo.media_occurrence_id
+                     JOIN assets a ON a.asset_id = oa.asset_id
+                    WHERE p.post_id IN (3, 4) AND a.verified_md5 IS NOT NULL"""
+            )
+        }
+        assert verified_platforms == {"danbooru", "sankaku"}
+
+
+def test_experiment_selection_completes_corroborated_versions(tmp_path: Path) -> None:
+    """Tier 2: an unverified post whose component is bound by a reviewed
+    equivalence label and holds a file-verified member on the SAME
+    platform (a same-platform version pair, not a cross-platform one)."""
+    events: list[str] = []
+    page_one, page_two = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 1, "100", "https://cdn.donmai.us/100.png", page_one)
+            _seed_verified_occurrence(connection, 1, _md5(page_one))
+            _seed_post(connection, 2, "200", "https://cdn.donmai.us/200.png", page_two)
+            _label_same(connection, 1, 2)
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/200.png": page_two}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+                selection="experiment",
+            )
+        assert result["selection"]["experiment_cross_platform"] == 0
+        assert result["selection"]["experiment_corroborated_version"] == 1
+        assert result["experiment_tiers_attempted"]["corroborated_version"] == 1
+        assert events == ["refresh:200", "download:/200.png"]
+        assert result["downloaded"] == 1
+
+
+def test_experiment_selection_targets_sample_variants(tmp_path: Path) -> None:
+    """Tier 3: a post whose original bytes are file-verified and whose
+    occurrence exposes a provider sample is acquired AT THE SAMPLE
+    variant — the original is never re-downloaded — completing a
+    provider-scale pair.  Once satisfied, the post leaves the tier."""
+    events: list[str] = []
+    original, sample = _png((10, 20, 30)), _png((15, 25, 35))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 5, "500", "https://cdn.donmai.us/500.png", original)
+            _seed_verified_occurrence(connection, 5, _md5(original))
+            connection.execute(
+                """UPDATE media_occurrences
+                      SET variants_json = ?
+                    WHERE media_occurrence_id = 5""",
+                (
+                    json.dumps(
+                        {
+                            "variants": [
+                                {"role": "original", "url": "https://cdn.donmai.us/500.png"},
+                                {"role": "sample", "url": "https://cdn.donmai.us/500s.png"},
+                            ]
+                        }
+                    ),
+                ),
+            )
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/500s.png": sample}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+                selection="experiment",
+            )
+        assert result["selection"]["experiment_sample_variant"] == 1
+        assert result["experiment_tiers_attempted"]["sample_variant"] == 1
+        # The SAMPLE was downloaded; the original never re-fetched.
+        assert events == ["refresh:500", "download:/500s.png"]
+        assert "download:/500.png" not in events
+        assert result["downloaded"] == 1
+
+        # A satisfied sample acquisition completes the pair: the next
+        # experiment run advances without re-spending it.
+        events.clear()
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/500s.png": sample}, events))
+        ) as client:
+            again = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+                selection="experiment",
+            )
+        assert again["selection"]["experiment_sample_variant"] == 0
+        assert again["attempted"] == 0
+        assert events == []
+
+
+def test_experiment_mode_leaves_the_normal_harvest_untouched(tmp_path: Path) -> None:
+    """The default mode is exactly the normal missing-work harvest: the
+    selection block carries the normal tier keys and no experiment keys,
+    and a cross-platform mirror post is not counted in any experiment tier."""
+    events: list[str] = []
+    original, mirror = _png((10, 20, 30)), _png((40, 50, 60))
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
+        with database.transaction():
+            connection = database.connection
+            _seed_post(connection, 3, "300", "https://cdn.donmai.us/300.png", mirror)
+            _seed_sankaku_verified_post(connection, 4, original)
+            _label_same(connection, 3, 4)
+        with httpx.Client(
+            transport=httpx.MockTransport(_handler({"/300.png": mirror}, events))
+        ) as client:
+            result = acquire_fresh(
+                database,
+                FakeSync(events),
+                AcquisitionService(database, HTTPTransferEngine(client), managed),
+                "danbooru",
+                max_items=10,
+                max_total_bytes=100_000,
+                max_seconds=300,
+            )
+        assert "uncovered_tier" in result["selection"]
+        assert "covered_tier" in result["selection"]
+        assert "experiment_cross_platform" not in result["selection"]
+        assert result["experiment_tiers_attempted"] == {
+            "cross_platform": 0,
+            "corroborated_version": 0,
+            "sample_variant": 0,
+        }
+        # The normal harvest still covers the post (a covered-tier
+        # representation of the label-bound component).
+        assert result["downloaded"] == 1
+
+
+def test_unknown_selection_mode_fails_closed(tmp_path: Path) -> None:
+    events: list[str] = []
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    with (
+        CatalogDatabase(tmp_path / "catalog.sqlite3") as database,
+        pytest.raises(ValueError, match="unknown selection mode"),
+    ):
+        acquire_fresh(
+            database,
+            FakeSync(events),
+            AcquisitionService(database, HTTPTransferEngine(httpx.Client()), managed),
+            "danbooru",
+            max_items=1,
+            max_total_bytes=100_000,
+            max_seconds=300,
+            selection="everything",
+        )

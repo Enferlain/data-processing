@@ -20,6 +20,16 @@ verified are skipped without spending a refresh request; one dead item
 never stops the batch; item, byte, and time budgets stop the operation
 between items.
 
+An explicit experiment selection mode (``selection="experiment"``, change
+``extend-matching-spike-corpus``) runs the same loop over a different,
+offline derivation: posts whose acquisition would COMPLETE a
+similarity-experiment pair class — cross-platform mirrors (unverified posts
+whose component holds a file-verified member on another platform),
+corroborated versions (components bound by reviewed equivalence evidence),
+and provider-scale pairs (sample variants of file-verified originals).  The
+normal harvest is untouched when the mode is not requested; the completed
+pairs are CANDIDATE material for the deferred experiments, never verdicts.
+
 The summary reports files, hashes, and works separately: downloaded
 occurrence counts, ``new_verified_md5s`` (distinct MD5 values newly
 file-verified by this operation), and ``new_work_components`` (distinct
@@ -41,7 +51,11 @@ from media_catalog.acquisition.service import AcquisitionService
 from media_catalog.adapters import AdapterOperation
 from media_catalog.records import AcquisitionLimits
 from media_catalog.remote_sync import SyncLimits
-from media_catalog.work_graph import WorkComponentIndex
+from media_catalog.work_graph import (
+    LABEL_BINDING,
+    RELATIONSHIP_BINDING,
+    WorkComponentIndex,
+)
 
 #: One post's refresh: two requests, one page, forty records, thirty seconds
 #: (the budgets the content pilot used per item).
@@ -103,6 +117,7 @@ def acquire_fresh(
     max_seconds: int,
     identity_ids: list[int] | None = None,
     include_known_md5: bool = False,
+    selection: str = "missing_work",
     monotonic: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Interleave per-post refresh with immediate download for one platform.
@@ -112,6 +127,9 @@ def acquire_fresh(
     floors and credentials never drift from the metadata commands).
     Selection is offline and deliberate (see module docstring); ``identity_ids``
     restricts the harvest to confirmed identities' members' posts.
+    ``selection`` picks the mode: ``"missing_work"`` (the normal harvest,
+    default) or ``"experiment"`` (pair-completing representations — see
+    ``_select_experiment_posts``).
     """
 
     if max_items <= 0:
@@ -120,35 +138,52 @@ def acquire_fresh(
         raise ValueError("max total bytes must be positive")
     if max_seconds <= 0:
         raise ValueError("max seconds must be positive")
+    if selection not in ("missing_work", "experiment"):
+        raise ValueError(f"unknown selection mode: {selection!r}")
 
     connection = database.connection
     known_md5s = _verified_md5s(connection)
     verified_posts = _verified_posts(connection)
     dead_occurrences = _permanently_dead_occurrences(connection)
-    selection = _select_posts(
-        connection,
-        platform,
-        identity_ids,
-        known_md5s,
-        verified_posts,
-        include_known_md5,
-        dead_occurrences,
-    )
-
+    if selection == "experiment":
+        selected = _select_experiment_posts(connection, platform, identity_ids, dead_occurrences)
+        selection_block = {
+            "experiment_cross_platform": selected["tiers"]["cross_platform"],
+            "experiment_corroborated_version": selected["tiers"]["corroborated_version"],
+            "experiment_sample_variant": selected["tiers"]["sample_variant"],
+            "out_of_scope": selected["out_of_scope"],
+            "permanently_dead_skipped": selected["permanently_dead_skipped"],
+        }
+    else:
+        selected = _select_posts(
+            connection,
+            platform,
+            identity_ids,
+            known_md5s,
+            verified_posts,
+            include_known_md5,
+            dead_occurrences,
+        )
+        selection_block = {
+            "uncovered_tier": selected["uncovered_tier"],
+            "covered_tier": selected["covered_tier"],
+            "out_of_scope": selected["out_of_scope"],
+            "permanently_dead_skipped": selected["permanently_dead_skipped"],
+        }
     results: dict[str, Any] = {
         "platform": platform,
         "attempted": 0,
         "downloaded": 0,
         "failed": 0,
         "skipped": 0,
-        "known_identical_skipped": selection["known_identical_skipped"],
+        "known_identical_skipped": selected["known_identical_skipped"],
         "received_bytes": 0,
         "stopped_reason": "items",
-        "selection": {
-            "uncovered_tier": selection["uncovered_tier"],
-            "covered_tier": selection["covered_tier"],
-            "out_of_scope": selection["out_of_scope"],
-            "permanently_dead_skipped": selection["permanently_dead_skipped"],
+        "selection": selection_block,
+        "experiment_tiers_attempted": {
+            "cross_platform": 0,
+            "corroborated_version": 0,
+            "sample_variant": 0,
         },
         "downloaded_occurrence_ids": [],
         "downloaded_post_ids": [],
@@ -158,7 +193,7 @@ def acquire_fresh(
     bytes_remaining = max_total_bytes
     running_known = set(known_md5s)
 
-    for post_row in selection["posts"]:
+    for post_row in selected["posts"]:
         if results["attempted"] >= max_items:
             break
         if results["received_bytes"] >= max_total_bytes:
@@ -169,18 +204,34 @@ def acquire_fresh(
             break
 
         post_id = int(post_row["post_id"])
+        sample_tier = post_row.get("experiment_tier") == "sample_variant"
         # Prior-completion skip: a post completed between selection and
-        # processing is skipped without spending a refresh request.
-        occurrences = _live_occurrences(connection, post_id, dead_occurrences)
+        # processing is skipped without spending a refresh request.  The
+        # sample tier targets variant completions of ALREADY-verified
+        # occurrences, so its occurrence query is the sample-eligible one.
+        occurrences = (
+            _sample_eligible_occurrences(connection, post_id, platform, dead_occurrences)
+            if sample_tier
+            else _live_occurrences(connection, post_id, dead_occurrences)
+        )
         if not occurrences:
             results["skipped"] += 1
             continue
-        occurrence = _pick_occurrence(occurrences, running_known, include_known_md5)
+        occurrence = (
+            occurrences[0]
+            if sample_tier
+            else _pick_occurrence(occurrences, running_known, include_known_md5)
+        )
         if occurrence is None:
             results["known_identical_skipped"] += 1
             continue
 
         results["attempted"] += 1
+        experiment_tier = post_row.get("experiment_tier")
+        if experiment_tier is not None:
+            results["experiment_tiers_attempted"][experiment_tier] = (
+                results["experiment_tiers_attempted"].get(experiment_tier, 0) + 1
+            )
         native_post_id = str(post_row["native_post_id"])
         try:
             refreshed = sync.synchronize(
@@ -190,8 +241,16 @@ def acquire_fresh(
                 results["failed"] += 1
                 continue
             # Fresh metadata may carry new declared MD5s or new occurrences.
-            occurrences = _live_occurrences(connection, post_id, dead_occurrences)
-            occurrence = _pick_occurrence(occurrences, running_known, include_known_md5)
+            occurrences = (
+                _sample_eligible_occurrences(connection, post_id, platform, dead_occurrences)
+                if sample_tier
+                else _live_occurrences(connection, post_id, dead_occurrences)
+            )
+            occurrence = (
+                occurrences[0]
+                if sample_tier
+                else _pick_occurrence(occurrences, running_known, include_known_md5)
+            )
             if occurrence is None:
                 results["skipped"] += 1
                 continue
@@ -199,7 +258,14 @@ def acquire_fresh(
 
             preview = plan_acquisition(
                 database,
-                [AcquisitionSelection(occurrence_id, _variant_key(occurrence))],
+                # The sample tier names its variant explicitly — the
+                # original is already file-verified and must not be
+                # re-downloaded.
+                [
+                    AcquisitionSelection(
+                        occurrence_id, "sample" if sample_tier else _variant_key(occurrence)
+                    )
+                ],
                 max_items=1,
             )
             summary = downloader.execute(
@@ -468,6 +534,220 @@ def _live_occurrences(
         for row in connection.execute(_UNVERIFIED_IMAGE_OCCURRENCES, (post_id,)).fetchall()
         if int(row["media_occurrence_id"]) not in dead_occurrences
     ]
+
+
+_SAMPLE_ELIGIBLE_OCCURRENCES = f"""SELECT mo.media_occurrence_id, mo.declared_md5,
+       mo.variants_json
+  FROM media_occurrences mo
+  JOIN posts p ON p.post_id = mo.post_id
+  JOIN platforms pl ON pl.platform_id = p.platform_id
+ WHERE p.post_id = ?
+   AND pl.platform_key = ?
+   AND mo.availability = 'available'
+   AND {_IMAGE_MEDIA_SQL}
+   AND EXISTS (SELECT 1 FROM occurrence_assets oa
+                JOIN assets a ON a.asset_id = oa.asset_id
+               WHERE oa.media_occurrence_id = mo.media_occurrence_id
+                 AND a.verified_md5 IS NOT NULL)
+ ORDER BY mo.media_occurrence_id"""
+
+
+def _sample_variant_url(variants_json: Any) -> str | None:
+    """The occurrence's sample-variant URL, or None when the provider offers
+    no sample bytes (mirrors the planner's variant resolution: a role
+    entry with no URL means the variant is not offered)."""
+
+    if not variants_json:
+        return None
+    try:
+        parsed = json.loads(variants_json)
+    except (TypeError, ValueError):
+        return None
+    variants = parsed.get("variants") if isinstance(parsed, dict) else None
+    if not isinstance(variants, list):
+        return None
+    for entry in variants:
+        if not isinstance(entry, dict) or entry.get("role") != "sample":
+            continue
+        url = entry.get("url")
+        if isinstance(url, str) and url:
+            return url
+    return None
+
+
+def _sample_eligible_occurrences(
+    connection: sqlite3.Connection,
+    post_id: int,
+    platform: str,
+    dead_occurrences: set[int],
+) -> list[sqlite3.Row]:
+    """The post's provider-scale pair targets: occurrences whose original
+    bytes are file-verified, that expose a sample variant the provider
+    actually serves, and whose sample acquisition has not completed — the
+    original is never re-downloaded, and terminal-failure cooldowns apply
+    at the occurrence level like the normal harvest."""
+
+    eligible: list[sqlite3.Row] = []
+    for row in connection.execute(_SAMPLE_ELIGIBLE_OCCURRENCES, (post_id, platform)).fetchall():
+        occurrence_id = int(row["media_occurrence_id"])
+        if occurrence_id in dead_occurrences:
+            continue
+        if _sample_variant_url(row["variants_json"]) is None:
+            continue
+        satisfied = connection.execute(
+            """SELECT 1
+                 FROM media_acquisition_plan_items api
+                 JOIN media_acquisition_run_items ari
+                   ON ari.acquisition_plan_item_id = api.acquisition_plan_item_id
+                WHERE api.media_occurrence_id = ? AND api.variant_key = 'sample'
+                  AND ari.state IN ('complete', 'satisfied')
+                LIMIT 1""",
+            (occurrence_id,),
+        ).fetchone()
+        if satisfied is not None:
+            continue
+        eligible.append(row)
+    return eligible
+
+
+def _select_experiment_posts(
+    connection: sqlite3.Connection,
+    platform: str,
+    identity_ids: list[int] | None,
+    dead_occurrences: set[int],
+) -> dict[str, Any]:
+    """Offline experiment selection: posts whose acquisition would COMPLETE
+    a similarity-experiment pair class (change extend-matching-spike-corpus).
+
+    Three deterministic tiers, in order: cross-platform mirrors (unverified
+    posts whose component holds a file-verified member post on another
+    platform), corroborated versions (unverified posts whose component is
+    bound by reviewed equivalence evidence — an operator label or a retained
+    relationship — and holds a file-verified member anywhere), and
+    provider-scale pairs (posts with a file-verified original whose sample
+    variant has no completed acquisition).  A post lands in the first tier
+    it matches, never two.  Identity scope and terminal-failure cooldowns
+    apply exactly as in the normal harvest; posts that complete no pair
+    class stay for the normal missing-work harvest.  No provider request is
+    issued."""
+
+    scope = _identity_member_posts(connection, identity_ids) if identity_ids else None
+    index = WorkComponentIndex(connection)
+    verified_posts = _verified_posts(connection)
+    platform_of_post = {
+        int(row[0]): str(row[1])
+        for row in connection.execute(
+            """SELECT p.post_id, pl.platform_key
+                 FROM posts p JOIN platforms pl ON pl.platform_id = p.platform_id"""
+        )
+    }
+    out_of_scope = 0
+    dead_skipped = 0
+    tier_posts: dict[str, list[dict[str, Any]]] = {
+        "cross_platform": [],
+        "corroborated_version": [],
+        "sample_variant": [],
+    }
+
+    # Tiers 1-2: unverified posts (the same base population the normal
+    # harvest selects from), tiered by the pairing their completion creates.
+    rows = connection.execute(
+        f"""SELECT p.post_id, p.native_post_id, mo.media_occurrence_id
+              FROM posts p
+              JOIN platforms pl ON pl.platform_id = p.platform_id
+              JOIN media_occurrences mo ON mo.post_id = p.post_id
+             WHERE pl.platform_key = ?
+               AND mo.remote_url IS NOT NULL
+               AND {_IMAGE_MEDIA_SQL}
+               AND NOT EXISTS (SELECT 1 FROM occurrence_assets oa
+                                JOIN assets a ON a.asset_id = oa.asset_id
+                               WHERE oa.media_occurrence_id = mo.media_occurrence_id)
+             ORDER BY p.post_id, mo.media_occurrence_id""",
+        (platform,),
+    ).fetchall()
+    occurrences_by_post: dict[int, list[sqlite3.Row]] = {}
+    for row in rows:
+        occurrences_by_post.setdefault(int(row["post_id"]), []).append(row)
+    for post_id in sorted(occurrences_by_post):
+        post_rows = occurrences_by_post[post_id]
+        if scope is not None and post_id not in scope:
+            out_of_scope += 1
+            continue
+        live_rows = [
+            row for row in post_rows if int(row["media_occurrence_id"]) not in dead_occurrences
+        ]
+        dead_skipped += len(post_rows) - len(live_rows)
+        if not live_rows:
+            continue
+        component = index.component_for_post(post_id)
+        if component is None:
+            continue
+        verified_members = [m for m in index.posts_of(component.key) if m in verified_posts]
+        if not verified_members:
+            continue
+        first = live_rows[0]
+        if any(platform_of_post.get(m) != platform for m in verified_members):
+            tier_posts["cross_platform"].append(
+                {
+                    "post_id": post_id,
+                    "native_post_id": first["native_post_id"],
+                    "experiment_tier": "cross_platform",
+                }
+            )
+        elif {LABEL_BINDING, RELATIONSHIP_BINDING} & set(component.bindings):
+            tier_posts["corroborated_version"].append(
+                {
+                    "post_id": post_id,
+                    "native_post_id": first["native_post_id"],
+                    "experiment_tier": "corroborated_version",
+                }
+            )
+
+    # Tier 3: sample variants of file-verified originals — posts the first
+    # two tiers did not claim.
+    claimed = {post["post_id"] for tier in tier_posts.values() for post in tier}
+    for row in connection.execute(
+        f"""SELECT DISTINCT p.post_id, p.native_post_id
+              FROM posts p
+              JOIN platforms pl ON pl.platform_id = p.platform_id
+              JOIN media_occurrences mo ON mo.post_id = p.post_id
+             WHERE pl.platform_key = ?
+               AND mo.availability = 'available'
+               AND {_IMAGE_MEDIA_SQL}
+               AND mo.variants_json LIKE '%"sample"%'
+               AND EXISTS (SELECT 1 FROM occurrence_assets oa
+                            JOIN assets a ON a.asset_id = oa.asset_id
+                           WHERE oa.media_occurrence_id = mo.media_occurrence_id
+                             AND a.verified_md5 IS NOT NULL)
+             ORDER BY p.post_id""",
+        (platform,),
+    ).fetchall():
+        post_id = int(row["post_id"])
+        if post_id in claimed:
+            continue
+        if scope is not None and post_id not in scope:
+            out_of_scope += 1
+            continue
+        if not _sample_eligible_occurrences(connection, post_id, platform, dead_occurrences):
+            continue
+        tier_posts["sample_variant"].append(
+            {
+                "post_id": post_id,
+                "native_post_id": row["native_post_id"],
+                "experiment_tier": "sample_variant",
+            }
+        )
+
+    posts: list[dict[str, Any]] = []
+    for tier in ("cross_platform", "corroborated_version", "sample_variant"):
+        posts.extend(tier_posts[tier])
+    return {
+        "posts": posts,
+        "tiers": {tier: len(entries) for tier, entries in tier_posts.items()},
+        "out_of_scope": out_of_scope,
+        "permanently_dead_skipped": dead_skipped,
+        "known_identical_skipped": 0,
+    }
 
 
 def _verified_md5s(connection: sqlite3.Connection) -> set[str]:
