@@ -13,6 +13,22 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-21]
+
+### Added
+
+- **Experiment-oriented acquisition selection (`download-fresh --selection experiment`)** — the interleaved harvest gains an explicit mode that completes similarity-experiment pair classes in three deterministic tiers: cross-platform mirrors (unverified posts whose work component holds a file-verified member on another platform), corroborated versions (components bound by reviewed equivalence evidence), and provider-scale pairs (sample variants of file-verified originals — the sample is named explicitly, the original never re-downloaded, satisfied samples leave the tier). Identity scope, terminal-failure cooldowns, and item/byte/time budgets apply exactly as to the normal harvest; the normal harvest is untouched when the mode is not requested; the run reports each tier's selected and attempted counts.
+- **Offline catalog-fed corpus manifest for the matching-spike harness (`scripts/matching-spike/corpus_manifest.py`)** — the same manifest schema `measure.py` consumes, built entirely offline from retained catalog facts: fixture bytes are CAS copies of file-verified assets (recorded SHA-256 checked at copy time, no network), synthetic transforms derive from those originals through a shared transforms module (extracted from `fetch.py`, one implementation), and only pair-participating assets become fixtures. Every pair carries its binding evidence, a 60-pair per-identity cap for artist-diverse hard negatives, and a seeded work-level calibration/evaluation split; `measure.py --split` sweeps one set. First live measurement: 878 fixtures, 810 pairs — balanced hard-negative band phash@8 18/30/42 across 20+ identities, crops again inside the negative band, the two version candidates split 0/34 (the corroboration burden candidates carry).
+
+### Changed
+
+- **The corpus report is candidate generation, never ground truth (operator feedback)** — every derived pair now names its `binding_evidence` (byte identity for shared-hash copies; the component's binding kinds for cross-platform/version candidates), the negative-pool category is renamed `identity_negative_candidate_pools`, and the report asserts no equivalence or true-negative verdicts: distinct components are hard-negative candidates and distinct hashes are version candidates, each pending review corroboration.
+
+### Fixed
+
+- **Timeline post budgets count newly ingested posts only** — repeated calls with a post budget below the page size never advanced through the interrupted page: every processed row consumed budget, including idempotent re-covers of already-materialized rows, so each resumed call re-processed the same first row. The budget now decrements only on newly inserted posts (operator integration check; regression walks a three-row page with four `max_posts=1` calls, one new post each, to the timeline's end).
+- **Transform temporary files keep their image suffix (`X.part.png`, not `X.png.part`)** — PIL infers the save format from the extension and `.part` is not a format, so every extension-inferred synthetic transform failed on the temp-suffixed path; only explicit-format webp derived. The October fetch fixtures predate the temporary dance and re-runs skipped them, which is why the breakage stayed invisible until the corpus builder's fresh derives hit it.
+
 ## [2026-12-20]
 
 ### Added
