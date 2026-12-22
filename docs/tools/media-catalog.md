@@ -609,7 +609,7 @@ verified hashes). Planning is offline and reports every considered (source, meth
 provider lookups run only with `--live`, through the same bounded candidate-lookup machinery.
 Registered local search indexes sit between them: offline `index`-kind targets ordered before
 providers, with snapshot-scoped freshness and hits that bridge to normal fetches — see
-[Local search indexes](local-search-indexes.md).
+[Local search indexes](../guides/local-search-indexes.md).
 
 ```bash
 uv run catalog discover catalog-output/catalog.sqlite3 --url https://e926.net/posts/6823045

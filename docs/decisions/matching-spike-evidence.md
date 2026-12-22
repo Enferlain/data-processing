@@ -4,7 +4,7 @@ Status: extended (2026-10-21; first pass complete 2026-10-05)
 Beads: `data-processing-8nj` (first pass), `data-processing-qi7` (extension; GitHub issue #5)
 
 This document answers the catalog plan's "pHash thresholds" research spike row
-([cross-platform-media-catalog.md §18](cross-platform-media-catalog.md): distance
+([cross-platform-media-catalog.md §18](../plans/cross-platform-media-catalog.md): distance
 distribution, candidate threshold, documented false-positive set) with measurements
 over real fixture bytes. It reports aggregates and method only — no URLs, post,
 tweet, or media identifiers. **No metric or threshold here establishes identity,
@@ -135,7 +135,7 @@ positives.
   and until then, crops are reachable only through provider labels and exact bytes.
   Update 2026-10-24: the established library's segmentation-based crop-resistant hash
   does **not** separate crops on this corpus at any probed parameterization — see the
-  [crop-resistant evaluation](matching-crop-resistant-evaluation.md); feature-based
+  [crop-resistant evaluation](../archive/matching-crop-resistant-evaluation.md); feature-based
   (opencv-class) methods remain the untested candidate.
 - **Overlays and censorship are mild for phash.** Text overlays and black
   censor bars land at 4–10 — inside the existing positive band. dhash@8 is
@@ -180,7 +180,7 @@ positives.
   reposts, partial-screen reposts, real censor variants) may differ in kind;
   curated real-world pairs remain unfetched.
 - Crop-resistant (segmentation-based) hashing is now evaluated — negatively; see the
-  [crop-resistant evaluation](matching-crop-resistant-evaluation.md). Feature-based
+  [crop-resistant evaluation](../archive/matching-crop-resistant-evaluation.md). Feature-based
   (ORB/keypoint) methods remain unevaluated: they need an opencv-class dependency the
   research environment does not carry — a maintainer dependency decision.
 - No animated/video frame-derived class exists yet.

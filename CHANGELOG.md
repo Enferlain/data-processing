@@ -23,6 +23,10 @@ Rules:
 
 - **Dead `__init__` re-exports (105 names across 16 package inits)** — AST-verified zero importers via each package path; the `records` vocabulary surface is kept in full (its 175-name vocabulary and 51 record families are stability-pinned by `test_persistence_compatibility`), and `_variant_map`, a private one-caller compatibility alias in `acquisition/planning.py`, is inlined.
 
+### Fixed
+
+- **Documentation consistency follow-up to the reorganization pass (operator review)** — the architecture map and package map now link every subsystem README directly (18 + package map + tests/scripts); an internal link check (one-off) verified all current documentation references resolve and fixed the stale ones left by the moves (the archived plan-doc pointer, the pre-move `corpus.py` path in the automated-resolution plan, and cross-directory links among plans, decisions, and archive docs); the persistence README's dependency statement now names the shared scorer (`evidence.py`'s rescore step) and the discovery/candidate_lookup/resolution dependency lists name their shared-ledger use; and the read helper's O(database-size) in-memory copy per open is recorded as a known limitation in both `reads.py` and the persistence README for the capability audit to assess. Archived investigation notes keep their references to past/external states verbatim by policy.
+
 ## [2026-12-21]
 
 ### Added

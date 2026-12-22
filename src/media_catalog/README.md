@@ -3,8 +3,8 @@
 The platform-neutral local media catalog: a provenance-preserving SQLite evidence layer
 (raw observations, declared provider facts, locally verified facts, review history) with
 every consumer view a projection with a stated policy. See
-[docs/architecture.md](../../../docs/architecture.md) for the full map and
-[the domain plan](../../../docs/plans/cross-platform-media-catalog.md) for the design.
+[docs/architecture.md](../../docs/architecture.md) for the full map and
+[the domain plan](../../docs/plans/cross-platform-media-catalog.md) for the design.
 
 ## Package layout
 
@@ -24,12 +24,12 @@ is a subpackage with its own README:
 | `tombstone.py` | operator error-tombstones with reasons instead of deletion |
 | `output.py` | CLI output rendering, path redaction, bounded errors (used by CLI and non-CLI code) |
 | `cli.py` | console-script entry: parser build from `cli_commands.FAMILIES`, rendering, exit codes |
-| `records/` `persistence/` `storage/` `migrations/` | kernel layer: vocabulary, write path, CAS, schema |
-| `adapters/` `remote_sync/` `search_index/` | provider layer: bounded adapters, sync/index |
-| `imports/` `seeding/` `relationships/` | intake layer: imports, seeds, typed relationships |
-| `discovery/` `candidate_lookup/` `resolution/` `labeling/` | identity layer: candidates, bounded lookup, rule policy, review |
-| `acquisition/` `library/` `projections/` | consumption layer: verified downloads, expansion, reports/exports |
-| `cli_commands/` | the CLI surface |
+| [records/](records/README.md) [persistence/](persistence/README.md) [storage/](storage/README.md) [migrations/](migrations/README.md) | kernel layer: vocabulary, write path, CAS, schema |
+| [adapters/](adapters/README.md) [remote_sync/](remote_sync/README.md) [search_index/](search_index/README.md) | provider layer: bounded adapters, sync/index |
+| [imports/](imports/README.md) [seeding/](seeding/README.md) [relationships/](relationships/README.md) | intake layer: imports, seeds, typed relationships |
+| [discovery/](discovery/README.md) [candidate_lookup/](candidate_lookup/README.md) [resolution/](resolution/README.md) [labeling/](labeling/README.md) | identity layer: candidates, bounded lookup, rule policy, review |
+| [acquisition/](acquisition/README.md) [library/](library/README.md) [projections/](projections/README.md) | consumption layer: verified downloads, expansion, reports/exports |
+| [cli_commands/](cli_commands/README.md) | the CLI surface |
 
 ## Layering and import rules
 
@@ -44,7 +44,7 @@ imports; import-time is acyclic):
   projections, remote_sync, acquisition) — orchestrating peers; return edges are lazy.
 
 Keep lazy-import placement intact when moving code (see the DependencyMapper audit in
-`docs/plans/repository-reorganization.md`).
+`docs/archive/repository-reorganization.md`).
 
 ## External boundary
 

@@ -105,7 +105,7 @@ break the `test_review_queue` cross-imports and the ~20 fixture-path expressions
   fixture definitions + 5 `_catalog()` functions), migration-rewind builders (9),
   `_png` bytes (10), `_seed_post` (9 divergent signatures preserved where contracts differ),
   mock-transport factories (16). The de-facto shared helpers inside `test_review_queue.py`
-  move there; the 3 cross-importing test files are migrated to import from `tests/support`.
+  move there; the 3 cross-importing test files are migrated to import from `tests/support.py`.
 - `tests/README.md`: how to run focused per-subsystem suites, the complete suite, and the
   live-test gating (env vars, no markers; live tests self-skip).
 - Fixture tree unchanged (per-provider prefix organization is confirmed adequate).
@@ -142,7 +142,7 @@ claims fixed in the same pass: `README.md` "projection surfaces do not exist yet
 changes and 20+ capabilities newer; refresh current-state, capability count, workflow list),
 `provenance-kernel.md` "implementation pending" status line, a superseded-note on
 `automated-resolution.md`'s 2026-12-13 audit numbers (migration 0054 added the provenance
-columns), and archive-header on `docs/plans/priority.md` (delivered backlog; unindexed
+columns), and archive-header on `docs/archive/priority.md` (delivered backlog; unindexed
 roadmap superseded by ROADMAP.md).
 
 ## 6. Subsystem READMEs

@@ -4,7 +4,7 @@ Status: complete (2026-10-05) · Bead: `data-processing-a3t`
 
 Purpose: establish, per hosted source, **everything the source exposes** versus what this
 repo retains and normalizes today, ordered by what each field unlocks for the
-[raw capability requirements](raw_requirements.md): cross-database item matching (recorded
+[raw capability requirements](../plans/raw_requirements.md): cross-database item matching (recorded
 and non-recorded), hash-based matching, item relationships, and eventually tested
 similarity. Sources of external knowledge: gallery-dl and Grabber under
 `D:\Projects\Projects\image-downloaders` (mined 2026-10-05; distilled below).

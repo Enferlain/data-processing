@@ -33,7 +33,8 @@ provenance (migration 0054: `decision_provenance` with author/policy_version/rul
 ## Dependencies
 
 `discovery/review` (decision service), root `lexical`/`scoring`/`work_graph`,
-`projections/handle_resolution` (corroboration), `persistence/support`.
+`projections/handle_resolution` (corroboration), `persistence/support`, and
+`persistence/evidence.py` (materialization writes through the shared ledger).
 
 ## Associated tests
 

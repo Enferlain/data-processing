@@ -1,7 +1,7 @@
 # Temporal semantics: what was known when
 
 Status: accepted direction (2026-10-21; OpenSpec change `add-as-of-semantics`)
-Related: [provenance kernel plan](provenance-kernel.md), [matching spike evidence](matching-spike-evidence.md),
+Related: [provenance kernel plan](../plans/provenance-kernel.md), [matching spike evidence](matching-spike-evidence.md),
 the [reprocessing contract](../../openspec/specs/remote-metadata-sync/spec.md), GitHub issue #7.
 
 The evidence layer retains append-only source reports, provenance-event revisions, immutable

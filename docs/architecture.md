@@ -1,8 +1,9 @@
 # Architecture map
 
 How the repository is organized, which subsystem owns what, and where to find things.
-Per-subsystem details live in each `src/media_catalog/*/README.md`; this document is the
-index and the layering contract between them.
+Per-subsystem details live in each subsystem's README (all 18 are linked from the layer
+list below, and from the package map); this document is the index and the layering
+contract between them.
 
 The system in one paragraph: a local-first, provenance-preserving catalog. A SQLite
 evidence layer retains every observation (raw provider responses, declared facts, locally
@@ -17,12 +18,12 @@ direction: [provenance kernel plan](plans/provenance-kernel.md), media-family de
 
 | Path | What it is |
 | --- | --- |
-| `src/media_catalog/` | The catalog implementation (see package map below and `src/media_catalog/README.md`) |
+| `src/media_catalog/` | The catalog implementation ([package map](../src/media_catalog/README.md)) |
 | `src/x_likes/` | Standalone X-archive importer (`x-likes` CLI); own storage, predates the catalog |
 | `src/xarchive/` | Vendored browser extension (pure JS, own tests); the catalog reads only its export JSON |
-| `tests/` | Flat suite, ~1700 tests, offline by default (`tests/README.md`) |
-| `scripts/` | Maintenance one-offs and research harnesses (`scripts/README.md`) |
-| `docs/` | Documentation by status: current plans, decisions, research, archive (`README.md`) |
+| `tests/` | Flat suite, ~1700 tests, offline by default ([README](../tests/README.md)) |
+| `scripts/` | Maintenance one-offs and research harnesses ([README](../scripts/README.md)) |
+| `docs/` | Documentation by status: current plans, decisions, research, archive ([index](README.md)) |
 | `openspec/` | Capability specs (34) and change proposals — the authoritative behavior contracts |
 | `catalog-output/` | The live catalog database and backups (gitignored operator data) |
 
@@ -31,25 +32,38 @@ direction: [provenance kernel plan](plans/provenance-kernel.md), media-family de
 ### Layers (bottom → top)
 
 1. **Kernel** — `database.py` (connections, migrations runner, snapshots),
-   `migrations/` (the schema, storage-enforced), `records/` (vocabulary + row
-   contracts), `persistence/` (all writes through the `CatalogWriter` facade; shared
-   read/evidence mechanics), `storage/` (CAS + verification + adoption), plus the
-   cross-cutting vocabulary modules `links.py`, `lexical.py`, `scoring.py`,
+   [`migrations`](../src/media_catalog/migrations/README.md) (the schema, storage-enforced),
+   [`records`](../src/media_catalog/records/README.md) (vocabulary + row contracts),
+   [`persistence`](../src/media_catalog/persistence/README.md) (all writes through the
+   `CatalogWriter` facade; shared read/evidence mechanics),
+   [`storage`](../src/media_catalog/storage/README.md) (CAS + verification + adoption),
+   plus the cross-cutting vocabulary modules `links.py`, `lexical.py`, `scoring.py`,
    `work_graph.py`.
-2. **Provider/intake** — `adapters/` (bounded per-provider transports, factory, doctor),
-   `remote_sync/` (bounded sync runs, budgets, request accounting, enrichment passes),
-   `search_index/` (local lookup-v1 indexes), `imports/` (idempotent source imports),
-   `seeding/` (non-recorded item entry).
-3. **Identity** — `discovery/` (link + offline candidate generation),
-   `candidate_lookup/` (bounded reverse lookup + crosscheck), `resolution/` (the
-   automated R1-R9 policy), `labeling/` (review queues, review UI, operator labels),
-   `relationships/` (typed work relationships).
-4. **Consumption** — `acquisition/` (verified downloads), `library/` (expansion +
-   portfolios), `projections/` (review queue, dossier, exports, temporal reports,
-   similarity corpus), `media_queries.py` (occurrence browsing).
-5. **CLI** — `cli_commands/` (families), `cli.py` (entry, exit codes), plus operator
-   tools `backup.py`, `tombstone.py`, `doctor` (in adapters), `corpus`/`temporal` (in
-   projections).
+2. **Provider/intake** — [`adapters`](../src/media_catalog/adapters/README.md) (bounded
+   per-provider transports, factory, doctor),
+   [`remote_sync`](../src/media_catalog/remote_sync/README.md) (bounded sync runs,
+   budgets, request accounting, enrichment passes),
+   [`search_index`](../src/media_catalog/search_index/README.md) (local lookup-v1
+   indexes), [`imports`](../src/media_catalog/imports/README.md) (idempotent source
+   imports), [`seeding`](../src/media_catalog/seeding/README.md) (non-recorded item
+   entry).
+3. **Identity** — [`discovery`](../src/media_catalog/discovery/README.md) (link +
+   offline candidate generation),
+   [`candidate_lookup`](../src/media_catalog/candidate_lookup/README.md) (bounded
+   reverse lookup + crosscheck),
+   [`resolution`](../src/media_catalog/resolution/README.md) (the automated R1-R9
+   policy), [`labeling`](../src/media_catalog/labeling/README.md) (review queues,
+   review UI, operator labels),
+   [`relationships`](../src/media_catalog/relationships/README.md) (typed work
+   relationships).
+4. **Consumption** — [`acquisition`](../src/media_catalog/acquisition/README.md)
+   (verified downloads), [`library`](../src/media_catalog/library/README.md) (expansion +
+   portfolios), [`projections`](../src/media_catalog/projections/README.md) (review
+   queue, dossier, exports, temporal reports, similarity corpus), `media_queries.py`
+   (occurrence browsing).
+5. **CLI** — [`cli_commands`](../src/media_catalog/cli_commands/README.md) (families),
+   `cli.py` (entry, exit codes), plus operator tools `backup.py`, `tombstone.py`,
+   `doctor` (in adapters), `corpus`/`temporal` (in projections).
 
 ### Where does X belong?
 

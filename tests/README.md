@@ -51,7 +51,7 @@ environment gate is set:
 Helpers with cross-file consumers live in `tests/support.py` (catalog
 construction on a `tmp_path`, the review-queue seed rows, x-enrichment claim
 seeds). Import them as `from support import ...` — pytest puts `tests/` on
-`sys.path` (prepend import mode; there is no `tests/__init__.py`).
+`sys.path` (prepend import mode; no `__init__.py` in `tests/`).
 
 Test modules do **not** import from each other. The one historical exception
 (`test_review_queue` as a de-facto helper module) was extracted into

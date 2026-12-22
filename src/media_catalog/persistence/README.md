@@ -46,8 +46,17 @@ transaction boundaries, connection lifecycle, and injected time.
 
 ## Dependencies
 
-`database` + `records` only (plus `adapters.contracts.validate_transport_pair` via
-`records/common.py`). Nothing else in the package imports below.
+`database`, `records`, and the shared candidate scorer (`scoring.py`, used by
+`evidence.py`'s rescore step); plus `adapters.contracts.validate_transport_pair`
+re-exported through `records/common.py`. Nothing else outside the kernel layer.
+
+## Known limitations
+
+- `reads.py` materializes a full in-memory copy on every open (a snapshot of a live
+  catalog, or a deserialized read-only file): O(database size) time and memory per
+  open, by design for isolation and sidecar safety. Fine for the current catalog scale
+  (~6 GB live); large-catalog workflows should be assessed during the capability audit
+  before any batching/streaming redesign.
 
 ## Associated tests
 

@@ -1,7 +1,7 @@
 # Crop-resistant hashing evaluation: negative result (research note)
 
 Status: measured 2026-10-24 (Bead `data-processing-qi7` remaining scope)
-Related: [matching spike evidence](matching-spike-evidence.md) — this note extends its crop-blindness
+Related: [matching spike evidence](../decisions/matching-spike-evidence.md) — this note extends its crop-blindness
 consequence with the named next candidate.
 
 The 2026-10-21 extension established that whole-image signals (phash@8/@16, ahash@8, dhash@8) are

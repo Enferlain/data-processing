@@ -916,7 +916,7 @@ marginal yield ranking: harvests ≫ detail refreshes ≫ claims batches.
 `add-similarity-corpus-report`): the deferred matching experiments need
 copies, versions, and hard negatives identified by stable ids — previously
 only a scratch script.  New offline derivation `catalog corpus report`
-(`src/media_catalog/corpus.py`): byte-identical cross-platform copies
+(`src/media_catalog/projections/corpus.py`): byte-identical cross-platform copies
 (hash-value keyed), cross-platform same-work components with differing
 hashes (re-encode candidates), version groups, multi-page works, and
 per-identity hard-negative pools (distinct components, C(n,2) pairs —

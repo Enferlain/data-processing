@@ -1,8 +1,8 @@
 # Local mirror vs live API: provider metadata at scale
 
 Status: decision recorded (2026-10-24; Bead `data-processing-6cu`)
-Related: [provenance kernel plan](provenance-kernel.md), [metadata audit](metadata-audit.md),
-[non-media consumer spike](non-media-consumer-spike.md), the bounded-candidate-lookup and
+Related: [provenance kernel plan](../plans/provenance-kernel.md), [metadata audit](../archive/metadata-audit.md),
+[non-media consumer spike](../archive/non-media-consumer-spike.md), the bounded-candidate-lookup and
 artist-library-expansion specs.
 
 Target-database metadata reaches tens to hundreds of millions of rows. Whether the catalog keeps

@@ -1,7 +1,7 @@
 # Evidence dependence: lineages, not observation counts
 
 Status: accepted direction (2026-10-23; OpenSpec change `model-evidence-dependence`)
-Related: [provenance kernel plan](provenance-kernel.md), [temporal semantics](temporal-semantics.md),
+Related: [provenance kernel plan](../plans/provenance-kernel.md), [temporal semantics](temporal-semantics.md),
 GitHub issue #9, Bead `data-processing-4ry`.
 
 Observation count is not independent-corroboration count. A claim repeated along a mirror

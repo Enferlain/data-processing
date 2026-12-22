@@ -9,7 +9,10 @@ private helper per module.
 Callers keep their own resource-management style: ``open_read_connection``
 returns an unclosed connection for try/finally use, and ``read_connection``
 is the context-manager form.  Per-call opening and closing is the current
-contract everywhere — do not hold these connections across calls.
+contract everywhere — do not hold these connections across calls.  Every
+open materializes a full in-memory copy (snapshot or deserialized file):
+O(database size) per open; per-call opening preserves that isolation
+deliberately.
 """
 
 from __future__ import annotations

@@ -43,10 +43,11 @@ of the root `lexical`/`work_graph` modules — producer and pass, not duplicates
 
 ## Dependencies
 
-Root `links`, `lexical`, `scoring`, `work_graph`; `persistence` (writer, support);
-`candidate_lookup`, `search_index`, `seeding`, `remote_sync` (orchestration only);
-`projections` (review reads). Lazy imports inside orchestration are load-bearing for
-import-time acyclicity — keep function-body placement.
+Root `links`, `lexical`, `scoring`, `work_graph`; `persistence` (writer, support, and
+evidence — the passes write candidates through the shared ledger); `candidate_lookup`,
+`search_index`, `seeding`, `remote_sync` (orchestration only); `projections` (review
+reads). Lazy imports inside orchestration are load-bearing for import-time acyclicity —
+keep function-body placement.
 
 ## Associated tests
 

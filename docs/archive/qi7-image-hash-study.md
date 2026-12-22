@@ -88,7 +88,7 @@ at or under 1.7% everywhere except blockhash@8.
 
 ## Study 2 (2026-11-07): the operator's test-list corpus
 
-`docs/plans/test_list.md` — three cross-platform groups; group 3 carries the
+`docs/archive/test-list.md` — three cross-platform groups; group 3 carries the
 operator's structure note: "3 variations, one the same with and without
 text, one different from the other 2". Six originals downloaded through the
 catalog (gelbooru x5, e621 x1; danbooru copies rate-limited that day, pixiv

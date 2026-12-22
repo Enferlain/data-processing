@@ -36,7 +36,8 @@ Whole-catalog batch cross-checking lives here too.
 ## Dependencies
 
 `adapters`, root `links`/`scoring`, `remote_sync` (gate/executor), `writer`, `records`,
-`persistence/reads.py`.
+`persistence/reads.py`, and `persistence/evidence.py` (the interpreter attaches evidence
+through the shared ledger).
 
 ## Associated tests
 
