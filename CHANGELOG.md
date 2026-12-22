@@ -13,6 +13,16 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-22]
+
+### Changed
+
+- **Repository reorganization and maintainability pass (bead `data-processing-874z`; plan preserved at `docs/archive/repository-reorganization.md`)** — structural pass only; behavior, CLI surface, database compatibility, and regression coverage preserved (full suite green at every unit, 1,700 tests collected before and after). Eight root modules moved into their subsystems with all importers rewritten and no shims: `writer` → `persistence/`, `doctor`/`adapter_factory` → `adapters/` (`factory.py`), `crosscheck` → `candidate_lookup/`, `remote_queries` → `remote_sync/queries.py`, `temporal`+`corpus` → `projections/`, `operator_labels` → `labeling/`. Verified duplication consolidated: `persistence/reads.py` (the snapshot-or-readonly open rule, ~10 copies), `persistence/evidence.py` (the evidence-ledger insert/join/rescore mechanics from eight writers — digests always passed in), `persistence.support.now()` (~23 copies) and `stable_digest` (three byte-identical copies), `lexical.strongest_rung` replacing one re-implementation, `adapters/credentials.py` env-pair resolution with `DanbooruCredentials`/`E621Credentials` extracted to per-adapter modules, `adapters.contracts.stable_id`/`status_failure` (four copies each), and `link_resolution` host tables derived from `links.BOORU_INSTANCES`. Documentation reorganized by status (`docs/decisions/`, `docs/research/` + `research/library/`, `docs/guides/`, `docs/archive/` with status banners; single index in `docs/README.md`), stale claims fixed (top README's "no projection surfaces", ROADMAP refreshed to the artist-centric milestone and 34 capabilities, kernel "implementation pending", the automated-resolution audit superseded note), every inbound link updated. New navigation: `docs/architecture.md`, per-subsystem READMEs (16 + package map), `tests/README.md`, `scripts/README.md`; the de-facto shared test helpers extracted to `tests/support.py` with cross-test imports removed.
+
+### Removed
+
+- **Dead `__init__` re-exports (105 names across 16 package inits)** — AST-verified zero importers via each package path; the `records` vocabulary surface is kept in full (its 175-name vocabulary and 51 record families are stability-pinned by `test_persistence_compatibility`), and `_variant_map`, a private one-caller compatibility alias in `acquisition/planning.py`, is inlined.
+
 ## [2026-12-21]
 
 ### Added

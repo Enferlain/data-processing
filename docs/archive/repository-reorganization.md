@@ -1,7 +1,9 @@
 # Repository reorganization and maintainability pass
 
-Status: in progress (2026-12-21). This document is the proposed structure and rationale agreed
-before implementation; it moves to `docs/archive/` when the pass completes.
+Status: complete (2026-12-22) — all units A-I landed; verified by the full suite
+(1691 passed, 9 skipped, identical to baseline), ruff, ty, and CLI/doctor smoke.
+Archived here as the record of what moved, what consolidated, and what was
+deliberately left.
 
 Scope: structural reorganization of an accumulated repository (several hundred commits, ~6,100
 root-module LOC, 18 subpackages, 144 flat test files / 1,700 tests, 33 planning/research docs).
