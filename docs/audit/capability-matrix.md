@@ -1,0 +1,147 @@
+# A — Master capability matrix
+
+Status vocabulary: **Complete** · **Operational with limitations** ·
+**Partially implemented** · **Implemented but disconnected** · **Implemented but
+unvalidated** · **Missing** · **Deferred by design** · **Unknown**. Every live
+number is measured (see [live-baseline.md](live-baseline.md)); source claims are
+cited by file. A machine-readable companion is [capability-matrix.json](capability-matrix.json).
+
+## Area 1 — Data acquisition
+
+| # | capability | status | one-line assessment |
+| --- | --- | --- | --- |
+| 1.1 | Import existing collections (archives, likes DBs, folders) | Operational | xarchive proven at scale (3,147 events); x-likes-db + folder ingest implemented, test-pinned, unused live; idempotent with source provenance |
+| 1.2 | Accept items not already recorded | Operational with limitations | `seed create` + bare-file discovery proven (24,160 hashed local files live); seed URL must resolve to a supported platform post |
+| 1.3 | Individual retrieval (post/account/artist/tag metadata) | Operational | 35 `metadata` subcommands + `fetch`; 10,276 live remote runs with honest outcomes |
+| 1.4 | Enumerate portfolios | Operational with limitations | sankaku keyset at scale (762 checkpoints, 150k posts), pixiv, X timelines; expansion estimates never executed (`estimate_state=unknown` ×7) |
+| 1.5 | Discover additional posts/refs/sources | Operational | 14 discovery passes (217k scanned), artist leads → 252 promotions, pool search, link discovery at 250k links |
+| 1.6 | Acquire original media + variants | Operational | 1,036 runs / 1,142 downloaded; role-named variants; claim verification caught 40 mime mismatches; byte dedup total |
+| 1.7 | Provider coverage & auth | Operational with limitations | 9 live providers + 4 registered-unused; x.com URLs unresolvable; sankaku lookup absent from CLI; auth options per [provider-matrix.md](provider-matrix.md) |
+| 1.8 | Pagination, continuation, retry, interruption | Operational | versioned continuations, provider-namespaced checkpoints, per-item containment, occurrence-level cooldowns, budget-pause/resume; enforced by tests |
+| 1.9 | Bulk vs selective acquisition | Operational | crosscheck batches (7), `download-fresh` identity scoping, known-md5 skip, budgets |
+| 1.10 | Reuse retained data | Operational | re-runs idempotent (discovery run 14: 534 new of 217k), checkpoints resume, reprocess replay |
+| 1.11 | Detect incomplete/outdated metadata | **Missing** | no surface answers "what is missing/stale"; availability + per-identity coverage classes exist but no catalog-wide staleness report |
+
+Key evidence: `remote_runs` distributions (D.5); acquisition ledgers; `adoption_*` = 0
+rows; `library_expansion_plans` (7, pixiv only, estimates unknown).
+
+## Area 2 — Data organization
+
+| # | capability | status | one-line assessment |
+| --- | --- | --- | --- |
+| 2.1 | Represent sources/accounts/artists/posts/works/assets/occurrences/tags | Complete | 112 tables, 26.3M rows; every entity populated and readable |
+| 2.2 | Stable identifiers & namespaces | Complete | platform:native everywhere; handle vs stable-id references distinguished; provider-namespaced continuations |
+| 2.3 | Normalize across sources, retain provider-native detail | Operational | neutral `NormalizedItem` shapes + verbatim raw payloads (56,972) + typed observation tables (metadata 210k, flags 101k, tags 12M) |
+| 2.4 | Duplicate prevention & cross-channel convergence | Operational | recency-guarded upserts; bookmark↔timeline convergence test; assets: 1,074 rows = 1,074 unique hashes |
+| 2.5 | Content-addressed storage & byte dedup | Complete | CAS 2.94 GB managed; verification claims checked at publication; one asset two locations, zero duplicates |
+| 2.6 | Metadata completeness & enrichment | Partially implemented | booru occurrences complete; x occurrences lack mime/dims/hashes (3,441); enrichment passes exist for x/pixiv/sankaku; no completeness surface |
+| 2.7 | Historical observations, updates, deletions | Complete | 52,496 snapshots; observation revisions; deleted/unavailable states retained (397); `as-of` proven live (2 s) |
+| 2.8 | Search indexes & external datasets | Operational with limitations | 4 lookup-v1 indexes registered (e621×2, danbooru×2); 16,989 leads consumed; `discovery_index_hits` channel nearly unused (14); FTS post-search table empty |
+| 2.9 | Works & representations layer | **Partially implemented** | `works` anchored for 22.7% of posts (sankaku 0.04%, pixiv 0%); `materialize_works` never completed; read-time components cover the gap for current consumers |
+| 2.10 | Utilization of retained layers | Partially implemented | identity chain fully consumed; pools, `post_relations`, commentary/notes tables, `attribution_urls.url_kind` retained but unconsumed |
+
+## Area 3 — Cross-referencing and matching (deterministic)
+
+| # | mechanism | generates | decides | downstream | live volume | status |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3.1 | Exact hashes (declared/verified) | candidates via lookup | as evidence | known-md5 harvest skip, W5 lookup | 75,607+75,603 crosscheck items; 206 declared_hash + 16 verified_exact evidence | Operational |
+| 3.2 | Source URLs | link observations → candidates | R1/R2 | resolution, dossier | 196,083 official_link evidence; 839 R1/R2 decisions | Operational |
+| 3.3 | Stable IDs | references + candidates | R3 bindings; e621 artist-id bridge | identity membership | 881 stable-id refs; 36 R3 decisions | Operational |
+| 3.4 | Names/aliases (lexical ladder, artist_exact_name) | leads + candidates | R1/R6/R7 | dossier, promotion | 67 lexical evidence; 2 live name lookups; 15,356+1,633 leads | Operational with limitations |
+| 3.5 | Explicit/reciprocal links | candidates | R1/R2/R7 | resolution | 288 reciprocal evidence | Operational |
+| 3.6 | Handle/profile claims | bindings | R3/R6/R7 | identity accounts | 436 binding decisions; 764 temporal_window evidence | Operational |
+| 3.7 | Shared works/attribution | candidates | R9 | portfolio, harvest scoping | 272 lineage evidence; 239 R9 decisions | Operational |
+| 3.8 | Byte-identical autoconfirm | pair labels (same) | auto (calibrated) | work components | 18,797 auto labels; 22 reversals | Operational |
+| 3.9 | Cross-DB lookup, recorded + unrecorded | lookup results → candidates | evidence attach | review, resolution | 45,911 results; 24,160 file seeds | Operational with limitations |
+| 3.10 | Collected-but-unused evidence | — | — | none today | pools 433/8,991; `post_relations` 20,848; commentary/notes 0; url_kind unclassified | **Implemented but disconnected** |
+
+**Verdict**: the deterministic matching core is genuinely operational — 1,513
+policy decisions across 6 rules, zero manual bindings, every decision provenance-recorded.
+Gaps are integration gaps (3.10), not mechanism gaps.
+
+## Area 4 — Relationships
+
+| # | capability | status | one-line assessment |
+| --- | --- | --- | --- |
+| 4.1 | Schema (typed, epistemic, reviewable, append-only) | Complete | migration 0015 + triggers; canonical orientation |
+| 4.2 | Materialized relationship graph | **Implemented but unvalidated** | 1 pilot row; seeder (same_bytes/thumbnail_of/reposted_from/parent_of) never run; materialization of reviewed candidates never run live |
+| 4.3 | Read-time work components | Operational | union-find over all posts; consumed by portfolio/corpus/labeling/harvest |
+| 4.4 | Pair-label channel | Operational | 19,558 labels carry work identity; review queue + UI |
+| 4.5 | Artists↔accounts / artists↔works / accounts↔posts | Operational | identities (433/501/669), attribution (tag links), participants with role discipline |
+| 4.6 | Identical files across sources | Operational (read-time) | 58 md5 groups → 42 copy components; not materialized as `same_bytes` relationships |
+| 4.7 | Originals/samples/thumbnails & provider-declared versions | Partially implemented | variant roles retained (e621 role-named); parent_of 20,784 rows retained but never derived into relationships; pools unconnected |
+| 4.8 | Historical aliases/account changes | Operational with limitations | snapshot history + R4 evidence materialized; **R4 has never fired**; conflicts table 0 rows |
+| 4.9 | Downstream consumption of confirmed relationships | Partially implemented | portfolio/corpus consume components + labels; the `relationships` table itself feeds no live workflow |
+
+## Area 5 — Verification, provenance, integrity
+
+| # | capability | status | one-line assessment |
+| --- | --- | --- | --- |
+| 5.1 | Raw observation preservation | Complete | 89,270 observations / 56,972 payloads; append-only triggers (migrations 0012/0013, 32 triggers); honest failure statuses |
+| 5.2 | Declared/observed/inferred/verified separation | Operational | vocabulary-enforced (records), epistemic statuses, review states |
+| 5.3 | File verification & integrity | Operational | publication-time claim comparison (4,389 checks, 40 catches); CAS inspection; `asset_fingerprints` 3,216 |
+| 5.4 | Conflicting observations | Partially implemented | disagreements projection implemented; identity-conflict table 0 live rows |
+| 5.5 | Temporal validity | Operational | five timestamp kinds; as-of/change/timeline proven live |
+| 5.6 | Decision history & reversibility | Operational with limitations | append-only decisions + provenance; pair-label reversal proven (22); handle release exists; no identity-split/undo surface |
+| 5.7 | Repair/replay/reprocess | Operational | reprocess (6 runs), historical repair scripts, remote-reconcile |
+| 5.8 | Backups & restoration | **Operational — with an operational lapse** | capability complete and test-pinned; **last live backup 2026-11-14 (23 MB) vs 5.9 GB today** |
+| 5.9 | Storage consistency checking | Implemented but unvalidated live | verification surface implemented + tested; no recorded live run; adoption path unused |
+| 5.10 | Conventions vs enforced contracts | Operational with limitations | enforced: triggers, CHECKs, digest UNIQUEs; conventions: digest formats, monotonicity, directionality, lazy-import placement, single-writer assumption (details: maintainability findings) |
+
+## Area 6 — Automation and workflow integration
+
+| # | finding | status |
+| --- | --- | --- |
+| 6.1 | No end-to-end drivers: every cycle is 10–14 operator-sequenced commands with internal-ID handoffs | Operational with limitations (by design, but unergonomic at scale) |
+| 6.2 | Browsing/inspection surfaces refuse the live catalog (512 MiB read-only cap) — media, assets, lookup runs, metadata runs, **exports** | **Implemented but disconnected** on the live catalog |
+| 6.3 | Account-candidate review has no queue and has never fired | Implemented but disconnected |
+| 6.4 | Expansion plans not executable until estimates run; estimates never run | Partially implemented |
+| 6.5 | Search excludes attribution artists | Partially implemented | coverage stops at post text + author-role snapshots; attribution names/aliases and tags unsearched; per-query FTS rebuild; live index empty (never exercised) |
+| 6.6 | Interruption recovery strong on bounded paths (checkpoints, budgets), weak on full scans (`discover-links` one transaction) | Operational with limitations |
+
+Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md).
+
+## Area 7 — Practical usability
+
+| # | capability | status | one-line assessment |
+| --- | --- | --- | --- |
+| 7.1 | Search by id/name/alias/tag/URL/hash | Partially implemented | URL resolve ✅; post-text + author-snapshot search implemented (fixture-proven); attribution names/aliases/tags not covered; hash search fails on live size |
+| 7.2 | Browse artists/accounts/posts/occurrences/works | Partially implemented | dossier + portfolio ✅; occurrence/asset browsing ✗ on live (size cap) |
+| 7.3 | Inspect provenance/evidence | Operational with limitations | match-show, as-of, timeline, dossier; raw payloads not CLI-inspectable |
+| 7.4 | View holdings & missing content | Partially implemented | per-identity portfolio coverage ✅; no catalog-wide holdings/missing report |
+| 7.5 | Select works/representations for acquisition | Operational with limitations | plan preview + scoping work; scoping needs internal identity IDs |
+| 7.6 | Organize personal collections/imported preferences | Partially implemented | likes/bookmarks retained as evidence with provenance; no collection browsing surface |
+| 7.7 | Review ambiguous cases & correct errors | Operational with limitations | queue + localhost UI work (76 s live); account queue missing; corrections append-only (22 reversals proven) |
+| 7.8 | Export useful structured datasets | Implemented but disconnected | export machinery complete (specs digests, field sources); `export plan` fails on the live catalog |
+| 7.9 | Surfaces | Partially implemented | CLI (45 commands) + localhost review UI; no general web UI (deferred by design) |
+
+## Area 8 — Maintainability and architecture
+
+| # | finding | status |
+| --- | --- | --- |
+| 8.1 | Package boundaries & README accuracy | Operational with limitations (2 README dependency omissions; residuals catalogued) |
+| 8.2 | Dependency direction: 2 documented cycles, lazy-import discipline prose-protected (no import-graph test) | Operational with limitations |
+| 8.3 | Residual duplication: 3 read-open copies + `_IMAGE_MEDIA_SQL`×2 left from the reorg pass | Partially implemented |
+| 8.4 | Terminology: vocabulary centralized; 3+1 credential mechanisms (2 production-dormant); ×7 `credentials.py`/`queries.py` name tax | Operational with limitations |
+| 8.5 | Legacy/compat surfaces | Complete (all intentional, documented, fail-closed) |
+| 8.6 | Tests: flat 144 files, offline-by-default, env-gated live, 4 subsystem-sliced docs | Complete (per-file helper duplication deferred, documented) |
+| 8.7 | Docs accuracy | Operational with limitations (link-checked; archive overstatement found) |
+| 8.8 | Performance/scaling: per-item full snapshots in harvest; FTS rebuild-per-search; reads.py materialize-per-open (512 MiB cap → live-catalog failures); no `media_occurrences(post_id)` index; 6 GB×N backups; single-transaction discovery scan | **Operational with limitations — the audit's top defect cluster** |
+| 8.9 | Operational complexity: operator-driven loops; interruption recovery uneven | Operational with limitations |
+
+## Matrix-level conclusions
+
+1. **The write path is genuinely complete and operational**: acquire → organize →
+   cross-reference → verify is a working, provenance-clean pipeline at real scale
+   (10,276 bounded remote runs; 1,513 policy decisions; 1,074 verified assets with
+   total byte dedup).
+2. **The read path is where the system breaks at its own scale**: the inspection,
+   search, and export surfaces were built for a small catalog and now refuse or
+   crawl on 5.9 GB. This is the largest single defect cluster (6.2, 7.1, 7.2, 7.8, 8.8).
+3. **Two data-model layers were built but never activated**: typed relationships
+   (4.2) and works anchoring (2.9); both have read-time substitutes that carry the
+   real load, which is why nothing visibly broke — but the persisted layers
+   undercount and exports mislead (77% of posts unanchored).
+4. **The identity core is the strongest subsystem** (areas 3.1–3.8, 5.6): the
+   candidate→evidence→policy→review→identity chain is fully integrated, automated,
+   and honest.

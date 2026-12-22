@@ -1,0 +1,777 @@
+{
+  "audit": "foundational capability audit",
+  "date": "2026-12-22",
+  "method": "source-verified claims + read-only live-catalog measurements + offline CLI demonstrations on a throwaway fixture",
+  "status_vocabulary": [
+    "Complete",
+    "Operational with limitations",
+    "Partially implemented",
+    "Implemented but disconnected",
+    "Implemented but unvalidated",
+    "Missing",
+    "Deferred by design",
+    "Unknown"
+  ],
+  "areas": [
+    {
+      "area": 1,
+      "name": "data acquisition",
+      "capabilities": [
+        {
+          "id": "1.1",
+          "capability": "import existing collections",
+          "status": "Operational",
+          "evidence": [
+            "import_runs live",
+            "tests/test_xarchive_import.py",
+            "tests/test_x_likes_db_import.py"
+          ],
+          "notes": "xarchive proven at scale; x-likes-db and folder ingest unused live"
+        },
+        {
+          "id": "1.2",
+          "capability": "accept unrecorded items",
+          "status": "Operational with limitations",
+          "evidence": [
+            "24160 discovery_file_seeds",
+            "seed create fixture demo"
+          ],
+          "notes": "seed URL must resolve to a supported platform post"
+        },
+        {
+          "id": "1.3",
+          "capability": "individual metadata retrieval",
+          "status": "Operational",
+          "evidence": [
+            "10276 remote_runs",
+            "35 metadata subcommands"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "1.4",
+          "capability": "portfolio enumeration",
+          "status": "Operational with limitations",
+          "evidence": [
+            "762 sankaku keyset checkpoints",
+            "7 pixiv expansion plans"
+          ],
+          "notes": "estimates never executed (estimate_state=unknown x7)"
+        },
+        {
+          "id": "1.5",
+          "capability": "discover additional refs",
+          "status": "Operational",
+          "evidence": [
+            "14 discovery runs, 217k scanned",
+            "252 lead promotions"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "1.6",
+          "capability": "media acquisition",
+          "status": "Operational",
+          "evidence": [
+            "1036 acquisition runs",
+            "1074 assets, dedup total",
+            "40 mime mismatches caught"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "1.7",
+          "capability": "provider coverage/auth",
+          "status": "Operational with limitations",
+          "evidence": [
+            "provider-matrix.md"
+          ],
+          "notes": "x.com URLs unresolvable; sankaku lookup absent from CLI; 4 platforms registered-unused"
+        },
+        {
+          "id": "1.8",
+          "capability": "pagination/retry/interruption",
+          "status": "Operational",
+          "evidence": [
+            "570 paused runs resumed",
+            "namespaced checkpoints",
+            "test_x_timeline_ingestion.py"
+          ],
+          "notes": "2 stale running lookup runs need manual reconcile"
+        },
+        {
+          "id": "1.9",
+          "capability": "bulk vs selective",
+          "status": "Operational",
+          "evidence": [
+            "7 crosscheck batches",
+            "download-fresh identity scoping"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "1.10",
+          "capability": "reuse retained data",
+          "status": "Operational",
+          "evidence": [
+            "discovery run 14: 534 new of 217k",
+            "known-md5 skip"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "1.11",
+          "capability": "detect incomplete/outdated metadata",
+          "status": "Missing",
+          "evidence": [],
+          "notes": "no staleness surface anywhere"
+        }
+      ]
+    },
+    {
+      "area": 2,
+      "name": "data organization",
+      "capabilities": [
+        {
+          "id": "2.1",
+          "capability": "entity representation",
+          "status": "Complete",
+          "evidence": [
+            "112 tables, 26.3M rows"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "2.2",
+          "capability": "stable identifiers & namespaces",
+          "status": "Complete",
+          "evidence": [
+            "platform:native everywhere"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "2.3",
+          "capability": "normalization + native retention",
+          "status": "Operational",
+          "evidence": [
+            "56972 raw payloads",
+            "typed observation tables"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "2.4",
+          "capability": "duplicate prevention & convergence",
+          "status": "Operational",
+          "evidence": [
+            "recency upserts",
+            "convergence tests"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "2.5",
+          "capability": "CAS & byte dedup",
+          "status": "Complete",
+          "evidence": [
+            "1074 assets = 1074 unique hashes",
+            "2.94 GB managed"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "2.6",
+          "capability": "metadata completeness & enrichment",
+          "status": "Partially implemented",
+          "evidence": [
+            "x occurrences lack mime/dims/hashes (3441)"
+          ],
+          "notes": "no completeness surface"
+        },
+        {
+          "id": "2.7",
+          "capability": "historical observations",
+          "status": "Complete",
+          "evidence": [
+            "52496 snapshots",
+            "as-of proven live 2s"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "2.8",
+          "capability": "search indexes & external datasets",
+          "status": "Operational with limitations",
+          "evidence": [
+            "4 registered indexes",
+            "16989 leads"
+          ],
+          "notes": "index-hits channel nearly unused (14 rows); FTS empty"
+        },
+        {
+          "id": "2.9",
+          "capability": "works & representations layer",
+          "status": "Partially implemented",
+          "evidence": [
+            "works anchored 22.7% of posts",
+            "sankaku 0.04%, pixiv 0%"
+          ],
+          "notes": "materialize_works never completed"
+        },
+        {
+          "id": "2.10",
+          "capability": "utilization of retained layers",
+          "status": "Partially implemented",
+          "evidence": [
+            "pools/post_relations/commentary retained unconsumed"
+          ],
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "area": 3,
+      "name": "deterministic matching",
+      "capabilities": [
+        {
+          "id": "3.1",
+          "capability": "exact hashes",
+          "status": "Operational",
+          "evidence": [
+            "151210 hash crosscheck items",
+            "206+16 hash evidence"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.2",
+          "capability": "source URLs",
+          "status": "Operational",
+          "evidence": [
+            "196083 official_link evidence",
+            "839 R1/R2 decisions"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.3",
+          "capability": "stable identifiers",
+          "status": "Operational",
+          "evidence": [
+            "436 handle bindings",
+            "881 stable-id refs"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.4",
+          "capability": "names/aliases",
+          "status": "Operational with limitations",
+          "evidence": [
+            "67 lexical evidence",
+            "2 live name lookups"
+          ],
+          "notes": "artist_exact_name barely used"
+        },
+        {
+          "id": "3.5",
+          "capability": "explicit/reciprocal links",
+          "status": "Operational",
+          "evidence": [
+            "R2=438, R1=401, R7=243"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.6",
+          "capability": "handle/profile",
+          "status": "Operational",
+          "evidence": [
+            "R3=36, R6=156",
+            "764 temporal_window evidence"
+          ],
+          "notes": "R4 never fired"
+        },
+        {
+          "id": "3.7",
+          "capability": "shared works/attribution",
+          "status": "Operational",
+          "evidence": [
+            "R9=239",
+            "272 lineage evidence"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.8",
+          "capability": "byte-identical autoconfirm",
+          "status": "Operational",
+          "evidence": [
+            "18797 auto labels",
+            "22 reversals"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.9",
+          "capability": "cross-DB lookup (recorded+unrecorded)",
+          "status": "Operational with limitations",
+          "evidence": [
+            "45911 results",
+            "24160 file seeds"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "3.10",
+          "capability": "collected-but-unused evidence",
+          "status": "Implemented but disconnected",
+          "evidence": [
+            "20848 post_relations",
+            "pools 433+8991",
+            "commentary/notes 0"
+          ],
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "area": 4,
+      "name": "relationships",
+      "capabilities": [
+        {
+          "id": "4.1",
+          "capability": "typed relationship schema",
+          "status": "Complete",
+          "evidence": [
+            "migration 0015",
+            "immutability triggers"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "4.2",
+          "capability": "materialized relationship graph",
+          "status": "Implemented but unvalidated",
+          "evidence": [
+            "relationships: 1 pilot row",
+            "seeder never run"
+          ],
+          "notes": "the audit's clearest dormant capability"
+        },
+        {
+          "id": "4.3",
+          "capability": "read-time work components",
+          "status": "Operational",
+          "evidence": [
+            "portfolio 493 components",
+            "corpus 42 copies"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "4.4",
+          "capability": "pair-label channel",
+          "status": "Operational",
+          "evidence": [
+            "19558 labels",
+            "queue+UI"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "4.5",
+          "capability": "artist/account/post relations",
+          "status": "Operational",
+          "evidence": [
+            "433 identities",
+            "attribution chain"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "4.6",
+          "capability": "identical files across sources",
+          "status": "Operational",
+          "evidence": [
+            "58 md5 groups / 42 components"
+          ],
+          "notes": "read-time only, not materialized"
+        },
+        {
+          "id": "4.7",
+          "capability": "versions/parent-child/pools",
+          "status": "Partially implemented",
+          "evidence": [
+            "parent_of 20784 retained unused",
+            "pools unconnected"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "4.8",
+          "capability": "historical aliases",
+          "status": "Operational with limitations",
+          "evidence": [
+            "snapshot history",
+            "conflicts table 0 rows"
+          ],
+          "notes": "R4 never fired"
+        },
+        {
+          "id": "4.9",
+          "capability": "downstream consumption",
+          "status": "Partially implemented",
+          "evidence": [
+            "components+labels consumed; relationships table consumed by nothing"
+          ],
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "area": 5,
+      "name": "verification, provenance, integrity",
+      "capabilities": [
+        {
+          "id": "5.1",
+          "capability": "raw observation preservation",
+          "status": "Complete",
+          "evidence": [
+            "89270 observations",
+            "trigger-enforced append-only"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "5.2",
+          "capability": "fact-class separation",
+          "status": "Operational",
+          "evidence": [
+            "records vocabulary",
+            "epistemic statuses"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "5.3",
+          "capability": "file verification",
+          "status": "Operational",
+          "evidence": [
+            "4389 claim checks",
+            "40 catches",
+            "3216 fingerprints"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "5.4",
+          "capability": "conflicting observations",
+          "status": "Partially implemented",
+          "evidence": [
+            "disagreements projection",
+            "conflicts table 0 live"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "5.5",
+          "capability": "temporal validity",
+          "status": "Operational",
+          "evidence": [
+            "as-of live 2s"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "5.6",
+          "capability": "decision history & reversibility",
+          "status": "Operational with limitations",
+          "evidence": [
+            "1513 provenance rows",
+            "22 reversals"
+          ],
+          "notes": "no identity-split/undo"
+        },
+        {
+          "id": "5.7",
+          "capability": "repair/replay/reprocess",
+          "status": "Operational",
+          "evidence": [
+            "reprocess 6 runs",
+            "remote-reconcile"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "5.8",
+          "capability": "backups & restore",
+          "status": "Operational",
+          "evidence": [
+            "capability complete+tested"
+          ],
+          "notes": "OPERATIONAL LAPSE: last backup 2026-11-14 (23MB) vs 5.9GB live"
+        },
+        {
+          "id": "5.9",
+          "capability": "storage consistency runs",
+          "status": "Implemented but unvalidated",
+          "evidence": [
+            "verification implemented+tested"
+          ],
+          "notes": "no recorded live run; adoption unused"
+        },
+        {
+          "id": "5.10",
+          "capability": "conventions vs enforcement",
+          "status": "Operational with limitations",
+          "evidence": [
+            "maintainability findings 8.2/8.9"
+          ],
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "area": 6,
+      "name": "workflow integration",
+      "capabilities": [
+        {
+          "id": "6.1",
+          "capability": "end-to-end drivers",
+          "status": "Missing",
+          "evidence": [
+            "10-14 command operator cycles"
+          ],
+          "notes": "manual orchestration by design, unergonomic at scale"
+        },
+        {
+          "id": "6.2",
+          "capability": "inspection surfaces on live catalog",
+          "status": "Implemented but disconnected",
+          "evidence": [
+            "media/assets/lookup/metadata/export all fail on 5.9GB (512MiB cap)"
+          ],
+          "notes": "top defect"
+        },
+        {
+          "id": "6.3",
+          "capability": "account-candidate review",
+          "status": "Implemented but disconnected",
+          "evidence": [
+            "552 pending, 0 decisions, no queue"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "6.4",
+          "capability": "expansion estimates",
+          "status": "Partially implemented",
+          "evidence": [
+            "7 plans, all estimate_state=unknown"
+          ],
+          "notes": "blocks plan execution"
+        },
+        {
+          "id": "6.5",
+          "capability": "name search coverage",
+          "status": "Partially implemented",
+          "evidence": [
+            "search covers post text + author-role snapshots only (database.py search)",
+            "live FTS table 0 rows (never exercised)",
+            "per-query FTS rebuild"
+          ],
+          "notes": "attribution names/aliases and tags unsearched"
+        },
+        {
+          "id": "6.6",
+          "capability": "interruption recovery",
+          "status": "Operational with limitations",
+          "evidence": [
+            "checkpointed paths strong",
+            "discover-links single-transaction weak"
+          ],
+          "notes": ""
+        }
+      ]
+    },
+    {
+      "area": 7,
+      "name": "practical usability",
+      "capabilities": [
+        {
+          "id": "7.1",
+          "capability": "search by id/name/tag/URL/hash",
+          "status": "Partially implemented",
+          "evidence": [
+            "URL resolve works",
+            "post-text + author-snapshot search implemented (fixture-proven)",
+            "attribution names/tags not covered",
+            "hash search fails on live size"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "7.2",
+          "capability": "browsing",
+          "status": "Partially implemented",
+          "evidence": [
+            "dossier+portfolio work; occurrence/asset browsing fails on live"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "7.3",
+          "capability": "provenance inspection",
+          "status": "Operational with limitations",
+          "evidence": [
+            "match-show/as-of/timeline/dossier"
+          ],
+          "notes": "raw not CLI-inspectable"
+        },
+        {
+          "id": "7.4",
+          "capability": "holdings & missing",
+          "status": "Partially implemented",
+          "evidence": [
+            "per-identity coverage only"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "7.5",
+          "capability": "acquisition selection",
+          "status": "Operational with limitations",
+          "evidence": [
+            "plan preview; identity IDs needed"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "7.6",
+          "capability": "collections & preferences",
+          "status": "Partially implemented",
+          "evidence": [
+            "retained as evidence; no browsing surface"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "7.7",
+          "capability": "review of ambiguous cases",
+          "status": "Operational with limitations",
+          "evidence": [
+            "queue 76s live; UI exists"
+          ],
+          "notes": "account queue missing"
+        },
+        {
+          "id": "7.8",
+          "capability": "exports",
+          "status": "Implemented but disconnected",
+          "evidence": [
+            "export plan fails on live catalog"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "7.9",
+          "capability": "surfaces",
+          "status": "Partially implemented",
+          "evidence": [
+            "CLI + localhost review UI"
+          ],
+          "notes": "general web UI deferred by design"
+        }
+      ]
+    },
+    {
+      "area": 8,
+      "name": "maintainability & architecture",
+      "capabilities": [
+        {
+          "id": "8.1",
+          "capability": "package boundaries",
+          "status": "Operational with limitations",
+          "evidence": [
+            "2 README dependency omissions"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "8.2",
+          "capability": "dependency direction",
+          "status": "Operational with limitations",
+          "evidence": [
+            "2 documented cycles; lazy imports prose-protected"
+          ],
+          "notes": "no import-graph test"
+        },
+        {
+          "id": "8.3",
+          "capability": "residual duplication",
+          "status": "Partially implemented",
+          "evidence": [
+            "3 read-open copies + _IMAGE_MEDIA_SQL x2"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "8.4",
+          "capability": "terminology consistency",
+          "status": "Operational with limitations",
+          "evidence": [
+            "3+1 credential mechanisms, 2 dormant"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "8.5",
+          "capability": "legacy surfaces",
+          "status": "Complete",
+          "evidence": [
+            "all documented, fail-closed"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "8.6",
+          "capability": "tests",
+          "status": "Complete",
+          "evidence": [
+            "144 files, offline-by-default, env-gated live"
+          ],
+          "notes": "helper duplication deferred"
+        },
+        {
+          "id": "8.7",
+          "capability": "documentation accuracy",
+          "status": "Operational with limitations",
+          "evidence": [
+            "link-checked; archive overstatement found"
+          ],
+          "notes": ""
+        },
+        {
+          "id": "8.8",
+          "capability": "performance & scaling",
+          "status": "Operational with limitations",
+          "evidence": [
+            "per-item snapshots; FTS rebuild-per-search; 512MiB cap; missing post_id index; 6GB backups"
+          ],
+          "notes": "top defect cluster"
+        },
+        {
+          "id": "8.9",
+          "capability": "operational complexity",
+          "status": "Operational with limitations",
+          "evidence": [
+            "operator-driven loops"
+          ],
+          "notes": ""
+        }
+      ]
+    }
+  ]
+}

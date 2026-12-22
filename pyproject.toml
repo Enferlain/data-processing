@@ -44,6 +44,11 @@ select = ["E", "F", "I", "UP", "B", "SIM", "C4", "TID252", "RUF"]
 fixable = ["ALL"]
 unfixable = []
 
+[tool.ruff.lint.per-file-ignores]
+# Preserved audit measurement scripts: long SQL lines are deliberate
+# provenance (docs/audit/measurements/).
+"docs/audit/measurements/*" = ["E501"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

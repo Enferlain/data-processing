@@ -11,7 +11,7 @@ superseded; kept verbatim).
 | System | [Provenance kernel plan](plans/provenance-kernel.md) — domain-neutral vocabulary and schema mapping | current |
 | System | [Media-family domain plan](plans/cross-platform-media-catalog.md) — architecture, data model, policies | current |
 | System | [Raw capability requirements](plans/raw_requirements.md) — the operator's requirement set | current |
-| Direction | [Project roadmap](../ROADMAP.md) — current direction, milestones, planned work | current |
+| Direction | [Foundational capability audit](audit/README.md) — 2026-12-22 measured state of the system (capability matrix, provider matrix, workflows, live baseline, gaps, completion plan) | current |
 | Direction | [Automated identity resolution](plans/automated-resolution.md) — the resolution policy directive and its live operator log | active |
 | Direction | [Search indexing design](plans/search-indexing-design.md) — lookup-v1 index design; slices landing | active |
 | Contracts | [Gelbooru fixture contract](plans/gelbooru-fixture-contract.md) — provider contract behind test fixtures | current |
