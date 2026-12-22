@@ -10,17 +10,13 @@ story in the rows.  Nothing here deletes or rewrites immutable evidence.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import now as _now
 
 _TOMBSTONE_STATUS = "error-tombstone"
 _REASON_LIMIT = 2000
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def tombstone_posts(

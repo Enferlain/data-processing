@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from media_catalog.adapters.credentials import env_pair, optional_env_pair
 from media_catalog.adapters.sankaku.config import SankakuInstance
 
 
@@ -28,11 +28,7 @@ class SankakuCredentials:
         instance: SankakuInstance,
         environ: Mapping[str, str] | None = None,
     ) -> SankakuCredentials:
-        values = os.environ if environ is None else environ
-        login = values.get(instance.login_env)
-        password = values.get(instance.password_env)
-        if not login or not password:
-            raise ValueError(f"configure both {instance.login_env} and {instance.password_env}")
+        login, password = env_pair(environ, instance.login_env, instance.password_env)
         return cls(login, password)
 
     @classmethod
@@ -49,14 +45,10 @@ class SankakuCredentials:
         and refuses rather than half-authenticating.
         """
 
-        values = os.environ if environ is None else environ
-        login = values.get(instance.login_env)
-        password = values.get(instance.password_env)
-        if login is None and password is None:
+        pair = optional_env_pair(environ, instance.login_env, instance.password_env)
+        if pair is None:
             return None
-        if login is None or password is None:
-            raise ValueError(f"configure both {instance.login_env} and {instance.password_env}")
-        return cls(login, password)
+        return cls(*pair)
 
     def secret_values(self) -> tuple[str, str]:
         """Credential values for sanitization passes; never rendered directly."""

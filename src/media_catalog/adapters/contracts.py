@@ -47,6 +47,13 @@ class LookupStrategy(StrEnum):
 
 
 LOOKUP_STRATEGY_VERSION = "lookup-v1"
+
+
+def utc_now() -> str:
+    """The shared UTC timestamp string for observation metadata."""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
 _MD5_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 _MAX_LOOKUP_TEXT = 200
 
@@ -981,6 +988,60 @@ class AdapterFailure(Exception):
             raise ValueError("retry-after seconds must be a finite non-negative number")
         self.retry_after_seconds = retry_after_seconds
         super().__init__(self.public_message)
+
+
+def stable_id(value: str, name: str) -> str:
+    """Validate and normalize a positive numeric stable ID."""
+    if not isinstance(value, str) or not value.isdecimal() or int(value) < 1:
+        raise ValueError(f"{name} must be a positive numeric stable ID")
+    return str(int(value))
+
+
+def status_failure(status_code: int) -> AdapterFailure | None:
+    """The typed AdapterFailure for a non-success HTTP status, or None.
+
+    Callers raise the returned failure when it is not None.  Providers
+    with additional status semantics (pawchive's 410 deleted,
+    e621/sankaku/pixiv retry deadlines) handle those statuses first and
+    delegate the rest here.
+    """
+    if 200 <= status_code < 300:
+        return None
+    if status_code == 401:
+        return AdapterFailure(
+            AdapterOutcome.AUTHENTICATION_REQUIRED,
+            "provider authentication is required",
+            status_code=401,
+        )
+    if status_code == 403:
+        return AdapterFailure(
+            AdapterOutcome.AUTHORIZATION_DENIED,
+            "provider access was denied",
+            status_code=403,
+        )
+    if status_code == 404:
+        return AdapterFailure(
+            AdapterOutcome.UNAVAILABLE,
+            "provider record is unavailable",
+            status_code=404,
+        )
+    if status_code == 429:
+        return AdapterFailure(
+            AdapterOutcome.RATE_LIMITED,
+            "provider rate limit reached",
+            status_code=429,
+        )
+    if status_code >= 500:
+        return AdapterFailure(
+            AdapterOutcome.TRANSIENT_PROVIDER,
+            "provider is temporarily unavailable",
+            status_code=status_code,
+        )
+    return AdapterFailure(
+        AdapterOutcome.UNAVAILABLE,
+        "provider request was unsuccessful",
+        status_code=status_code,
+    )
 
 
 @runtime_checkable

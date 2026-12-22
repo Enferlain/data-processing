@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from media_catalog.adapters import (
     AdapterFailure,
@@ -19,6 +18,7 @@ from media_catalog.adapters import (
     ResponseEnvelope,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     CandidateLookupCheckpointRecord,
@@ -33,10 +33,6 @@ from media_catalog.remote_sync.persistence import NormalizedPageWriter
 
 from .interpretation import LookupInterpreter
 from .planning import CandidateLookupPlan, LookupLimits, PlannedLookup, plan_candidate_lookup
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from media_catalog.adapters.contracts import utc_now as _utc_now
 from media_catalog.adapters.gelbooru.config import (
     GELBOORU,
     HTML_PARSER_VERSION,
@@ -43,10 +44,6 @@ class GelbooruCaptureTimeoutError(GelbooruCaptureError):
 
 class GelbooruCaptureRedirectError(GelbooruCaptureError):
     """Raised when a redirect response is received."""
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _transport_message(

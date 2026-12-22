@@ -2,20 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from enum import StrEnum
+
+from media_catalog.persistence.support import stable_digest
 
 MAX_EXPANSION_REQUESTS = 100
 MAX_EXPANSION_PAGES = 100
 MAX_EXPANSION_RECORDS = 10_000
 MAX_EXPANSION_SECONDS = 3_600
-
-
-def stable_digest(*parts: object) -> str:
-    encoded = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class ExpansionTargetKind(StrEnum):

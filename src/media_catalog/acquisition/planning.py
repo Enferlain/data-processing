@@ -5,12 +5,12 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from media_catalog.acquisition.policies import PolicyIdentity, policy_identity_for_platform
 from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.persistence.support import now as _now
 from media_catalog.records import (
     AcquisitionPlanItemRecord,
     AcquisitionPlanRecord,
@@ -19,10 +19,6 @@ from media_catalog.records import (
 
 PLAN_VERSION = "media-acquisition-plan-v1"
 MAX_VARIANTS_JSON_BYTES = 1024 * 1024
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _digest(value: object) -> str:
@@ -221,10 +217,6 @@ def resolve_occurrence_variants(row: Mapping[str, Any]) -> tuple[dict[str, str],
     return variants, None
 
 
-# Kept as a compatibility alias for internal callers and older integrations.
-_variant_map = resolve_occurrence_variants
-
-
 def _satisfied_asset(
     connection: sqlite3.Connection,
     row: Mapping[str, Any],
@@ -296,7 +288,7 @@ def _plan_item(
         )
     row_data = dict(row)
     policy = policy_resolver(row["platform_key"])
-    variants, variants_error = _variant_map(row_data)
+    variants, variants_error = resolve_occurrence_variants(row_data)
     selected_url = variants.get(selection.variant_key)
     exclusion_reason = None
     if policy is None:

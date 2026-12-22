@@ -17,9 +17,9 @@ import json
 import sqlite3
 from typing import Any
 
-from media_catalog.discovery.support import now
-from media_catalog.lexical import RUNGS, normalize_compact, normalize_nfkc, normalize_separator
-from media_catalog.scoring import score_candidate_evidence
+from media_catalog.lexical import RUNGS, strongest_rung
+from media_catalog.persistence.evidence import attach_and_rescore, insert_evidence_row
+from media_catalog.persistence.support import now
 
 # The EVIDENCE FORMAT version, hashed into every evidence row's digest —
 # bumping it re-materializes all rows as duplicates.  It is independent of
@@ -27,24 +27,6 @@ from media_catalog.scoring import score_candidate_evidence
 # format (kind + components + strength) has not changed since v1.
 EVIDENCE_FORMAT_VERSION = "resolution-policy-v1"
 DETECTOR = "resolution-policy"
-
-_JOIN_TABLE = "attribution_candidate_evidence"
-_JOIN_COLUMN = "attribution_candidate_id"
-
-
-def _rung_of(name: str, other: str) -> str | None:
-    """The strongest ladder rung at which two spellings agree (exact first)."""
-    if name == other:
-        return "exact"
-    variants = (
-        ("nfkc", normalize_nfkc(name), normalize_nfkc(other)),
-        ("separator", normalize_separator(name), normalize_separator(other)),
-        ("compact", normalize_compact(name), normalize_compact(other)),
-    )
-    for rung, left, right in variants:
-        if left == right:
-            return rung
-    return None
 
 
 def _insert_evidence(
@@ -70,28 +52,18 @@ def _insert_evidence(
         separators=(",", ":"),
     )
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    connection.execute(
-        """INSERT INTO match_evidence
-           (evidence_digest, stance, evidence_kind, direction, strength, detector,
-            detector_version, observed_at, explanation, components_json)
-           VALUES (?, 'supports', ?, 'subject_to_target', ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(evidence_digest) DO NOTHING""",
-        (
-            digest,
-            evidence_kind,
-            strength,
-            DETECTOR,
-            EVIDENCE_FORMAT_VERSION,
-            observed_at,
-            explanation,
-            json.dumps(components, ensure_ascii=False, sort_keys=True),
-        ),
+    return insert_evidence_row(
+        connection,
+        evidence_digest=digest,
+        evidence_kind=evidence_kind,
+        direction="subject_to_target",
+        strength=strength,
+        detector=DETECTOR,
+        detector_version=EVIDENCE_FORMAT_VERSION,
+        observed_at=observed_at,
+        explanation=explanation,
+        components_json=json.dumps(components, ensure_ascii=False, sort_keys=True),
     )
-    row = connection.execute(
-        "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?", (digest,)
-    ).fetchone()
-    assert row is not None
-    return int(row[0])
 
 
 def _attach_and_rescore(
@@ -99,20 +71,12 @@ def _attach_and_rescore(
 ) -> None:
     """Join the evidence to the candidate and rescore, mirroring the shared
     candidate generator's attach path exactly."""
-    connection.execute(
-        f"""INSERT INTO {_JOIN_TABLE} ({_JOIN_COLUMN}, evidence_id)
-            VALUES (?, ?) ON CONFLICT DO NOTHING""",
-        (candidate_id, evidence_id),
-    )
-    score, components, generation = score_candidate_evidence(
-        connection, _JOIN_TABLE, _JOIN_COLUMN, candidate_id
-    )
-    connection.execute(
-        """UPDATE attribution_match_candidates
-               SET score = ?, score_components_json = ?,
-                   evidence_generation = ?, updated_at = ?
-             WHERE attribution_candidate_id = ?""",
-        (score, components, generation, now(), candidate_id),
+    attach_and_rescore(
+        connection,
+        kind="attribution",
+        candidate_id=candidate_id,
+        evidence_id=evidence_id,
+        observed_at=now(),
     )
 
 
@@ -187,7 +151,7 @@ def materialize_alias_agreement(
             if not observed_value:
                 continue
             for spelling, kind in _entity_names(connection, entity_id):
-                rung = _rung_of(observed_value, spelling)
+                rung = strongest_rung(observed_value, spelling)
                 if rung is None:
                     continue
                 if best is None or RUNGS.index(rung) < RUNGS.index(best[0]):

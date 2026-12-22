@@ -15,6 +15,7 @@ import sqlite3
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.evidence import insert_evidence_row
 from media_catalog.persistence.support import WriteResult, caller_connection
 from media_catalog.records import (
     RelationshipRecord,
@@ -125,32 +126,19 @@ class RelationshipWrites:
             separators=(",", ":"),
         )
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        self.connection.execute(
-            """INSERT INTO match_evidence (
-                   evidence_digest, stance, evidence_kind, direction, strength, detector,
-                   detector_version, link_observation_id, platform_reference_id, observed_at,
-                   explanation, components_json
-               ) VALUES (?, 'supports', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
-               ON CONFLICT(evidence_digest) DO NOTHING""",
-            (
-                digest,
-                evidence_kind,
-                direction,
-                strength,
-                detector,
-                detector_version,
-                platform_reference_id,
-                observed_at,
-                explanation,
-                json.dumps(components or {}, sort_keys=True, ensure_ascii=False),
-            ),
+        return insert_evidence_row(
+            self.connection,
+            evidence_digest=digest,
+            evidence_kind=evidence_kind,
+            direction=direction,
+            strength=strength,
+            detector=detector,
+            detector_version=detector_version,
+            observed_at=observed_at,
+            explanation=explanation,
+            components_json=json.dumps(components or {}, sort_keys=True, ensure_ascii=False),
+            platform_reference_id=platform_reference_id,
         )
-        row = self.connection.execute(
-            "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?", (digest,)
-        ).fetchone()
-        if row is None:  # pragma: no cover - the insert above guarantees the row
-            raise RuntimeError("failed to store evidence")
-        return int(row[0])
 
     def record_review_decision(
         self,

@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
 from media_catalog.media_queries import list_media_occurrences
+from media_catalog.persistence.reads import (
+    DatabaseSource,
+)
+from media_catalog.persistence.reads import (
+    open_read_connection as _connection,
+)
 
-DatabaseSource = CatalogDatabase | Path | str
 MAX_PAGE_SIZE = 200
-
-
-def _connection(database: DatabaseSource) -> sqlite3.Connection:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database)
-    return CatalogDatabase.open_read_only(Path(database)).connection
 
 
 def _page(limit: int, after: int | None) -> tuple[int, int]:

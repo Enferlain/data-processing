@@ -19,7 +19,10 @@ from media_catalog.adapters.contracts import (
     NormalizedItem,
     NormalizedPage,
     ResponseEnvelope,
+    status_failure,
 )
+from media_catalog.adapters.contracts import stable_id as _stable_id
+from media_catalog.adapters.contracts import utc_now as _utc_now
 from media_catalog.adapters.gelbooru.config import (
     ADAPTER_VERSION,
     GELBOORU,
@@ -29,11 +32,6 @@ from media_catalog.adapters.gelbooru.config import (
     GelbooruInstance,
 )
 from media_catalog.adapters.gelbooru.redaction import sanitize_exception
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
 
 #: Fixture-proven mapping from Gelbooru ``tag-type-*`` CSS classes to the
 #: neutral tag-category vocabulary (artist/character/copyright/general/meta).
@@ -143,45 +141,10 @@ class GelbooruHtmlAdapter:
 
         return self._parse_html(html, response)
 
-    # ── Outcome classification ─────────────────────────────────────────
-
     def _raise_for_outcome(self, response: ResponseEnvelope) -> None:
-        if response.status_code == 401:
-            raise AdapterFailure(
-                AdapterOutcome.AUTHENTICATION_REQUIRED,
-                "provider authentication is required",
-                status_code=401,
-            )
-        if response.status_code == 403:
-            raise AdapterFailure(
-                AdapterOutcome.AUTHORIZATION_DENIED,
-                "provider access was denied",
-                status_code=403,
-            )
-        if response.status_code == 404:
-            raise AdapterFailure(
-                AdapterOutcome.UNAVAILABLE,
-                "provider record is unavailable",
-                status_code=404,
-            )
-        if response.status_code == 429:
-            raise AdapterFailure(
-                AdapterOutcome.RATE_LIMITED,
-                "provider rate limit reached",
-                status_code=429,
-            )
-        if response.status_code >= 500:
-            raise AdapterFailure(
-                AdapterOutcome.TRANSIENT_PROVIDER,
-                "provider is temporarily unavailable",
-                status_code=response.status_code,
-            )
-        if not 200 <= response.status_code < 300:
-            raise AdapterFailure(
-                AdapterOutcome.UNAVAILABLE,
-                "provider request was unsuccessful",
-                status_code=response.status_code,
-            )
+        failure = status_failure(response.status_code)
+        if failure is not None:
+            raise failure
 
     def _validate_envelope(self, response: ResponseEnvelope) -> None:
         if response.provider != self.provider_key or response.instance != self.instance_key:
@@ -498,10 +461,3 @@ class GelbooruHtmlAdapter:
             if spelling:
                 tags.setdefault(category, []).append(spelling)
         return tags
-
-
-def _stable_id(value: str, name: str) -> str:
-    """Validate and normalize a positive numeric stable ID."""
-    if not isinstance(value, str) or not value.isdecimal() or int(value) < 1:
-        raise ValueError(f"{name} must be a positive numeric stable ID")
-    return str(int(value))

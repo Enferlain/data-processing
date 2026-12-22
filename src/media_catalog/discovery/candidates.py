@@ -4,8 +4,8 @@ import json
 from typing import Any
 
 from media_catalog.discovery.support import STRENGTH_SCORES, digest
+from media_catalog.persistence.evidence import attach_and_rescore, insert_evidence_row
 from media_catalog.records import LinkOccurrence
-from media_catalog.scoring import score_candidate_evidence
 
 
 class CandidateGenerator:
@@ -212,40 +212,26 @@ class CandidateGenerator:
                 "UPDATE match_evidence SET evidence_digest = ? WHERE evidence_id = ?",
                 (evidence_digest, legacy_evidence["evidence_id"]),
             )
-        self.connection.execute(
-            """INSERT INTO match_evidence
-               (evidence_digest, stance, evidence_kind, direction, strength, detector,
-                detector_version, link_observation_id, platform_reference_id, observed_at,
-                explanation, components_json)
-               VALUES (?, 'supports', 'official_link', 'subject_to_target', 'strong',
-                       'link-discovery', ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
-            (
-                evidence_digest,
-                extractor_version,
-                observation_id,
-                reference_id,
-                now,
-                "A catalog field directly links the subject to the target reference.",
-                json.dumps({"strength_points": STRENGTH_SCORES["strong"]}, sort_keys=True),
+        evidence_id = insert_evidence_row(
+            self.connection,
+            evidence_digest=evidence_digest,
+            evidence_kind="official_link",
+            direction="subject_to_target",
+            strength="strong",
+            detector="link-discovery",
+            detector_version=extractor_version,
+            observed_at=now,
+            explanation="A catalog field directly links the subject to the target reference.",
+            components_json=json.dumps(
+                {"strength_points": STRENGTH_SCORES["strong"]}, sort_keys=True
             ),
+            link_observation_id=observation_id,
+            platform_reference_id=reference_id,
         )
-        evidence_id = int(
-            self.connection.execute(
-                "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
-                (evidence_digest,),
-            ).fetchone()[0]
-        )
-        join_table = f"{kind}_candidate_evidence"
-        self.connection.execute(
-            f"""INSERT INTO {join_table} ({id_column}, evidence_id)
-                VALUES (?, ?) ON CONFLICT DO NOTHING""",
-            (candidate_id, evidence_id),
-        )
-        score, components, generation = score_candidate_evidence(
-            self.connection, join_table, id_column, candidate_id
-        )
-        self.connection.execute(
-            f"""UPDATE {table} SET score = ?, score_components_json = ?,
-                    evidence_generation = ?, updated_at = ? WHERE {id_column} = ?""",
-            (score, components, generation, now, candidate_id),
+        attach_and_rescore(
+            self.connection,
+            kind=kind,
+            candidate_id=candidate_id,
+            evidence_id=evidence_id,
+            observed_at=now,
         )

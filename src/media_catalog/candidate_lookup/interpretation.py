@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
 
 from media_catalog.adapters import LookupStrategy, NormalizedLookupResult
 from media_catalog.links import RECOGNIZER_VERSION, recognize_url
-from media_catalog.scoring import score_candidate_evidence
+from media_catalog.persistence.evidence import attach_and_rescore, insert_evidence_row
+from media_catalog.persistence.support import stable_digest as _digest
 
 INTERPRETER_VERSION = "candidate-lookup-interpreter-v1"
 SCORING_VERSION = "candidate-lookup-score-v2"
-
-
-def _digest(*parts: object) -> str:
-    payload = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,44 +306,27 @@ class LookupInterpreter:
             raw_observation_id,
         )
         points = {"weak": 10, "moderate": 35, "strong": 70, "exact": 100}[strength]
-        self.connection.execute(
-            """INSERT INTO match_evidence
-               (evidence_digest, stance, evidence_kind, direction, strength, detector,
-                detector_version, observed_at, explanation, components_json)
-               VALUES (?, 'supports', ?, ?, ?, 'candidate-lookup', ?, ?, ?, ?)
-               ON CONFLICT DO NOTHING""",
-            (
-                evidence_digest,
-                evidence_kind,
-                direction,
-                strength,
-                INTERPRETER_VERSION,
-                observed_at,
-                "A bounded provider lookup connected these post records.",
-                json.dumps(
-                    {"raw_observation_id": raw_observation_id, "strength_points": points},
-                    sort_keys=True,
-                ),
+        evidence_id = insert_evidence_row(
+            self.connection,
+            evidence_digest=evidence_digest,
+            evidence_kind=evidence_kind,
+            direction=direction,
+            strength=strength,
+            detector="candidate-lookup",
+            detector_version=INTERPRETER_VERSION,
+            observed_at=observed_at,
+            explanation="A bounded provider lookup connected these post records.",
+            components_json=json.dumps(
+                {"raw_observation_id": raw_observation_id, "strength_points": points},
+                sort_keys=True,
             ),
         )
-        evidence_id = int(
-            self.connection.execute(
-                "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
-                (evidence_digest,),
-            ).fetchone()[0]
-        )
-        self.connection.execute(
-            """INSERT INTO post_candidate_evidence (post_candidate_id, evidence_id)
-               VALUES (?, ?) ON CONFLICT DO NOTHING""",
-            (candidate_id, evidence_id),
-        )
-        score, components, generation = score_candidate_evidence(
-            self.connection, "post_candidate_evidence", "post_candidate_id", candidate_id
-        )
-        self.connection.execute(
-            """UPDATE post_match_candidates SET score = ?, score_components_json = ?,
-                      evidence_generation = ?, updated_at = ? WHERE post_candidate_id = ?""",
-            (score, components, generation, observed_at, candidate_id),
+        attach_and_rescore(
+            self.connection,
+            kind="post",
+            candidate_id=candidate_id,
+            evidence_id=evidence_id,
+            observed_at=observed_at,
         )
         return candidate_id, evidence_id
 
@@ -460,48 +438,30 @@ class LookupInterpreter:
                 material_digest,
                 raw_observation_id,
             )
-            self.connection.execute(
-                """INSERT INTO match_evidence (
-                       evidence_digest, stance, evidence_kind, direction, strength, detector,
-                       detector_version, platform_reference_id, observed_at, explanation,
-                       components_json
-                   ) VALUES (?, 'supports', 'provider_attribution_url', 'subject_to_target',
-                             'strong', 'candidate-lookup', ?, ?, ?, ?, ?)
-                   ON CONFLICT DO NOTHING""",
-                (
-                    evidence_digest,
-                    INTERPRETER_VERSION,
-                    reference_id,
-                    observed_at,
-                    "A provider attribution record exposes a recognized stable account URL.",
-                    json.dumps(
-                        {"raw_observation_id": raw_observation_id, "strength_points": 70},
-                        sort_keys=True,
-                    ),
-                ),
-            )
-            evidence_id = int(
-                self.connection.execute(
-                    "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
-                    (evidence_digest,),
-                ).fetchone()[0]
-            )
-            self.connection.execute(
-                """INSERT INTO account_candidate_evidence (account_candidate_id, evidence_id)
-                   VALUES (?, ?) ON CONFLICT DO NOTHING""",
-                (candidate_id, evidence_id),
-            )
-            score, components, generation = score_candidate_evidence(
+            evidence_id = insert_evidence_row(
                 self.connection,
-                "account_candidate_evidence",
-                "account_candidate_id",
-                candidate_id,
+                evidence_digest=evidence_digest,
+                evidence_kind="provider_attribution_url",
+                direction="subject_to_target",
+                strength="strong",
+                detector="candidate-lookup",
+                detector_version=INTERPRETER_VERSION,
+                observed_at=observed_at,
+                explanation=(
+                    "A provider attribution record exposes a recognized stable account URL."
+                ),
+                components_json=json.dumps(
+                    {"raw_observation_id": raw_observation_id, "strength_points": 70},
+                    sort_keys=True,
+                ),
+                platform_reference_id=reference_id,
             )
-            self.connection.execute(
-                """UPDATE account_match_candidates SET score = ?, score_components_json = ?,
-                          evidence_generation = ?, updated_at = ?
-                   WHERE account_candidate_id = ?""",
-                (score, components, generation, observed_at, candidate_id),
+            attach_and_rescore(
+                self.connection,
+                kind="account",
+                candidate_id=candidate_id,
+                evidence_id=evidence_id,
+                observed_at=observed_at,
             )
             return reference_id, candidate_id, evidence_id
         return None

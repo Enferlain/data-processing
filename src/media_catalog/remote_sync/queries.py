@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
-
-
-def _connection(database: CatalogDatabase | Path | str) -> sqlite3.Connection:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database)
-    return CatalogDatabase.open_read_only(Path(database)).connection
+from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.reads import open_read_connection as _connection
+from media_catalog.persistence.reads import rows as _rows_on
 
 
 def _rows(database: CatalogDatabase | Path | str, sql: str, values: tuple = ()) -> list[dict]:
@@ -19,10 +14,6 @@ def _rows(database: CatalogDatabase | Path | str, sql: str, values: tuple = ()) 
         return _rows_on(connection, sql, values)
     finally:
         connection.close()
-
-
-def _rows_on(connection: sqlite3.Connection, sql: str, values: tuple = ()) -> list[dict]:
-    return [dict(row) for row in connection.execute(sql, values)]
 
 
 def list_remote_runs(

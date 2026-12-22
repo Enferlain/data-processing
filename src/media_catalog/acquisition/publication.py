@@ -3,10 +3,10 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from media_catalog.acquisition.planning import PlannedAcquisitionItem
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionQuarantineRecord,
@@ -27,10 +27,6 @@ from media_catalog.storage.cas import (
 SHA256_VERSION = "sha256-v1"
 MD5_VERSION = "md5-v1"
 PHASH_VERSION = "imagehash.phash-v1"
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, slots=True)

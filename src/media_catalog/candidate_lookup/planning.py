@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import sqlite3
 from dataclasses import dataclass, field
-from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from media_catalog.adapters import (
@@ -16,26 +13,13 @@ from media_catalog.adapters import (
     LookupQueryMaterial,
     LookupStrategy,
 )
-from media_catalog.database import CatalogDatabase, snapshot_connection
-
-DatabaseSource = CatalogDatabase | Path | str
+from media_catalog.persistence.reads import DatabaseSource, open_read_connection
+from media_catalog.persistence.support import stable_digest as _digest
 
 MAX_REQUESTS = 100
 MAX_PAGES = 100
 MAX_RESULTS = 10_000
 MAX_SECONDS = 3_600
-
-
-def _digest(*parts: object) -> str:
-    encoded = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-def _connection(database: DatabaseSource) -> tuple[sqlite3.Connection, bool]:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database), True
-    opened = CatalogDatabase.open_read_only(Path(database))
-    return opened.connection, True
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,7 +383,7 @@ def plan_candidate_lookup(
         limits = LookupLimits()
     normalized = tuple(dict.fromkeys(LookupStrategy(strategy) for strategy in strategies))
     seed_kind, seed_id = _parse_seed(seed)
-    connection, owned = _connection(database)
+    connection = open_read_connection(database)
     try:
         if seed_kind == "post":
             _, materials, revision = _post_materials(connection, seed_id)
@@ -450,5 +434,4 @@ def plan_candidate_lookup(
             tuple(exclusions),
         )
     finally:
-        if owned:
-            connection.close()
+        connection.close()

@@ -7,11 +7,7 @@ from .contracts import (
     AdapterOutcome,
     AdapterRequest,
     Continuation,
-    EnumerationCapabilities,
-    EnumerationCapability,
     LookupAdapter,
-    LookupCapabilities,
-    LookupCapability,
     LookupContinuation,
     LookupPlanConfiguration,
     LookupPlanContext,
@@ -24,12 +20,12 @@ from .contracts import (
     NormalizedLookupResult,
     NormalizedPage,
     ResponseEnvelope,
-    TransportIdentityAdapter,
-    TransportPair,
     adapter_transport_identity,
     validate_transport_pair,
 )
-from .fixtures import FixtureCase, FixtureManifest, FixtureSuite, load_fixture_suite
+from .fixtures import (
+    load_fixture_suite,
+)
 
 __all__ = [
     "Adapter",
@@ -38,14 +34,7 @@ __all__ = [
     "AdapterOutcome",
     "AdapterRequest",
     "Continuation",
-    "EnumerationCapabilities",
-    "EnumerationCapability",
-    "FixtureCase",
-    "FixtureManifest",
-    "FixtureSuite",
     "LookupAdapter",
-    "LookupCapabilities",
-    "LookupCapability",
     "LookupContinuation",
     "LookupPlanConfiguration",
     "LookupPlanContext",
@@ -58,8 +47,6 @@ __all__ = [
     "NormalizedLookupResult",
     "NormalizedPage",
     "ResponseEnvelope",
-    "TransportIdentityAdapter",
-    "TransportPair",
     "adapter_transport_identity",
     "load_fixture_suite",
     "validate_transport_pair",

@@ -1,7 +1,12 @@
 """Danbooru-family metadata adapter."""
 
-from .adapter import DanbooruAdapter, DanbooruCredentials
-from .config import AIBOORU, DANBOORU, SHARKGONE, DanbooruInstance
+from .adapter import DanbooruAdapter
+from .config import (
+    AIBOORU,
+    DANBOORU,
+    SHARKGONE,
+)
+from .credentials import DanbooruCredentials
 
 __all__ = [
     "AIBOORU",
@@ -9,5 +14,4 @@ __all__ = [
     "SHARKGONE",
     "DanbooruAdapter",
     "DanbooruCredentials",
-    "DanbooruInstance",
 ]

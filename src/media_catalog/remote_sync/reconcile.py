@@ -16,8 +16,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.discovery.support import now
-from media_catalog.persistence.support import caller_connection
+from media_catalog.persistence.support import caller_connection, now
 from media_catalog.persistence.writer import CatalogWriter
 
 #: Every sync run carries a time budget of at most a few minutes (the

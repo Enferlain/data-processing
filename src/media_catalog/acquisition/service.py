@@ -4,7 +4,6 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +28,7 @@ from media_catalog.acquisition.transfer import (
     TransferLimits,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AcquisitionAttemptRecord,
@@ -44,10 +44,6 @@ from media_catalog.storage.cas import (
     InspectionLimits,
     RemotePartialState,
 )
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, slots=True)

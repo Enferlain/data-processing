@@ -53,6 +53,7 @@ from media_catalog.discovery.policy import (
     policy_from_dict,
 )
 from media_catalog.link_resolution import resolve_link
+from media_catalog.persistence.support import now as _now
 from media_catalog.records import SearchAttemptRecord
 from media_catalog.search_index.projection import lookup as index_lookup
 from media_catalog.search_index.projection import target_by_name
@@ -93,10 +94,6 @@ def _plausible_artist_matched_url(url: object) -> bool:
         if handle.lower() in _X_INTENT_SEGMENTS or not _HANDLE_RE.fullmatch(handle):
             return False
     return True
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _session_seed_ref(session: sqlite3.Row) -> str:

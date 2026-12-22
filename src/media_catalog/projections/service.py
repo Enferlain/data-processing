@@ -9,11 +9,12 @@ a network service.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import now as _utc_now
 from media_catalog.projections import (
     assets,
     attribution,
@@ -43,10 +44,6 @@ _KINDS: dict[str, Any] = {
     posts.KIND: posts,
     works.KIND: works,
 }
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _validate(

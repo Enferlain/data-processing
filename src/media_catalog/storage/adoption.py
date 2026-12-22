@@ -15,11 +15,12 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.reads import open_read_connection as _connection
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     AdoptionAttemptRecord,
@@ -55,10 +56,6 @@ _PHASH_VERSION = "imagehash.phash-v1"
 _SUCCESS_OUTCOMES = frozenset({"adopted", "adopted_exact_only", "existing"})
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
-
 def _absolute_path(value: str | os.PathLike[str]) -> Path:
     """Make a root absolute without resolving away symlink components."""
 
@@ -77,22 +74,6 @@ def _public_source_path(value: str, classification: str) -> str:
     if classification == "unsafe_path" or value.startswith("/"):
         return "<redacted>"
     return value
-
-
-def _connection(database: CatalogDatabase | Path | str) -> tuple[sqlite3.Connection, bool]:
-    if isinstance(database, CatalogDatabase):
-        # A live writer may have committed frames in its WAL that an immutable
-        # sidecar-free URI would ignore.  Snapshot it into memory instead: the
-        # query connection is genuinely read-only and sees the writer's current
-        # state without opening or mutating SQLite sidecars.
-        return snapshot_connection(database), True
-    opened = CatalogDatabase.open_read_only(Path(database))
-    return opened.connection, True
-
-
-def _close_connection(connection: sqlite3.Connection, owned: bool) -> None:
-    if owned:
-        connection.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +262,7 @@ def plan_adoption(
         raise ValueError("limit must not be negative")
     if max_bytes is not None and max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         items: list[AdoptionPlanItem] = []
         # initialize_layout=False is important: planning must not create storage
@@ -385,7 +366,7 @@ def plan_adoption(
             tuple(items),
         )
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def _error_outcome(error: BaseException) -> tuple[str, str]:

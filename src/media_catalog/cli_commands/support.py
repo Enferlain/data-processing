@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -19,8 +18,12 @@ from media_catalog.adapters.e621 import E621_INSTANCES, E621Adapter
 from media_catalog.adapters.gelbooru import GELBOORU_INSTANCES, GelbooruAdapter
 from media_catalog.adapters.pawchive import PAWCHIVE_INSTANCES, PawchiveAdapter
 from media_catalog.library import ExpansionLimits
+from media_catalog.persistence.support import now
 from media_catalog.records import AcquisitionLimits
 
+# Re-exported for the command families that stamp export and review rows;
+# the implementation is the shared persistence timestamp.
+utc_now = now
 E621_CREDENTIAL_GUIDANCE = (
     "Optional e621 credentials are resolved from external E621_USERNAME and E621_API_KEY "
     "environment references; credentials are never CLI flags."
@@ -68,10 +71,6 @@ def add_acquisition_limits(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-redirects", type=int, default=5)
     parser.add_argument("--max-quarantine-bytes", type=int, default=128 * 1024 * 1024)
     parser.add_argument("--concurrency", type=int, choices=(1,), default=1)
-
-
-def utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def offline_replay_adapter(provider: str):

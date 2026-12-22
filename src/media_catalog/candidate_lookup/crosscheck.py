@@ -24,6 +24,7 @@ from media_catalog.candidate_lookup.planning import (
     _post_materials,
 )
 from media_catalog.candidate_lookup.service import CandidateLookupService
+from media_catalog.persistence.support import now as _now
 
 PROVIDERS: tuple[str, ...] = ("danbooru", "aibooru", "e621", "gelbooru", "sankaku", "sharkgone")
 
@@ -31,10 +32,6 @@ CORPORA = ("hash-material", "downloaded", "file-seeds", "all")
 RECHECK_MODES = ("unsearched", "stale", "force")
 
 TERMINAL_STATES = ("checked", "matched", "skipped", "failed")
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, slots=True)

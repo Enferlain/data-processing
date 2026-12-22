@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.discovery.support import digest, now
-from media_catalog.persistence.support import inserted_id
+from media_catalog.discovery.support import digest
+from media_catalog.persistence.support import inserted_id, now
 from media_catalog.remote_sync.x_enrichment import (
     check_x_handle_existence,
     enrich_x_accounts,

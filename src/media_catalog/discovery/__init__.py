@@ -9,13 +9,11 @@ from media_catalog.discovery.orchestration import (
     LOOKUP_PROVIDERS,
     DiscoveryOrchestrator,
 )
-from media_catalog.discovery.planning import PlannedSearch
 from media_catalog.discovery.posts import PostMatchManager
 from media_catalog.discovery.queries import DiscoveryQueries
 from media_catalog.discovery.review import MatchReviewService
 from media_catalog.discovery.scan import LinkOccurrenceScanner
 from media_catalog.discovery.support import digest as _digest
-from media_catalog.discovery.support import now as _now
 from media_catalog.links import (
     CANONICALIZER_VERSION,
     EXTRACTOR_VERSION,
@@ -23,6 +21,7 @@ from media_catalog.links import (
     SCORING_VERSION,
     recognize_url,
 )
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import LinkOccurrence
 
@@ -224,4 +223,7 @@ class DiscoveryService:
         )
 
 
-__all__ = ["LOOKUP_PROVIDERS", "DiscoveryOrchestrator", "PlannedSearch"]
+__all__ = [
+    "LOOKUP_PROVIDERS",
+    "DiscoveryOrchestrator",
+]

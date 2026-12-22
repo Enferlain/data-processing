@@ -34,10 +34,10 @@ from media_catalog.discovery.support import (
     digest,
     find_identity_candidate,
     identity_candidate_key,
-    now,
 )
 from media_catalog.lexical import RUNGS, rung_key
-from media_catalog.scoring import score_candidate_evidence
+from media_catalog.persistence.evidence import attach_and_rescore, insert_evidence_row
+from media_catalog.persistence.support import now
 
 SCORING_VERSION_KEY = "lexical-calibrated-v1"
 
@@ -698,50 +698,31 @@ class LexicalPass:
             f"{subject.name!r} ({subject.kind} on {subject.platform}) ↔ "
             f"{target.name!r} ({target.kind} on {target.platform})."
         )[:1000]
-        self.connection.execute(
-            """INSERT INTO match_evidence
-               (evidence_digest, stance, evidence_kind, direction, strength, detector,
-                detector_version, observed_at, explanation, components_json)
-               VALUES (?, 'supports', 'lexical_name', 'symmetric', 'weak', 'lexical-ladder',
-                       'vqv-v1', ?, ?, ?) ON CONFLICT DO NOTHING""",
-            (
-                evidence_digest,
-                now(),
-                explanation,
-                json.dumps(
-                    {
-                        "rung": rung,
-                        "subject_raw": subject.name,
-                        "subject_kind": subject.kind,
-                        "target_raw": target.name,
-                        "target_kind": target.kind,
-                    },
-                    sort_keys=True,
-                ),
+        evidence_id = insert_evidence_row(
+            self.connection,
+            evidence_digest=evidence_digest,
+            evidence_kind="lexical_name",
+            direction="symmetric",
+            strength="weak",
+            detector="lexical-ladder",
+            detector_version="vqv-v1",
+            observed_at=now(),
+            explanation=explanation,
+            components_json=json.dumps(
+                {
+                    "rung": rung,
+                    "subject_raw": subject.name,
+                    "subject_kind": subject.kind,
+                    "target_raw": target.name,
+                    "target_kind": target.kind,
+                },
+                sort_keys=True,
             ),
         )
-        evidence_id = int(
-            self.connection.execute(
-                "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
-                (evidence_digest,),
-            ).fetchone()[0]
-        )
-        self.connection.execute(
-            """INSERT INTO attribution_candidate_evidence
-               (attribution_candidate_id, evidence_id) VALUES (?, ?)
-               ON CONFLICT DO NOTHING""",
-            (candidate_id, evidence_id),
-        )
-        score, components, generation = score_candidate_evidence(
+        attach_and_rescore(
             self.connection,
-            "attribution_candidate_evidence",
-            "attribution_candidate_id",
-            candidate_id,
-        )
-        self.connection.execute(
-            """UPDATE attribution_match_candidates
-                  SET score = ?, score_components_json = ?, evidence_generation = ?,
-                      updated_at = ?
-                WHERE attribution_candidate_id = ?""",
-            (score, components, generation, now(), candidate_id),
+            kind="attribution",
+            candidate_id=candidate_id,
+            evidence_id=evidence_id,
+            observed_at=now(),
         )

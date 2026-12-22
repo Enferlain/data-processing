@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from media_catalog.adapters import Adapter, AdapterOperation
 from media_catalog.adapters.e621.config import PROVIDER_KEY as E621_PROVIDER_KEY
@@ -17,16 +16,13 @@ from media_catalog.library.planning import (
     replan_library_execution,
 )
 from media_catalog.library.probes import materialize_expansion_plan
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import LibraryExpansionExecutionRecord, LibraryExpansionPostRecord
 from media_catalog.remote_sync import MetadataSyncService, SyncLimits, SyncResult
 from media_catalog.remote_sync.executor import RetainedPage
 from media_catalog.remote_sync.persistence import NormalizedWriteResult
 from media_catalog.remote_sync.service import RemoteSyncOrigin
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, slots=True)

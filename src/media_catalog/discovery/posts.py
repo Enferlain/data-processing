@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from media_catalog.discovery.support import STRENGTH_SCORES, digest, now, parse_match_ref
+from media_catalog.discovery.support import STRENGTH_SCORES, digest, parse_match_ref
+from media_catalog.persistence.evidence import attach_and_rescore, insert_evidence_row
+from media_catalog.persistence.support import now
 from media_catalog.records import validate_relation
-from media_catalog.scoring import score_candidate_evidence
 
 
 class PostMatchManager:
@@ -77,38 +78,25 @@ class PostMatchManager:
                 ).fetchone()[0]
             )
             evidence_digest = digest("manual", key, explanation, strength)
-            self.connection.execute(
-                """INSERT INTO match_evidence
-                   (evidence_digest, stance, evidence_kind, direction, strength, detector,
-                    detector_version, observed_at, explanation, components_json)
-                   VALUES (?, 'supports', 'manual_assessment', ?, ?, 'manual', 'manual-v1',
-                           ?, ?, ?) ON CONFLICT DO NOTHING""",
-                (
-                    evidence_digest,
-                    "symmetric" if relation == "same_work" else "subject_to_target",
-                    strength,
-                    timestamp,
-                    explanation,
-                    json.dumps({"strength_points": STRENGTH_SCORES[strength]}, sort_keys=True),
+            evidence_id = insert_evidence_row(
+                self.connection,
+                evidence_digest=evidence_digest,
+                evidence_kind="manual_assessment",
+                direction="symmetric" if relation == "same_work" else "subject_to_target",
+                strength=strength,
+                detector="manual",
+                detector_version="manual-v1",
+                observed_at=timestamp,
+                explanation=explanation,
+                components_json=json.dumps(
+                    {"strength_points": STRENGTH_SCORES[strength]}, sort_keys=True
                 ),
             )
-            evidence_id = int(
-                self.connection.execute(
-                    "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
-                    (evidence_digest,),
-                ).fetchone()[0]
-            )
-            self.connection.execute(
-                """INSERT INTO post_candidate_evidence (post_candidate_id, evidence_id)
-                   VALUES (?, ?) ON CONFLICT DO NOTHING""",
-                (candidate_id, evidence_id),
-            )
-            score, components, generation = score_candidate_evidence(
-                self.connection, "post_candidate_evidence", "post_candidate_id", candidate_id
-            )
-            self.connection.execute(
-                """UPDATE post_match_candidates SET score = ?, score_components_json = ?,
-                          evidence_generation = ?, updated_at = ? WHERE post_candidate_id = ?""",
-                (score, components, generation, timestamp, candidate_id),
+            attach_and_rescore(
+                self.connection,
+                kind="post",
+                candidate_id=candidate_id,
+                evidence_id=evidence_id,
+                observed_at=timestamp,
             )
         return f"post:{candidate_id}"

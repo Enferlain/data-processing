@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,6 +20,12 @@ def platform_id(connection: sqlite3.Connection, platform: str) -> int:
     if row is None:
         raise ValueError(f"unknown catalog platform: {platform}")
     return int(row[0])
+
+
+def stable_digest(*parts: object) -> str:
+    """A stable content digest over the given parts (JSON-encoded, sorted keys)."""
+    encoded = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def now() -> str:

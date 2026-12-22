@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
-from pathlib import Path
 from typing import Any
 
 from media_catalog.acquisition.planning import (
@@ -12,18 +11,15 @@ from media_catalog.acquisition.planning import (
     evaluate_occurrence_variant,
     resolve_occurrence_variants,
 )
-from media_catalog.database import CatalogDatabase, snapshot_connection
-
-DatabaseSource = CatalogDatabase | Path | str
+from media_catalog.persistence.reads import (
+    DatabaseSource,
+)
+from media_catalog.persistence.reads import (
+    open_read_connection as _connection,
+)
 
 MAX_PAGE_SIZE = 200
 MAX_RELATED_ITEMS = 100
-
-
-def _connection(database: DatabaseSource) -> sqlite3.Connection:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database)
-    return CatalogDatabase.open_read_only(Path(database)).connection
 
 
 def _bounded_text(value: str | None, name: str, *, maximum: int = 500) -> str | None:

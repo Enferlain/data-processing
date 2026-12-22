@@ -34,6 +34,7 @@ from media_catalog.adapters.contracts import (
     NormalizedPage,
     ResponseEnvelope,
 )
+from media_catalog.adapters.contracts import utc_now as _utc_now
 from media_catalog.adapters.sankaku.config import (
     ADAPTER_VERSION,
     API_SCHEMA_VERSION,
@@ -52,10 +53,6 @@ _INVALID_TOKEN_SUFFIXES = ("unauthorized", "invalid-token", "invalid_token")
 # the typed-tag scan room to cross posts (a post embeds only a handful of
 # typed tag objects) while the response stays far under the byte cap.
 _ARTIST_SCAN_POSTS = 20
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _scrub(text: str, secrets: tuple[str, ...]) -> str:

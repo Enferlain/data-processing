@@ -39,6 +39,7 @@ from media_catalog.adapters.contracts import (
     NormalizedItem,
     NormalizedPage,
     ResponseEnvelope,
+    status_failure,
 )
 from media_catalog.adapters.pawchive.config import (
     ADAPTER_VERSION,
@@ -358,42 +359,13 @@ class PawchiveAdapter:
 
     def _raise_for_outcome(self, response: ResponseEnvelope) -> None:
         status = response.status_code
-        if status == 401:
-            raise AdapterFailure(
-                AdapterOutcome.AUTHENTICATION_REQUIRED,
-                "provider authentication is required",
-                status_code=401,
-            )
-        if status == 403:
-            raise AdapterFailure(
-                AdapterOutcome.AUTHORIZATION_DENIED,
-                "provider access was denied",
-                status_code=403,
-            )
-        if status == 404:
-            raise AdapterFailure(
-                AdapterOutcome.UNAVAILABLE, "provider record is unavailable", status_code=404
-            )
         if status == 410:
             raise AdapterFailure(
                 AdapterOutcome.DELETED, "provider record is deleted", status_code=410
             )
-        if status == 429:
-            raise AdapterFailure(
-                AdapterOutcome.RATE_LIMITED, "provider rate limit reached", status_code=429
-            )
-        if status >= 500:
-            raise AdapterFailure(
-                AdapterOutcome.TRANSIENT_PROVIDER,
-                "provider is temporarily unavailable",
-                status_code=status,
-            )
-        if not 200 <= status < 300:
-            raise AdapterFailure(
-                AdapterOutcome.UNAVAILABLE,
-                "provider request was unsuccessful",
-                status_code=status,
-            )
+        failure = status_failure(status)
+        if failure is not None:
+            raise failure
 
 
 def _media_entries(body: Mapping[str, Any]) -> list[Mapping[str, Any]]:

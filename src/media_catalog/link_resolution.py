@@ -16,18 +16,15 @@ from typing import NoReturn
 from urllib.parse import parse_qs, urlsplit
 
 from media_catalog.adapters.contracts import AdapterOperation
+from media_catalog.links import BOORU_INSTANCES
 
 _DIGITS = re.compile(r"^[1-9][0-9]*$")
+_SERVICE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _SANKAKU_ID = re.compile(r"^[A-Za-z0-9]{4,32}$")
 
 
 class LinkResolutionError(ValueError):
     """A URL no supported platform claims, with an actionable message."""
-
-
-_DIGITS = re.compile(r"^[1-9][0-9]*$")
-_SERVICE = re.compile(r"^[a-z][a-z0-9_-]*$")
-_SANKAKU_ID = re.compile(r"^[A-Za-z0-9]{4,32}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,12 +73,14 @@ def _query_post_id(query: dict[str, list[str]], url: str) -> str:
 # ── Per-platform resolvers ───────────────────────────────────────────────
 
 
+# Host vocabulary has one owner: links.BOORU_INSTANCES.  Each resolver family
+# derives its host table from it, so a host the URL recognizer learns is a
+# host resolution accepts, with the family's URL grammar deciding behavior.
+_DANBOORU_FAMILY_PLATFORMS = frozenset({"danbooru", "aibooru", "sharkgone"})
 _DANBOORU_HOST_PLATFORMS = {
-    "danbooru.donmai.us": "danbooru",
-    "aibooru.online": "aibooru",
-    "www.aibooru.online": "aibooru",
-    "booru.sharkgone.com": "sharkgone",
-    "www.booru.sharkgone.com": "sharkgone",
+    host: platform
+    for host, platform in BOORU_INSTANCES.items()
+    if platform in _DANBOORU_FAMILY_PLATFORMS
 }
 
 
@@ -107,7 +106,9 @@ def _danbooru_family(
     )
 
 
-_E621_HOST_PLATFORMS = {"e621.net": "e621", "e926.net": "e926"}
+_E621_HOST_PLATFORMS = {
+    host: platform for host, platform in BOORU_INSTANCES.items() if platform in {"e621", "e926"}
+}
 
 
 def _e621_family(url: str, host: str, path: list[str], query: dict[str, list[str]]) -> ResolvedLink:
@@ -127,12 +128,11 @@ def _e621_family(url: str, host: str, path: list[str], query: dict[str, list[str
     )
 
 
+_GELBOORU_QUERY_PLATFORMS = frozenset({"gelbooru", "safebooru", "rule34"})
 _GELBOORU_HOSTS = {
-    "gelbooru.com": "gelbooru",
-    "safebooru.org": "safebooru",
-    "rule34.xxx": "rule34",
-    "www.rule34.xxx": "rule34",
-    "api.rule34.xxx": "rule34",
+    host: platform
+    for host, platform in BOORU_INSTANCES.items()
+    if platform in _GELBOORU_QUERY_PLATFORMS
 }
 
 
@@ -202,20 +202,18 @@ def _pawchive(url: str, host: str, path: list[str], query: dict[str, list[str]])
     )
 
 
+def _platform_hosts(platform: str) -> tuple[str, ...]:
+    """Every known host of one platform, from the recognizer's vocabulary."""
+    return tuple(host for host, value in BOORU_INSTANCES.items() if value == platform)
+
+
 _HOST_RESOLVERS = {
-    "danbooru.donmai.us": _danbooru_family,
-    "aibooru.online": _danbooru_family,
-    "www.aibooru.online": _danbooru_family,
-    "booru.sharkgone.com": _danbooru_family,
-    "www.booru.sharkgone.com": _danbooru_family,
-    "e621.net": _e621_family,
-    "e926.net": _e621_family,
+    **dict.fromkeys(_DANBOORU_HOST_PLATFORMS, _danbooru_family),
+    **dict.fromkeys(_E621_HOST_PLATFORMS, _e621_family),
+    **dict.fromkeys(_platform_hosts("sankaku"), _sankaku),
+    **dict.fromkeys(_platform_hosts("pawchive"), _pawchive),
     "www.pixiv.net": _pixiv,
     "pixiv.net": _pixiv,
-    "sankaku.app": _sankaku,
-    "chan.sankakucomplex.com": _sankaku,
-    "www.pawchive.pw": _pawchive,
-    "pawchive.pw": _pawchive,
 }
 
 

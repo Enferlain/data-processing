@@ -53,8 +53,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from media_catalog.discovery.review import MatchReviewService
-from media_catalog.discovery.support import now
 from media_catalog.lexical import RUNGS, strongest_rung
+from media_catalog.persistence.support import now
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.resolution import evidence as evidence_module
 from media_catalog.work_graph import SharedComponent, WorkComponentIndex

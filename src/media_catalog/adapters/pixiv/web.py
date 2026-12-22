@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -37,6 +36,7 @@ from media_catalog.adapters import (
     NormalizedPage,
 )
 from media_catalog.adapters.contracts import ResponseEnvelope
+from media_catalog.adapters.contracts import utc_now as _now
 from media_catalog.adapters.pixiv.transport import (
     PIXIV_INSTANCE,
     PIXIV_PROVIDER,
@@ -58,10 +58,6 @@ _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def extract_web_links(body: Mapping[str, Any]) -> list[dict[str, str]]:

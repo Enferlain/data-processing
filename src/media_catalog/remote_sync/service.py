@@ -3,7 +3,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Protocol
 
 from media_catalog.adapters import (
@@ -17,6 +16,7 @@ from media_catalog.adapters import (
     validate_transport_pair,
 )
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
     RawRecord,
@@ -28,10 +28,6 @@ from media_catalog.records import (
 from .budget import BudgetExhausted, BudgetTracker, SyncLimits
 from .executor import BoundedRemoteExecutor, RetainedPage
 from .persistence import NormalizedPageWriter, NormalizedWriteResult
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True, slots=True)

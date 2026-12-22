@@ -18,10 +18,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
@@ -44,6 +42,8 @@ from media_catalog.adapters.contracts import (
     NormalizedPage,
     ResponseEnvelope,
 )
+from media_catalog.adapters.contracts import stable_id as _stable_id
+from media_catalog.adapters.contracts import utc_now as _utc_now
 from media_catalog.adapters.e621.config import (
     ADAPTER_VERSION,
     CONTINUATION_VERSION,
@@ -53,6 +53,7 @@ from media_catalog.adapters.e621.config import (
     e621_category_label,
     neutral_category,
 )
+from media_catalog.adapters.e621.credentials import E621Credentials
 from media_catalog.adapters.e621.shapes import (
     _bounded_lookup_text,
     _coerce_post_body,
@@ -94,16 +95,6 @@ def _artist_record_page_name(page: str | None) -> str | None:
     return name
 
 
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _stable_id(value: str, name: str) -> str:
-    if not value.isdecimal() or int(value) < 1:
-        raise ValueError(f"{name} must be a positive numeric stable ID")
-    return str(int(value))
-
-
 def _artist_fetch_id(value: str) -> str:
     if not value.isdecimal() or int(value) < 1:
         raise ValueError(
@@ -118,33 +109,6 @@ def _public_headers(headers: httpx.Headers) -> dict[str, str]:
     return {
         name: value for name, value in headers.items() if name.lower() in ALLOWED_RESPONSE_HEADERS
     }
-
-
-@dataclass(frozen=True, slots=True)
-class E621Credentials:
-    """Externally resolved e621 Basic-auth material; never persisted or logged."""
-
-    username: str = field(repr=False)
-    api_key: str = field(repr=False)
-
-    def __post_init__(self) -> None:
-        if not self.username or not self.api_key:
-            raise ValueError("both e621 username and API key are required")
-
-    @classmethod
-    def from_environment(
-        cls,
-        instance: E621Instance,
-        environ: Mapping[str, str] | None = None,
-    ) -> E621Credentials | None:
-        values = os.environ if environ is None else environ
-        username = values.get(instance.username_env)
-        api_key = values.get(instance.api_key_env)
-        if username is None and api_key is None:
-            return None
-        if not username or not api_key:
-            raise ValueError(f"configure both {instance.username_env} and {instance.api_key_env}")
-        return cls(username, api_key)
 
 
 class E621Adapter:

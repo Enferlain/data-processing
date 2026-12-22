@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from itertools import groupby, zip_longest
 from pathlib import Path
 
+from media_catalog.persistence.support import now as _now
+
 
 @dataclass(frozen=True, slots=True)
 class PairCandidate:
@@ -83,12 +85,6 @@ def _has_usable_media(
                 if target.is_relative_to(media_root.resolve()) and target.is_file():
                     return True
     return False
-
-
-def _now() -> str:
-    from datetime import UTC, datetime
-
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 AUTO_IDENTICAL_NOTE = (

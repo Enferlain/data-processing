@@ -3,26 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
-from pathlib import Path
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
-
-DatabaseSource = CatalogDatabase | Path | str
-
-
-@contextmanager
-def _connection(database: DatabaseSource) -> Iterator[sqlite3.Connection]:
-    if isinstance(database, CatalogDatabase):
-        snapshot = snapshot_connection(database)
-        try:
-            yield snapshot
-        finally:
-            snapshot.close()
-        return
-    with CatalogDatabase.open_read_only(Path(database)) as opened:
-        yield opened.connection
+from media_catalog.persistence.reads import DatabaseSource
+from media_catalog.persistence.reads import read_connection as _connection
 
 
 def list_lookup_runs(

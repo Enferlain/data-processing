@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.reads import open_read_connection as _connection
 
 
 def _redact_row_paths(row: dict[str, Any]) -> dict[str, Any]:
@@ -15,18 +15,6 @@ def _redact_row_paths(row: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, str) and value.startswith("/"):
             row[key] = "<redacted>"
     return row
-
-
-def _connection(database: CatalogDatabase | Path | str) -> tuple[sqlite3.Connection, bool]:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database), True
-    opened = CatalogDatabase.open_read_only(Path(database))
-    return opened.connection, True
-
-
-def _close_connection(connection: sqlite3.Connection, owned: bool) -> None:
-    if owned:
-        connection.close()
 
 
 def list_assets(
@@ -44,7 +32,7 @@ def list_assets(
     assertion metadata.
     """
 
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         clauses: list[str] = []
         values: list[Any] = []
@@ -83,7 +71,7 @@ def list_assets(
         )
         return [_redact_row_paths(dict(row)) for row in rows]
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def legacy_assertion_summary(
@@ -96,7 +84,7 @@ def legacy_assertion_summary(
     migration's ambiguous and currently unassociated assertions.
     """
 
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         rows = list(
             connection.execute(
@@ -118,7 +106,7 @@ def legacy_assertion_summary(
             "by_classification": by_classification,
         }
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def get_asset(
@@ -141,7 +129,7 @@ def get_asset_detail(
     if asset is None:
         return None
     asset_id = int(asset["asset_id"])
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         locations = [
             dict(row)
@@ -197,13 +185,13 @@ def get_asset_detail(
             "occurrences": occurrences,
         }
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def list_adoption_runs(
     database: CatalogDatabase | Path | str, *, status: str | None = None
 ) -> list[dict[str, Any]]:
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         if status is None:
             rows = connection.execute("SELECT * FROM adoption_runs ORDER BY adoption_run_id DESC")
@@ -214,11 +202,11 @@ def list_adoption_runs(
             )
         return [dict(row) for row in rows]
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def get_adoption_run(database: CatalogDatabase | Path | str, run_id: int) -> dict[str, Any] | None:
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         run = connection.execute(
             "SELECT * FROM adoption_runs WHERE adoption_run_id = ?", (run_id,)
@@ -244,13 +232,13 @@ def get_adoption_run(database: CatalogDatabase | Path | str, run_id: int) -> dic
         ]
         return {"run": dict(run), "items": items, "attempts": attempts}
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def list_failed_adoption_items(
     database: CatalogDatabase | Path | str, *, run_id: int | None = None
 ) -> list[dict[str, Any]]:
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         if run_id is None:
             rows = connection.execute(
@@ -267,13 +255,13 @@ def list_failed_adoption_items(
             )
         return [dict(row) for row in rows]
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 def find_exact_duplicates(database: CatalogDatabase | Path | str) -> list[dict[str, Any]]:
     """Return assets referenced by more than one media occurrence."""
 
-    connection, owned = _connection(database)
+    connection = _connection(database)
     try:
         rows = connection.execute(
             """SELECT a.verified_sha256 AS sha256, a.asset_id,
@@ -286,7 +274,7 @@ def find_exact_duplicates(database: CatalogDatabase | Path | str) -> list[dict[s
         )
         return [dict(row) for row in rows]
     finally:
-        _close_connection(connection, owned)
+        connection.close()
 
 
 class AssetQueryService:

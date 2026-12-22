@@ -13,12 +13,12 @@ operator-supplied declared evidence on their file seed (bead
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.imports.sidecar import SidecarStore
+from media_catalog.persistence.support import now as _now
 from media_catalog.seeding import SeedMaterializationService
 
 MEDIA_EXTENSIONS = frozenset(
@@ -38,10 +38,6 @@ MEDIA_EXTENSIONS = frozenset(
 )
 
 _MAX_FILES_PER_BATCH = 200_000
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def ingest_folder(

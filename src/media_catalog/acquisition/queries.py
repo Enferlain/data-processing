@@ -1,36 +1,20 @@
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.persistence.reads import (
+    DatabaseSource,
+)
+from media_catalog.persistence.reads import (
+    one as _one_on,
+)
+from media_catalog.persistence.reads import (
+    open_read_connection as _connection,
+)
+from media_catalog.persistence.reads import (
+    rows as _rows_on,
+)
 from media_catalog.records import validate_acquisition_run_status
-
-DatabaseSource = CatalogDatabase | Path | str
-
-
-def _connection(database: DatabaseSource) -> sqlite3.Connection:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database)
-    return CatalogDatabase.open_read_only(Path(database)).connection
-
-
-def _rows_on(
-    connection: sqlite3.Connection,
-    sql: str,
-    parameters: tuple[object, ...] = (),
-) -> list[dict[str, Any]]:
-    return [dict(row) for row in connection.execute(sql, parameters)]
-
-
-def _one_on(
-    connection: sqlite3.Connection,
-    sql: str,
-    parameters: tuple[object, ...],
-) -> dict[str, Any] | None:
-    row = connection.execute(sql, parameters).fetchone()
-    return None if row is None else dict(row)
 
 
 def list_acquisition_plans(

@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from media_catalog.discovery.support import now, parse_match_ref
+from media_catalog.discovery.support import parse_match_ref
+from media_catalog.persistence.support import now
 from media_catalog.projections.handle_resolution import reference_corroboration
 from media_catalog.records import validate_review_state
 

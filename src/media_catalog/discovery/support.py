@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from media_catalog.scoring import STRENGTH_SCORES as STRENGTH_SCORES
@@ -73,10 +72,6 @@ def parse_match_ref(value: str) -> tuple[str, int]:
     if not separator or kind not in {"account", "attribution", "post"} or not raw_id.isdigit():
         raise ValueError(f"invalid candidate reference: {value}")
     return kind, int(raw_id)
-
-
-def now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def public_url(value: str) -> str:

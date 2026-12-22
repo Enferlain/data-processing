@@ -29,8 +29,8 @@ from media_catalog.library.contracts import (
     ExpansionTargetChoice,
     ExpansionTargetKind,
     LibraryExpansionPlan,
-    stable_digest,
 )
+from media_catalog.persistence.support import stable_digest
 
 DatabaseSource = CatalogDatabase | Path | str
 MAX_EXCLUSIONS = 100

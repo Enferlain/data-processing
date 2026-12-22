@@ -42,11 +42,10 @@ from media_catalog.discovery.support import (
     digest,
     find_identity_candidate,
     identity_candidate_key,
-    now,
 )
 from media_catalog.lexical import RUNGS, rung_key
-from media_catalog.persistence.support import inserted_id
-from media_catalog.scoring import score_candidate_evidence
+from media_catalog.persistence.evidence import attach_and_rescore, insert_evidence_row
+from media_catalog.persistence.support import inserted_id, now
 from media_catalog.work_graph import Lineage, aggregate_lineages
 
 SCORING_VERSION_KEY = "work-graph-calibrated-v2"
@@ -284,60 +283,40 @@ class WorkGraphPass:
                 else "; names disagree at every rung."
             )
         )[:1000]
-        self.connection.execute(
-            """INSERT INTO match_evidence
-               (evidence_digest, stance, evidence_kind, direction, strength, detector,
-                detector_version, observed_at, explanation, components_json)
-               VALUES (?, 'supports', 'artist_pair_lineage', 'symmetric', ?, 'work-graph',
-                       'jmo-v2', ?, ?, ?) ON CONFLICT DO NOTHING""",
-            (
-                evidence_digest,
-                strength,
-                now(),
-                explanation,
-                json.dumps(
-                    {
-                        "platform_a": lineage.platform_a,
-                        "tag_a": lineage.tag_a,
-                        "platform_b": lineage.platform_b,
-                        "tag_b": lineage.tag_b,
-                        "distinct_works": lineage.distinct_works,
-                        "post_pairs": lineage.post_pairs,
-                        "multi_pair_works": lineage.multi_pair_works,
-                        "name_agreement": agreement,
-                        "work_bindings": sorted(lineage.bindings),
-                        "side_channels": {
-                            "a": channels_a,
-                            "b": channels_b,
-                        },
-                        "example_work_keys": sorted(lineage.works)[:MAX_EXAMPLES],
+        evidence_id = insert_evidence_row(
+            self.connection,
+            evidence_digest=evidence_digest,
+            evidence_kind="artist_pair_lineage",
+            direction="symmetric",
+            strength=strength,
+            detector="work-graph",
+            detector_version="jmo-v2",
+            observed_at=now(),
+            explanation=explanation,
+            components_json=json.dumps(
+                {
+                    "platform_a": lineage.platform_a,
+                    "tag_a": lineage.tag_a,
+                    "platform_b": lineage.platform_b,
+                    "tag_b": lineage.tag_b,
+                    "distinct_works": lineage.distinct_works,
+                    "post_pairs": lineage.post_pairs,
+                    "multi_pair_works": lineage.multi_pair_works,
+                    "name_agreement": agreement,
+                    "work_bindings": sorted(lineage.bindings),
+                    "side_channels": {
+                        "a": channels_a,
+                        "b": channels_b,
                     },
-                    sort_keys=True,
-                ),
+                    "example_work_keys": sorted(lineage.works)[:MAX_EXAMPLES],
+                },
+                sort_keys=True,
             ),
         )
-        evidence_id = int(
-            self.connection.execute(
-                "SELECT evidence_id FROM match_evidence WHERE evidence_digest = ?",
-                (evidence_digest,),
-            ).fetchone()[0]
-        )
-        self.connection.execute(
-            """INSERT INTO attribution_candidate_evidence
-                   (attribution_candidate_id, evidence_id) VALUES (?, ?)
-               ON CONFLICT DO NOTHING""",
-            (candidate_id, evidence_id),
-        )
-        score, components, generation = score_candidate_evidence(
+        attach_and_rescore(
             self.connection,
-            "attribution_candidate_evidence",
-            "attribution_candidate_id",
-            candidate_id,
-        )
-        self.connection.execute(
-            """UPDATE attribution_match_candidates
-                  SET score = ?, score_components_json = ?, evidence_generation = ?,
-                      updated_at = ?
-                WHERE attribution_candidate_id = ?""",
-            (score, components, generation, now(), candidate_id),
+            kind="attribution",
+            candidate_id=candidate_id,
+            evidence_id=evidence_id,
+            observed_at=now(),
         )

@@ -4,11 +4,11 @@ import hashlib
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.output import bounded_error, public_path
+from media_catalog.persistence.support import now
 from media_catalog.persistence.writer import CatalogWriter
 
 CountMap = dict[str, dict[str, int]]
@@ -34,10 +34,6 @@ class ImportReport:
             "counts": self.counts,
             "reused": self.reused,
         }
-
-
-def now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def source_digest(path: Path) -> tuple[str, int]:

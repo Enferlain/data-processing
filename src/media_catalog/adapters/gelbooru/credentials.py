@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from media_catalog.adapters.credentials import env_pair, optional_env_pair
 from media_catalog.adapters.gelbooru.config import GelbooruInstance
 
 
@@ -30,11 +30,7 @@ class GelbooruCredentials:
         instance: GelbooruInstance,
         environ: Mapping[str, str] | None = None,
     ) -> GelbooruCredentials:
-        values = os.environ if environ is None else environ
-        user_id = values.get(instance.user_id_env)
-        api_key = values.get(instance.api_key_env)
-        if not user_id or not api_key:
-            raise ValueError(f"configure both {instance.user_id_env} and {instance.api_key_env}")
+        user_id, api_key = env_pair(environ, instance.user_id_env, instance.api_key_env)
         return cls(user_id, api_key)
 
     @classmethod
@@ -49,14 +45,10 @@ class GelbooruCredentials:
         misconfiguration and refuses rather than half-authenticating.
         """
 
-        values = os.environ if environ is None else environ
-        user_id = values.get(instance.user_id_env)
-        api_key = values.get(instance.api_key_env)
-        if user_id is None and api_key is None:
+        pair = optional_env_pair(environ, instance.user_id_env, instance.api_key_env)
+        if pair is None:
             return None
-        if user_id is None or api_key is None:
-            raise ValueError(f"configure both {instance.user_id_env} and {instance.api_key_env}")
-        return cls(user_id, api_key)
+        return cls(*pair)
 
     def secret_values(self) -> tuple[str, str]:
         """Credential values for sanitization passes; never rendered directly."""

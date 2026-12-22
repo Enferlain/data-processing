@@ -229,7 +229,7 @@ def create_handler(state: LabelingState, media_root: Path) -> type[BaseHTTPReque
                 self._send(b"not found", "text/plain", 404)
 
         def do_POST(self) -> None:
-            from media_catalog.discovery.support import now as _now
+            from media_catalog.persistence.support import now as _now
 
             if urlparse(self.path).path != "/label":
                 self._send(b"not found", "text/plain", 404)

@@ -29,7 +29,10 @@ from media_catalog.adapters.contracts import (
     NormalizedLookupResult,
     NormalizedPage,
     ResponseEnvelope,
+    status_failure,
 )
+from media_catalog.adapters.contracts import stable_id as _stable_id
+from media_catalog.adapters.contracts import utc_now as _utc_now
 from media_catalog.adapters.gelbooru.config import (
     ADAPTER_VERSION,
     CONTINUATION_VERSION,
@@ -41,11 +44,6 @@ from media_catalog.adapters.gelbooru.config import (
 )
 from media_catalog.adapters.gelbooru.credentials import GelbooruCredentials
 from media_catalog.adapters.gelbooru.redaction import sanitize_exception
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
 
 _MAX_LOOKUP_TEXT = 200
 _MD5_LOOKUP_RE = re.compile(r"[0-9a-f]{32}")
@@ -578,42 +576,9 @@ class GelbooruAdapter:
 
     def _raise_for_outcome(self, response: ResponseEnvelope) -> None:
         """Map HTTP status codes to typed AdapterFailure outcomes."""
-        if response.status_code == 401:
-            raise AdapterFailure(
-                AdapterOutcome.AUTHENTICATION_REQUIRED,
-                "provider authentication is required",
-                status_code=401,
-            )
-        if response.status_code == 403:
-            raise AdapterFailure(
-                AdapterOutcome.AUTHORIZATION_DENIED,
-                "provider access was denied",
-                status_code=403,
-            )
-        if response.status_code == 404:
-            raise AdapterFailure(
-                AdapterOutcome.UNAVAILABLE,
-                "provider record is unavailable",
-                status_code=404,
-            )
-        if response.status_code == 429:
-            raise AdapterFailure(
-                AdapterOutcome.RATE_LIMITED,
-                "provider rate limit reached",
-                status_code=429,
-            )
-        if response.status_code >= 500:
-            raise AdapterFailure(
-                AdapterOutcome.TRANSIENT_PROVIDER,
-                "provider is temporarily unavailable",
-                status_code=response.status_code,
-            )
-        if not 200 <= response.status_code < 300:
-            raise AdapterFailure(
-                AdapterOutcome.UNAVAILABLE,
-                "provider request was unsuccessful",
-                status_code=response.status_code,
-            )
+        failure = status_failure(response.status_code)
+        if failure is not None:
+            raise failure
 
     def _raise_for_error_envelope(self, body: object) -> None:
         """Detect Gelbooru error envelopes in a 200 response body."""
@@ -1090,13 +1055,6 @@ class GelbooruAdapter:
                 continue
             items.extend(self._post_items(post))
         return items
-
-
-def _stable_id(value: str, name: str) -> str:
-    """Validate and normalize a positive numeric stable ID."""
-    if not isinstance(value, str) or not value.isdecimal() or int(value) < 1:
-        raise ValueError(f"{name} must be a positive numeric stable ID")
-    return str(int(value))
 
 
 def _listing_target_text(value: str) -> str:
