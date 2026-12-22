@@ -56,10 +56,11 @@ family or a concrete workflow requires it.
 ## What this can become
 
 Because the evidence layer retains every observation and where each fact came from, later
-surfaces are projections with stated policies rather than destructive migrations: media-library
-views, training datasets with per-field source attribution, research tables, and bounded
-JSONL/CSV exports. None of these projection surfaces exist yet — this is direction, not a
-feature list — and any future projection must state its selection, ordering, and field-source
+surfaces are projections with stated policies rather than destructive migrations. The first
+such surface exists: bounded, reproducible JSONL/CSV export projections (`catalog export
+plan|run`) with a full manifest recipe and deterministic selection digests. Direction for
+later surfaces — media-library views, training datasets with per-field source attribution,
+research tables — any future projection must state its selection, ordering, and field-source
 policy instead of silently choosing for you.
 
 ## Tool guides

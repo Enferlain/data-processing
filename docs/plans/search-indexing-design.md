@@ -226,7 +226,7 @@ similarity needs a scan or a purpose-built structure. Danbooru's open-source
 IQDB stores fingerprints in SQLite with add/remove/query — a compatible
 local index could make "visually similar within my corpus" a `lookup-v1`
 sibling format (`iqdb-v1`). Constraint from
-`docs/plans/matching-crop-resistant-evaluation.md`: whole-image hashes
+`docs/archive/matching-crop-resistant-evaluation.md`: whole-image hashes
 (incl. phash) are crop-blind and segmentation-based region matching was
 eliminated — fingerprint indexes help for re-encodes/resizes/transcodes, not
 crops. No implementation until a demonstrated query needs it.

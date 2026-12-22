@@ -1,6 +1,6 @@
 # Project roadmap
 
-Last updated: 2026-10-16
+Last updated: 2026-12-22
 
 ## Goal
 
@@ -47,7 +47,11 @@ deliberately deferred.
 
 ## Current state
 
-The `add-artist-library-expansion` milestone is complete and archived. The `add-e621-metadata-adapter`
+> The chronological entries in this section run to 2026-10-16; later history lives in the
+> [changelog](CHANGELOG.md) and the archived OpenSpec changes. The current milestone section
+> below carries the active direction.
+
+The `add-artist-library-expansion` milestone is complete and archived. The
 OpenSpec change under Bead `data-processing-7cy` is complete and archived.
 
 The `add-gelbooru-metadata-adapter` OpenSpec change under Bead `data-processing-fql` is complete and
@@ -61,7 +65,7 @@ first data family. Existing schema, data, and tools are unaffected — the kerne
 and boundary change for concepts the schema already implements. The provenance-kernel
 architectural pass (Bead `data-processing-u1d`) is complete and archived the same day: the kernel
 plan's mapping is verified against migrations 0001-0011, the standalone `provenance-kernel`
-capability spec is synced into the main specs (now 15 capabilities), and the two persistence
+capability spec is synced into the main specs (now 34 capabilities), and the two persistence
 follow-ups are absorbed. Its remaining storage-enforcement gaps were closed on 2026-10-04
 (Beads `data-processing-ts5` and `data-processing-5de`, migrations 0012-0013).
 
@@ -72,7 +76,7 @@ archived with its delta specs synced into the main specs. All quality gates gree
 
 Since 2026-10-05 the capability thread has advanced without declaring a new milestone: the
 supervised matching spike recorded its first measured evidence
-([matching-spike-evidence.md](docs/plans/matching-spike-evidence.md), 2026-10-05); the
+([matching-spike-evidence.md](docs/decisions/matching-spike-evidence.md), 2026-10-05); the
 materialize-a-seed change (Bead `data-processing-8b2`, archived 2026-10-07) gave non-recorded
 items an entry point — `catalog seed create` ingests an operator-held evidence bundle and
 optional local bytes into a provenance-recorded stub post that plans lookups exactly like a
@@ -319,7 +323,17 @@ surface. Delivered (2026-10-03, Bead `data-processing-iso`, archived change
 The workflow terminal is a ready acquisition plan; downloads remain an explicit separate action.
 No new tables, engines, or provider primitives were added.
 
-## Current milestone: none active
+## Current milestone: artist-centric identity workflow
+
+The active thread is the artist-centric identity workflow epic (Bead `data-processing-29i`):
+start from an artist or their work, discover and review their cross-platform identity through
+one coherent workflow, and plan library expansion from confirmed identities. The surfaces this
+thread has landed since 2026-10-16 include the artist identity review queue and localhost UI,
+automated identity resolution (policy-authored decisions through R1-R9 with full decision
+provenance, migration 0054), whole-catalog cross-check batches, identity portfolios, deliberate
+harvesting through `catalog assets download-fresh`, X timeline ingestion (active OpenSpec change
+`add-x-timeline-ingestion`: implementation complete, live-capture verification tasks pending),
+and the offline similarity-corpus report feeding the deferred matching experiments.
 
 The provenance-kernel storage-enforcement gaps are closed (Beads `data-processing-ts5` and
 `data-processing-5de`, 2026-10-04, migrations 0012-0013). The **work and relationship model
@@ -327,25 +341,14 @@ The provenance-kernel storage-enforcement gaps are closed (Beads `data-processin
 `add-work-relationship-model`): work anchors, the uniform typed-relationship table with
 epistemic status and canonical orientation, evidence through the shared ledger, append-only
 review, trigger-enforced immutability (migration 0015), the deterministic seeder
-(`same_bytes`, `thumbnail_of`, `reposted_from`), and the `works` export projection. The
-design settled the gh#2 semantic decision table and the gh#3 lifecycle before any
-migration. Follow-ups now unblocked: reviewed-candidate materialization into
-relationships, grouping objects (series/pools/sets — beads `data-processing-cyp`/`vus`),
-and the fuzzy-matcher research half (bead `qi7`) whose proposals arrive as `inferred`
-candidates.
+(`same_bytes`, `thumbnail_of`, `reposted_from`), and the `works` export projection.
 
-The supervised matching research spike — curating fixtures of real originals, recompressions,
-mirrors, and crops from the already-synced catalog and measuring which signals (exact hashes,
-perceptual hashes, dimensions, chronology) actually separate them, so thresholds and
-false-positive rates are evidence rather than guesses — is split into its own lower-priority
-Bead `data-processing-8nj` (2026-10-04). It is required only before fuzzy matchers propose
-relationships; it does not gate the schema work.
+The supervised matching research spike (Bead `data-processing-8nj`, 2026-10-04) remains
+deliberately deferred: its corpus tooling now runs offline from retained facts (the
+similarity-corpus report and the scripts/matching-spike harness), and its findings are
+recorded in [matching-spike-evidence.md](docs/decisions/matching-spike-evidence.md). It gates
+only fuzzy matchers proposing relationships; no product surface consumes it yet.
 
-A concrete practical workflow — export projections, metadata refresh, a specific provider — may
-take priority instead; see **Planned after the current milestone**. A 2026-10-04 gap analysis
-against [raw_future_plan.md](docs/plans/raw_future_plan.md) found the export-projection layer to
-be the other half of the remaining distance and the highest-leverage non-Phase-D work; it is
-tracked as Bead `data-processing-1oi` (unclaimed).
 
 ## Planned after the current milestone
 
@@ -386,7 +389,7 @@ tracked as Bead `data-processing-1oi` (unclaimed).
 Image similarity is useful for proposing review candidates, but it is not reliable enough to be an
 automatic truth mechanism. This research is the entry door of the Phase D milestone and is eligible now that the
 reviewed-target workflow milestone is complete. The first measured evidence is in
-[matching-spike-evidence.md](docs/plans/matching-spike-evidence.md) (2026-10-05): over 133
+[matching-spike-evidence.md](docs/decisions/matching-spike-evidence.md) (2026-10-05): over 133
 labeled real-data pairs, every same-image/same-work positive sat at phash@8 distance ≤ 10 and
 every unrelated negative at ≥ 22, with provider-labeled re-encodes, thumbnails, mirrors, and a
 three-variation candidate group measured; thresholds stay proposal evidence, never conclusions.

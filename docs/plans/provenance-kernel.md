@@ -1,7 +1,7 @@
 # Provenance kernel plan
 
-Status: accepted direction, implementation pending
-Last updated: 2026-10-04
+Status: accepted direction; the kernel contracts are implemented and storage-enforced
+Last updated: 2026-12-22
 
 Related: the [media catalog plan](cross-platform-media-catalog.md) is the media-family domain plan
 under this framing; the [roadmap](../../ROADMAP.md) tracks milestone state; the discussion that

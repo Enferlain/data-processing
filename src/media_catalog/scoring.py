@@ -16,7 +16,7 @@ recorded before the auto rule existed.  Rates are Laplace-smoothed
 (``(sv+1)/(n+2)``) so thin families cannot swing to the extremes; the
 Wilson 95% interval rides along in the score components as the honest
 uncertainty record.  Revisit Beta calibration once families pass ~100-200
-labels (docs/research/Abstention-First Entity Resolution.md).
+labels (docs/research/library/abstention-first-entity-resolution.md).
 """
 
 from __future__ import annotations

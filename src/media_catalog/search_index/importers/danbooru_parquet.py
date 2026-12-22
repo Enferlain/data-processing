@@ -1,6 +1,6 @@
 """Danbooru community snapshot (parquet) → lookup-v1 posts projection.
 
-Bootstrap source per ``docs/plans/booru_investigation.md``:
+Bootstrap source per ``docs/research/booru-investigation.md``:
 ``nyanko-devs/danbooru2026`` ``metadata/posts-snapshot.parquet`` — 4.1 GB,
 11.7M rows, verified schema (id, md5, source, parent_id, file_ext,
 image_width/height, created_at/updated_at timestamps, is_deleted, is_banned,

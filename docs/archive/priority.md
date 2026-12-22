@@ -2,8 +2,12 @@
 
 **Project:** [Enferlain/data-processing](https://github.com/Enferlain/data-processing)  
 **Baseline:** `main` — `8a0915c` (2026-11-01)  
-**Status:** Proposed development priorities  
+**Status:** Superseded (2026-12-22) — the P0 backlog largely landed (discovery
+orchestration 2026-11-02, crosscheck 2026-11-12, danbooru index 2026-11-14, as-of reports
+2026-11-24); current direction lives in [../../ROADMAP.md](../../ROADMAP.md). Preserved
+verbatim as historical record.
 **Scope:** Core capabilities, integration, reliability, and future expansion
+
 
 ---
 

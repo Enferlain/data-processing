@@ -1,7 +1,7 @@
 """Fixture seeds for the matching research spike.
 
 Contains only public inputs: the cross-platform example groups transcribed
-from docs/plans/test_list.md (provider URLs already tracked there) and the
+from docs/archive/test-list.md (provider URLs already tracked there) and the
 deterministic sampling configuration. No bookmark-derived identifiers belong
 here — build_manifest.py derives those from the local catalog at run time so
 private data never enters the tracked tree.

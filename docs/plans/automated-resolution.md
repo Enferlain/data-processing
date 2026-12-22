@@ -16,7 +16,7 @@ The lineage, source documents first:
    must support): "items matched against sources from other databases (both
    recorded and non recorded items)" — matching is a core requirement; it says
    nothing about manual confirmation.
-2. **`docs/research/Abstention-First Entity Resolution.md`** (the research
+2. **`docs/research/library/abstention-first-entity-resolution.md`** (the research
    base): defines a THREE-TIER calibrated gate — "θ₁ auto-merge, θ₂
    clerical review, θ₃ auto-non-match" (lines 15, 45, and the recommended
    pipeline step 4: "Calibrated Selective Gate (NP / SCRC)"). Auto-merge at
@@ -28,7 +28,7 @@ The lineage, source documents first:
    similar-looking image can be evidence, but none of those facts **silently**
    becomes identity" — the operative word is *silently*: a provenance
    requirement (no unrecorded promotion), not an automation ban.
-4. **`docs/research/TRIAGE.md`** (2026-11-14): "Rejected: EM/posterior
+4. **`docs/decisions/research-triage.md`** (2026-11-14): "Rejected: EM/posterior
    auto-merge gates (miscalibration risk)" — correctly rejected the
    *uncalibrated EM-posterior* gate mechanism specifically.
 5. **The capability specs** (written per-change during implementation):
@@ -47,6 +47,14 @@ The lineage, source documents first:
    (`attribution_candidate_decisions`) has no author/policy columns at all —
    there is no mechanism that COULD record a machine decision. 816
    propositions pend; 6 are confirmed (all operator-clicked).
+
+> Historical audit snapshot (2026-12-13): the counts above predate later runs, and the
+> "no author/policy columns" finding is superseded — migration 0054 added the
+> `decision_provenance` side table with `decision_author IN ('operator','policy')`,
+> `policy_version`, `rule_id`, and `inputs_json` when this directive landed
+> (archived change `2026-12-14-add-automated-identity-resolution`). The audit is kept
+> verbatim as the evidence that motivated the design.
+
 
 **Conclusion**: the missing piece is not permission but machinery — the
 calibrated gate (rule-based, per this directive), evidence materialization

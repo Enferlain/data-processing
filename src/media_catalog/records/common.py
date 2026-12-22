@@ -69,7 +69,7 @@ REMOTE_OPERATIONS = frozenset(
     }
 )
 # Per-platform remote-operation registry (non-media-consumer spike F2,
-# docs/plans/non-media-consumer-spike.md): a platform key maps to the
+# docs/archive/non-media-consumer-spike.md): a platform key maps to the
 # operations its runs may honestly declare. The media family maps every
 # shipped platform key to the shared media set; a non-media family registers
 # its own operation names under its own platform key, never borrows the media

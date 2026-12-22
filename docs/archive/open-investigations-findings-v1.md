@@ -1,6 +1,9 @@
 # Open investigations — research findings
 
 **Date:** 2026-12-12  
+**Superseded:** by [`OPEN-INVESTIGATIONS-FINDINGS-v2`](../research/OPEN-INVESTIGATIONS-FINDINGS-v2.md)
+  (2026-12-12), which replaced the earlier policy-gated recommendations; kept verbatim.
+
 **Project:** `Enferlain/data-processing`  
 **Reviewed checkpoint:** [`336cf616`](https://github.com/Enferlain/data-processing/commit/336cf616)  
 **Companion document:** `OPEN-INVESTIGATIONS.md`

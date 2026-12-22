@@ -115,22 +115,23 @@ break the `test_review_queue` cross-imports and the ~20 fixture-path expressions
 
 ```
 docs/
-  README.md          # single index with a Status column: current | active | decisions | research | historical
+  README.md          # single index with a Status column: current | active | decision | research | historical
   architecture.md    # NEW central map: layering, subsystem index linking every README, import rules
   tools/             # tool guides only: media-catalog.md, x-likes.md
-  guides/            # feature guides: local-search-indexes.md (moves out of tools/)
+  guides/            # feature guides: local-search-indexes.md (moved out of tools/)
   plans/             # active/current: provenance-kernel, cross-platform-media-catalog,
                      #   raw_requirements, search-indexing-design, automated-resolution,
                      #   gelbooru-fixture-contract
-  decisions/         # landed decision records that still govern code: temporal-semantics,
-                     #   evidence-dependence, mirror-vs-live, TRIAGE, raw_future_plan
+  decisions/         # landed records that still govern code: temporal-semantics,
+                     #   evidence-dependence, mirror-vs-live, research-triage (TRIAGE),
+                     #   raw-future-plan, matching-spike-evidence (cited standing constraint)
   research/          # open investigations: OPEN-INVESTIGATIONS(+v2), danbooru-table-profiling,
-                     #   booru_investigation (gelbooru half open), storage-reference-data-agenda (renamed)
+                     #   booru-investigation (gelbooru half open), storage-reference-data-agenda (renamed)
   research/library/  # external surveys (renamed kebab-case)
-  archive/           # completed/superseded, verbatim: priority.md, matching-spike-evidence.md,
+  archive/           # completed/superseded, verbatim with status banners: priority.md,
                      #   qi7-image-hash-study.md, matching-crop-resistant-evaluation.md,
                      #   metadata-audit.md, non-media-consumer-spike.md, kemono/kohakugbc/togeari
-                     #   notes, test_list.md, OPEN-INVESTIGATIONS-FINDINGS.md (v1), this plan at completion
+                     #   notes, test-list.md, open-investigations-findings-v1.md
 ```
 
 All moves via `git mv`; every inbound link updated in the same unit; grep-verified. Stale

@@ -98,7 +98,7 @@ uv run catalog index import catalog-output/catalog.sqlite3 \
    --artifact catalog-output/catalog-indexes/danbooru/downloads/posts-snapshot.parquet --json
 ```
 
-Danbooru has no e621-style daily export; per `docs/plans/booru_investigation.md`
+Danbooru has no e621-style daily export; per `docs/research/booru-investigation.md`
 the projection bootstraps from a community snapshot parquet
 (`nyanko-devs/danbooru2026` `metadata/posts-snapshot.parquet`, 4.1 GB, ~11.7M
 rows — operator-supplied; no `--download`). The snapshot is bootstrap material,
@@ -115,4 +115,4 @@ The e621 daily database exports (posts, artists; gzipped CSV with published SHA-
 listed at `/db_exports.json`) and the danbooru community snapshot parquet are the first
 artifact sources; per-provider refresh strategies (watermark/sync) are planned
 follow-ups; the design is `docs/plans/search-indexing-design.md` and
-`docs/plans/booru_investigation.md`.
+`docs/research/booru-investigation.md`.

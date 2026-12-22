@@ -731,7 +731,7 @@ which reconstructs field histories from observations at or before the cutoff and
 re-resolves current values within that set (the cutoff participates in the spec digest:
 different cutoffs are different recipes). Other kinds refuse a timestamp cutoff today; their
 current columns resolve against all retained observations by construction. See
-`docs/plans/temporal-semantics.md` for the five-timestamp vocabulary and the
+`docs/decisions/temporal-semantics.md` for the five-timestamp vocabulary and the
 reconstruction rules.
 
 The manifest sidecar (`<kind>-projection.manifest.json`) is the audit record: projection kind
