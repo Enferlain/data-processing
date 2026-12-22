@@ -17,6 +17,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from support import NOW, _catalog, _no_sleep, _seed_claim
+
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery.support import digest
 from media_catalog.persistence.support import inserted_id, now
@@ -32,8 +34,6 @@ from x_likes.provider import (
     ProviderError,
     ProviderUnavailable,
 )
-
-NOW = "2026-01-01T00:00:00Z"
 
 
 class _StubClient:
@@ -130,40 +130,12 @@ def _seed_post(connection: sqlite3.Connection, native_id: str, account_id: int) 
     return post_id
 
 
-def _seed_claim(connection: sqlite3.Connection, url: str, entity_id: int = 1) -> None:
-    connection.execute(
-        """INSERT OR IGNORE INTO attribution_entities
-               (platform_id, provider_attribution_id, adapter_version,
-                availability, first_seen_at, last_seen_at)
-           VALUES ((SELECT platform_id FROM platforms WHERE platform_key = 'e621'),
-                   ?, 'adapter-v1', 'available', ?, ?)""",
-        (f"e:{entity_id}", NOW, NOW),
-    )
-    # The URL references the catalog entity id (a fresh catalog assigns 1..N
-    # in insertion order, so the requested ids are the real ones).
-    connection.execute(
-        "INSERT INTO attribution_urls (attribution_entity_id, url, observed_at) VALUES (?, ?, ?)",
-        (entity_id, url, NOW),
-    )
-
-
-def _catalog(tmp_path: Path) -> Path:
-    path = tmp_path / "catalog.sqlite3"
-    with CatalogDatabase(path):
-        pass
-    return path
-
-
 def _snapshots(connection: sqlite3.Connection, account_id: int) -> list[sqlite3.Row]:
     return connection.execute(
         "SELECT handle, observed_at FROM account_snapshots WHERE account_id = ?"
         " ORDER BY account_snapshot_id",
         (account_id,),
     ).fetchall()
-
-
-def _no_sleep(_seconds: float) -> None:
-    return None
 
 
 def test_enrichment_binds_current_handle_by_verified_stable_id(tmp_path: Path) -> None:

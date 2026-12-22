@@ -240,7 +240,7 @@ def test_reciprocal_profile_links_surface_on_the_handle_claim(catalog: Path) -> 
     discovery.  (No candidate is generated for a handle target — binding
     stays the reviewed path — the declaration is evidence for the
     operator's judgment.)"""
-    from test_review_queue import _seed_candidate, _seed_entity
+    from support import _seed_candidate, _seed_entity
 
     from media_catalog.projections.review_queue import build_review_queue
 

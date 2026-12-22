@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_x_enrichment import _catalog, _no_sleep, _seed_claim
+from support import _catalog, _no_sleep, _seed_claim
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.discovery.support import digest

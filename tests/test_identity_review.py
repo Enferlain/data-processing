@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_review_queue import (
+from support import (
     AUG,
     JAN,
     JUN,
@@ -94,7 +94,7 @@ def _clean_proposition(
         subject_attribution_id=subject,
     )
     if with_media:
-        from test_review_queue import _seed_post
+        from support import _seed_post
 
         post_id = _seed_post(connection, "danbooru", "9100", account)
         _seed_remote_media(connection, post_id)
