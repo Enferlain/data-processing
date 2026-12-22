@@ -37,6 +37,15 @@ The kernel names what the schema already does. Concepts are promoted into it onl
 consumer or a concrete workflow needs them — typed schemas over a small kernel, never a generic
 entity-attribute-value soup.
 
+## Navigating the code
+
+[docs/architecture.md](docs/architecture.md) is the map of the implementation: the
+layering, every subsystem's responsibilities, where new work belongs, and the import
+rules (including the two documented subpackage cycles). Each substantial subsystem under
+`src/media_catalog/` carries its own README — purpose, boundaries, entry points,
+contracts, tests, known limitations — and [tests/README.md](tests/README.md) covers the
+test suite's conventions and live-test gating.
+
 ## Names that are intentionally legacy or domain-local
 
 None of these are renamed for cosmetic consistency. A name generalizes only when a second data
