@@ -83,7 +83,7 @@ def _import_bookmark(
 ) -> None:
     raw = json.dumps(bookmark, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     raw_id = writer.store_raw(
-        RawRecord(raw, "application/json", "post", tweet_id, exported_at, "xarchive"),
+        RawRecord(raw, "application/json", "post", tweet_id, exported_at, "xarchive", platform="x"),
         import_run_id=import_run_id,
     )
     author_value = bookmark.get("author")

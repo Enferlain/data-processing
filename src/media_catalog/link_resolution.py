@@ -56,7 +56,7 @@ def _split(url: str) -> tuple[str, list[str], dict[str, list[str]]]:
     hostname = parts.hostname
     if not hostname:
         _fail(url, "https url required")
-    host = hostname.lower()
+    host = hostname.lower().rstrip(".")
     path = [segment for segment in parts.path.split("/") if segment]
     return host, path, parse_qs(parts.query)
 
@@ -202,6 +202,30 @@ def _pawchive(url: str, host: str, path: list[str], query: dict[str, list[str]])
     )
 
 
+_X_HOSTS = frozenset({"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"})
+
+
+def _x(url: str, host: str, path: list[str], query: dict[str, list[str]]) -> ResolvedLink:
+    del host, query
+    if len(path) == 3 and path[1] == "status":
+        post_id = _post_id(path[2])
+        return ResolvedLink(
+            platform="x",
+            operation=AdapterOperation.FETCH_POST,
+            target=post_id,
+            canonical_url=f"https://x.com/i/status/{post_id}",
+        )
+    if len(path) == 4 and path[0] == "i" and path[1] == "web" and path[2] == "status":
+        post_id = _post_id(path[3])
+        return ResolvedLink(
+            platform="x",
+            operation=AdapterOperation.FETCH_POST,
+            target=post_id,
+            canonical_url=f"https://x.com/i/status/{post_id}",
+        )
+    _fail(url, "expected an x.com status URL (/<handle>/status/<id> or /i/status/<id>)")
+
+
 def _platform_hosts(platform: str) -> tuple[str, ...]:
     """Every known host of one platform, from the recognizer's vocabulary."""
     return tuple(host for host, value in BOORU_INSTANCES.items() if value == platform)
@@ -212,6 +236,7 @@ _HOST_RESOLVERS = {
     **dict.fromkeys(_E621_HOST_PLATFORMS, _e621_family),
     **dict.fromkeys(_platform_hosts("sankaku"), _sankaku),
     **dict.fromkeys(_platform_hosts("pawchive"), _pawchive),
+    **dict.fromkeys(_X_HOSTS, _x),
     "www.pixiv.net": _pixiv,
     "pixiv.net": _pixiv,
 }
@@ -242,5 +267,12 @@ RESOLVED_PLATFORMS: frozenset[str] = frozenset(
         "pixiv",
         "sankaku",
         "pawchive",
+        "x",
     }
 )
+
+#: Subset of ``RESOLVED_PLATFORMS`` backed by a MetadataAdapter ``FETCH_POST``
+#: path.  ``x`` URLs resolve to canonical status identifiers but single-status
+#: retrieval lives outside ``adapters/`` (FxTwitter in ``x_likes``) and must
+#: not be scheduled into Wave B ``fetch_post`` steps.
+FETCHABLE_PLATFORMS: frozenset[str] = RESOLVED_PLATFORMS - {"x"}

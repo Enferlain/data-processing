@@ -293,6 +293,14 @@ def _execute_fetch(arguments: argparse.Namespace) -> dict[str, object]:
             "canonical_url": resolved.canonical_url,
             "status": "resolved",
         }
+    from media_catalog.link_resolution import FETCHABLE_PLATFORMS
+
+    if resolved.platform not in FETCHABLE_PLATFORMS:
+        raise ValueError(
+            f"{resolved.platform} status URLs resolve cleanly with --resolve-only, but there is"
+            f" no catalog FETCH_POST adapter for {resolved.platform}; use `catalog ingest"
+            " xarchive`, `catalog ingest x-likes-db`, or X timeline sync instead"
+        )
     limits = SyncLimits(
         arguments.max_requests,
         arguments.max_pages,

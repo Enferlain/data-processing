@@ -21,6 +21,7 @@ from media_catalog.adapters.contracts import LookupStrategy
 from media_catalog.adapters.danbooru import AIBOORU, DANBOORU, SHARKGONE
 from media_catalog.adapters.e621 import E621
 from media_catalog.adapters.gelbooru import GELBOORU
+from media_catalog.adapters.sankaku import SANKAKU
 from media_catalog.candidate_lookup.planning import (
     _account_materials,
     _file_materials,
@@ -38,8 +39,8 @@ from media_catalog.search_index.projection import registered_targets
 # e926 deliberately ship none until captured, and pixiv/pawchive have no
 # lookup surface.  sharkgone is the operator's personal danbooru-family
 # booru (bead data-processing-9ds): post strategies only, artists endpoint
-# empty.
-LOOKUP_PROVIDERS: tuple[Any, ...] = (DANBOORU, AIBOORU, SHARKGONE, E621, GELBOORU)
+# empty.  sankaku supports MD5 lookups (requires credentials when executed live).
+LOOKUP_PROVIDERS: tuple[Any, ...] = (DANBOORU, AIBOORU, SHARKGONE, E621, GELBOORU, SANKAKU)
 
 LOCAL = "local"
 PROVIDER = "provider"

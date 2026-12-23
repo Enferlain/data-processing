@@ -1036,6 +1036,10 @@ class DiscoveryOrchestrator:
                         resolved = resolve_link(url)
                     except ValueError:
                         continue
+                    from media_catalog.link_resolution import FETCHABLE_PLATFORMS
+
+                    if resolved.platform not in FETCHABLE_PLATFORMS:
+                        continue
                     identity = (resolved.platform, "fetch_post", resolved.target)
                     if identity in existing:
                         continue

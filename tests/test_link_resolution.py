@@ -43,6 +43,7 @@ CASES = {
         "patreon:75232195:70439020",
     ),
     "sharkgone": ("https://booru.sharkgone.com/posts/213", "213"),
+    "x": ("https://x.com/artist/status/1607584223069863939", "1607584223069863939"),
 }
 
 

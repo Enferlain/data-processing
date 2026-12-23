@@ -46,6 +46,9 @@ def register(commands: argparse._SubParsersAction) -> None:
     add_json(folder)
     discover = commands.add_parser("discover-links")
     discover.add_argument("catalog", type=Path)
+    discover.add_argument("--batch-size", type=int, default=1000)
+    discover.add_argument("--max-batches", type=int)
+    discover.add_argument("--resume-from", type=int)
     add_json(discover)
     links = commands.add_parser("links")
     links.add_argument("catalog", type=Path)
@@ -119,7 +122,14 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
     with CatalogDatabase(arguments.catalog) as database:
         service = DiscoveryService(database)
         if arguments.command == "discover-links":
-            return {"catalog": public_path(database.path), **service.discover().as_dict()}
+            return {
+                "catalog": public_path(database.path),
+                **service.discover(
+                    batch_size=arguments.batch_size,
+                    max_batches=arguments.max_batches,
+                    resume_from_run_id=arguments.resume_from,
+                ).as_dict(),
+            }
         if arguments.command == "links":
             return {
                 "catalog": public_path(database.path),

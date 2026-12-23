@@ -1073,6 +1073,54 @@ def _e621_estimate(connection: sqlite3.Connection, target: ExpansionTarget) -> E
     )
 
 
+def _pixiv_estimate(connection: sqlite3.Connection, target: ExpansionTarget) -> ExpansionEstimate:
+    """Offline retained-count estimate for a Pixiv account from ``pixiv-app-v1``.
+
+    Filters explicitly to ``schema_version = 'pixiv-app-v1'`` and HTTP 200
+    captures so neither empty ``pixiv-web-ajax-v1`` payloads nor transient
+    403/404/5xx error captures shadow an earlier valid ``total_illusts`` count.
+    """
+    row = connection.execute(
+        """SELECT ro.observed_at, rp.payload
+             FROM raw_observations ro
+             JOIN platforms p ON p.platform_id = ro.platform_id
+             JOIN raw_payloads rp ON rp.raw_payload_id = ro.raw_payload_id
+            WHERE p.platform_key = 'pixiv'
+              AND ro.object_kind = 'account'
+              AND ro.native_id = ?
+              AND ro.schema_version = 'pixiv-app-v1'
+              AND (ro.status IS NULL OR ro.status = '200')
+            ORDER BY ro.observed_at DESC, ro.raw_observation_id DESC
+            LIMIT 1""",
+        (target.native_id,),
+    ).fetchone()
+    if row is None:
+        return ExpansionEstimate("unknown")
+    import json
+
+    try:
+        body = json.loads(row["payload"])
+    except (TypeError, ValueError):
+        return ExpansionEstimate("unknown")
+    profile = body.get("profile") if isinstance(body, dict) else None
+    raw_count = profile.get("total_illusts") if isinstance(profile, dict) else None
+    if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 0:
+        return ExpansionEstimate("unknown")
+    return ExpansionEstimate("count", raw_count, str(row["observed_at"]), "provider_estimate")
+
+
+def _parse_iso_ts(value: str | None):
+    if value is None:
+        return None
+    from datetime import UTC, datetime
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 def _estimate(connection: sqlite3.Connection, target: ExpansionTarget | None) -> ExpansionEstimate:
     if target is None:
         return ExpansionEstimate("unknown")
@@ -1091,11 +1139,24 @@ def _estimate(connection: sqlite3.Connection, target: ExpansionTarget | None) ->
               ORDER BY probe.observed_at DESC, probe.library_expansion_probe_id DESC LIMIT 1""",
         (target.catalog_id,),
     ).fetchone()
-    if row is None:
-        return ExpansionEstimate("unknown")
-    return ExpansionEstimate(
-        "count", int(row["count_value"]), str(row["observed_at"]), "retained_probe"
+    probe_estimate = (
+        ExpansionEstimate(
+            "count", int(row["count_value"]), str(row["observed_at"]), "retained_probe"
+        )
+        if row is not None
+        else None
     )
+    if target.provider == "pixiv" and target.kind is ExpansionTargetKind.ACCOUNT:
+        retained = _pixiv_estimate(connection, target)
+        if probe_estimate is not None:
+            if retained.state != "count":
+                return probe_estimate
+            probe_ts = _parse_iso_ts(probe_estimate.observed_at)
+            retained_ts = _parse_iso_ts(retained.observed_at)
+            if probe_ts is not None and retained_ts is not None and probe_ts >= retained_ts:
+                return probe_estimate
+        return retained
+    return probe_estimate if probe_estimate is not None else ExpansionEstimate("unknown")
 
 
 def _deduplicate(choices: list[ExpansionTargetChoice]) -> tuple[ExpansionTargetChoice, ...]:

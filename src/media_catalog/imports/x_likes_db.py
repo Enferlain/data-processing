@@ -313,7 +313,15 @@ def _store_legacy_raw(
     else:
         payload = json.dumps(dict(row), ensure_ascii=False, sort_keys=True, default=str).encode()
     return writer.store_raw(
-        RawRecord(payload, "application/json", object_kind, native_id, observed_at, "x-likes-db"),
+        RawRecord(
+            payload,
+            "application/json",
+            object_kind,
+            native_id,
+            observed_at,
+            "x-likes-db",
+            platform="x",
+        ),
         import_run_id=import_run_id,
     )
 

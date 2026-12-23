@@ -152,7 +152,14 @@ class SeedMaterializationService:
             else:
                 import_run_id = self._begin_import_run(digest, len(payload), observed_at)
                 raw_observation_id = CatalogWriter(self._database).store_raw(
-                    RawRecord(payload, "application/json", "post", primary.native_id, observed_at),
+                    RawRecord(
+                        payload,
+                        "application/json",
+                        "post",
+                        primary.native_id,
+                        observed_at,
+                        platform=primary.platform,
+                    ),
                     import_run_id=import_run_id,
                 )
                 post_id = self._write_stub(primary, raw_observation_id, observed_at)
