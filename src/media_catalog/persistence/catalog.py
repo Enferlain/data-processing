@@ -408,6 +408,7 @@ class CatalogWrites:
             ).fetchone()[0]
         )
         if prior is None:
+            self._ensure_work_anchor(post_id, occurrence_id, record.observed_at)
             return WriteResult(occurrence_id, "inserted")
         comparable = {
             "media_index": record.index,
@@ -433,7 +434,43 @@ class CatalogWrites:
         changed = record.observed_at >= prior["observed_at"] and any(
             comparable[key] != prior[key] for key in comparable
         )
+        self._ensure_work_anchor(post_id, occurrence_id, record.observed_at)
         return WriteResult(occurrence_id, "updated" if changed else "existing")
+
+    def _ensure_work_anchor(self, post_id: int, occurrence_id: int, observed_at: str) -> None:
+        """Keep ``works`` and ``work_representations`` anchored on every occurrence write."""
+        existing = self.connection.execute(
+            "SELECT work_id FROM works WHERE origin_post_id = ?",
+            (post_id,),
+        ).fetchone()
+        if existing is None:
+            occurrence_count = int(
+                self.connection.execute(
+                    "SELECT COUNT(*) FROM media_occurrences WHERE post_id = ?",
+                    (post_id,),
+                ).fetchone()[0]
+            )
+            work_kind = "multi_page" if occurrence_count > 1 else "single"
+            self.connection.execute(
+                """INSERT INTO works (origin_post_id, work_kind, created_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(origin_post_id) DO NOTHING""",
+                (post_id, work_kind, observed_at),
+            )
+            work_id = int(
+                self.connection.execute(
+                    "SELECT work_id FROM works WHERE origin_post_id = ?",
+                    (post_id,),
+                ).fetchone()[0]
+            )
+        else:
+            work_id = int(existing[0])
+        self.connection.execute(
+            """INSERT INTO work_representations (work_id, media_occurrence_id, added_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT(work_id, media_occurrence_id) DO NOTHING""",
+            (work_id, occurrence_id, observed_at),
+        )
 
     def link_asset(
         self, occurrence_id: int, record: AssetRecord, *, relationship: str = "reference"

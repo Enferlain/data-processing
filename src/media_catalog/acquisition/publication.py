@@ -139,6 +139,15 @@ def _persist_asset(
         ),
         relationship="downloaded",
     )
+    from media_catalog.relationships.seed import sync_same_bytes_for_asset
+
+    sync_same_bytes_for_asset(
+        writer,
+        writer.database.connection,
+        asset_id,
+        observed_at,
+        occurrence_id=item.media_occurrence_id,
+    )
     writer.add_asset_location(
         AssetLocationRecord(
             asset_id,

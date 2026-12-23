@@ -70,6 +70,7 @@ R6_CURRENT_PROFILE_ALIAS = "R6_current_profile_alias"
 R7_CURRENT_PROFILE_RECIPROCAL = "R7_current_profile_reciprocal"
 R8_PORTFOLIO_LINK = "R8_portfolio_link"
 R9_ENTITY_PORTFOLIO = "R9_entity_portfolio"
+R10_OFFICIAL_ACCOUNT_LINK = "R10_official_account_link"
 
 
 @dataclass(slots=True)
@@ -162,6 +163,147 @@ def _materialized_with_snapshot(
         "handle": str(row["handle"]) if row["handle"] else None,
         "display_name": str(row["display_name"]) if row["display_name"] else None,
     }
+
+
+def evaluate_r10_account(connection: sqlite3.Connection, candidate_id: int) -> RuleOutcome:
+    """R10: confirm an account ``same_identity`` candidate with official-link evidence.
+
+    Fail-closed abstentions:
+    - unresolved target reference (``target_account_id IS NULL``);
+    - missing ``official_link`` evidence;
+    - any prior ``rejected`` decision on the candidate;
+    - subject and target already belong to *different* identities.
+    """
+    row = connection.execute(
+        """SELECT account_candidate_id, subject_account_id, target_account_id,
+                  relation_kind, current_state, score
+             FROM account_match_candidates
+            WHERE account_candidate_id = ?""",
+        (candidate_id,),
+    ).fetchone()
+    if row is None:
+        return RuleOutcome(R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "candidate not found")
+    if row["current_state"] != "pending":
+        return RuleOutcome(R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "not pending")
+    if row["relation_kind"] != "same_identity":
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "relation kind is not same_identity"
+        )
+    if row["target_account_id"] is None:
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "target account reference unresolved"
+        )
+    subject_id = int(row["subject_account_id"])
+    target_id = int(row["target_account_id"])
+
+    # Check prior rejections on this candidate, the reversed pair, and across
+    # either account's current identity peer set.
+    subj_id = connection.execute(
+        "SELECT identity_id FROM identity_accounts WHERE account_id = ?", (subject_id,)
+    ).fetchone()
+    targ_id = connection.execute(
+        "SELECT identity_id FROM identity_accounts WHERE account_id = ?", (target_id,)
+    ).fetchone()
+    if subj_id is not None and targ_id is not None and int(subj_id[0]) != int(targ_id[0]):
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK,
+            candidate_id,
+            False,
+            f"identity conflict: {int(subj_id[0])} != {int(targ_id[0])}",
+        )
+
+    subj_peers = (
+        {
+            int(r[0])
+            for r in connection.execute(
+                "SELECT account_id FROM identity_accounts WHERE identity_id = ?",
+                (int(subj_id[0]),),
+            )
+        }
+        if subj_id is not None
+        else {subject_id}
+    )
+    targ_peers = (
+        {
+            int(r[0])
+            for r in connection.execute(
+                "SELECT account_id FROM identity_accounts WHERE identity_id = ?",
+                (int(targ_id[0]),),
+            )
+        }
+        if targ_id is not None
+        else {target_id}
+    )
+    subj_marks = ",".join("?" for _ in subj_peers)
+    targ_marks = ",".join("?" for _ in targ_peers)
+    rejected = connection.execute(
+        f"""SELECT 1 FROM account_candidate_decisions d
+              JOIN account_match_candidates c ON c.account_candidate_id = d.account_candidate_id
+             WHERE d.decision = 'rejected'
+               AND (
+                   c.account_candidate_id = ?
+                   OR (c.subject_account_id IN ({subj_marks})
+                       AND c.target_account_id IN ({targ_marks}))
+                   OR (c.subject_account_id IN ({targ_marks})
+                       AND c.target_account_id IN ({subj_marks}))
+               )
+             LIMIT 1""",
+        (candidate_id, *subj_peers, *targ_peers, *targ_peers, *subj_peers),
+    ).fetchone()
+    if rejected is not None:
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "prior rejection blocks auto-confirm"
+        )
+
+    contradicting = connection.execute(
+        """SELECT 1
+             FROM account_candidate_evidence ace
+             JOIN match_evidence e ON e.evidence_id = ace.evidence_id
+            WHERE ace.account_candidate_id = ?
+              AND e.stance = 'contradicts'
+            LIMIT 1""",
+        (candidate_id,),
+    ).fetchone()
+    if contradicting is not None:
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK,
+            candidate_id,
+            False,
+            "contradicting evidence blocks auto-confirm",
+        )
+
+    evidence = [
+        int(ev[0])
+        for ev in connection.execute(
+            """SELECT e.evidence_id
+                 FROM account_candidate_evidence ace
+                 JOIN match_evidence e ON e.evidence_id = ace.evidence_id
+                WHERE ace.account_candidate_id = ?
+                  AND e.evidence_kind = 'official_link'
+                  AND e.stance = 'supports'
+                ORDER BY e.evidence_id""",
+            (candidate_id,),
+        )
+    ]
+    if not evidence:
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "no supporting official_link evidence"
+        )
+
+    return RuleOutcome(
+        R10_OFFICIAL_ACCOUNT_LINK,
+        candidate_id,
+        True,
+        "official_link evidence on resolved same_identity account pair",
+        inputs={
+            "account_candidate_id": candidate_id,
+            "subject_account_id": subject_id,
+            "target_account_id": target_id,
+            "evidence_ids": evidence[:200],
+            "evidence_count": len(evidence),
+            "score": row["score"],
+        },
+    )
 
 
 def evaluate_r1(

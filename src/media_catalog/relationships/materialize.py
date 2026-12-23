@@ -23,7 +23,14 @@ def ensure_work_anchor(writer: Any, connection: Any, post_id: int, now: str) -> 
         "SELECT work_id FROM works WHERE origin_post_id = ?", (post_id,)
     ).fetchone()
     if existing is not None:
-        return int(existing[0])
+        work_id = int(existing[0])
+        for occurrence in connection.execute(
+            "SELECT media_occurrence_id FROM media_occurrences WHERE post_id = ?"
+            " ORDER BY media_occurrence_id",
+            (post_id,),
+        ):
+            writer.link_work_representation(work_id, int(occurrence["media_occurrence_id"]), now)
+        return work_id
     occurrence_count = int(
         connection.execute(
             "SELECT COUNT(*) FROM media_occurrences WHERE post_id = ?", (post_id,)

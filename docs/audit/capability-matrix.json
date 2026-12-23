@@ -213,12 +213,12 @@
         {
           "id": "2.9",
           "capability": "works & representations layer",
-          "status": "Partially implemented",
+          "status": "Complete",
           "evidence": [
-            "works anchored 22.7% of posts",
-            "sankaku 0.04%, pixiv 0%"
+            "195315/195315 posts with occurrences anchored (149484 created + 45831 existing)",
+            "ongoing anchoring in CatalogWrites.upsert_media()"
           ],
-          "notes": "materialize_works never completed"
+          "notes": "100% anchored and maintained on write"
         },
         {
           "id": "2.10",
@@ -354,12 +354,12 @@
         {
           "id": "4.2",
           "capability": "materialized relationship graph",
-          "status": "Implemented but unvalidated",
+          "status": "Operational",
           "evidence": [
-            "relationships: 1 pilot row",
-            "seeder never run"
+            "20850 relationships live (20784 parent_of, 65 same_bytes, 1 same_work)",
+            "incremental hooks in publication/adoption/remote_sync/review"
           ],
-          "notes": "the audit's clearest dormant capability"
+          "notes": "populated and maintained incrementally"
         },
         {
           "id": "4.3",
@@ -396,9 +396,10 @@
           "capability": "identical files across sources",
           "status": "Operational",
           "evidence": [
-            "58 md5 groups / 42 components"
+            "58 md5 groups / 42 components",
+            "65 materialized same_bytes relationships"
           ],
-          "notes": "read-time only, not materialized"
+          "notes": "materialized and maintained on link_asset"
         },
         {
           "id": "4.7",
@@ -488,12 +489,13 @@
         {
           "id": "5.6",
           "capability": "decision history & reversibility",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
             "1513 provenance rows",
-            "22 reversals"
+            "22 pair-label reversals",
+            "catalog identity undo & atomic split"
           ],
-          "notes": "no identity-split/undo"
+          "notes": "append-only undo (latest active guard) and atomic split"
         },
         {
           "id": "5.7",
@@ -559,11 +561,11 @@
         {
           "id": "6.3",
           "capability": "account-candidate review",
-          "status": "Implemented but disconnected",
+          "status": "Operational with limitations",
           "evidence": [
-            "552 pending, 0 decisions, no queue"
+            "R10_official_account_link dry-run: 528/552 eligible, 24 unresolved refs, 0 conflicts"
           ],
-          "notes": ""
+          "notes": "included in report_digest & shared max_candidates; apply awaits operator sign-off"
         },
         {
           "id": "6.4",

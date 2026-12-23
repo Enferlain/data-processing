@@ -28,6 +28,207 @@ def _reference_url(platform: str, object_kind: str, native_id: str) -> str:
     return f"urn:{platform}:{object_kind}:{native_id}"
 
 
+_SOCIAL_HOSTS = frozenset(
+    {
+        "x.com",
+        "twitter.com",
+        "bsky.app",
+        "pawoo.net",
+        "misskey.io",
+        "mastodon.social",
+        "mstdn.jp",
+        "baraag.net",
+        "instagram.com",
+        "www.instagram.com",
+        "weibo.com",
+        "www.weibo.com",
+        "threads.net",
+        "tumblr.com",
+        "www.tumblr.com",
+        "facebook.com",
+        "www.facebook.com",
+        "tiktok.com",
+        "www.tiktok.com",
+        "plurk.com",
+        "www.plurk.com",
+        "vk.com",
+    }
+)
+_PORTFOLIO_HOSTS = frozenset(
+    {
+        "pixiv.net",
+        "www.pixiv.net",
+        "sketch.pixiv.net",
+        "artstation.com",
+        "www.artstation.com",
+        "deviantart.com",
+        "www.deviantart.com",
+        "danbooru.donmai.us",
+        "gelbooru.com",
+        "e621.net",
+        "furaffinity.net",
+        "www.furaffinity.net",
+        "inkbunny.net",
+        "newgrounds.com",
+        "www.newgrounds.com",
+        "behance.net",
+        "www.behance.net",
+        "cara.app",
+        "poipiku.com",
+        "foriio.com",
+        "nicovideo.jp",
+        "www.nicovideo.jp",
+        "seiga.nicovideo.jp",
+        "lofter.com",
+        "huaban.com",
+        "zcool.com.cn",
+    }
+)
+_STORE_SUPPORT_HOSTS = frozenset(
+    {
+        "patreon.com",
+        "www.patreon.com",
+        "skeb.jp",
+        "fantia.jp",
+        "fanbox.cc",
+        "booth.pm",
+        "ko-fi.com",
+        "gumroad.com",
+        "subscribestar.adult",
+        "subscribestar.com",
+        "ci-en.dlsite.com",
+        "ci-en.net",
+        "dlsite.com",
+        "www.dlsite.com",
+        "melonbooks.co.jp",
+        "www.melonbooks.co.jp",
+        "toranoana.jp",
+        "ec.toranoana.jp",
+        "etsy.com",
+        "www.etsy.com",
+        "bigcartel.com",
+        "paypal.me",
+        "buymeacoffee.com",
+        "vgen.co",
+        "unifans.io",
+        "afdian.net",
+        "afdian.com",
+    }
+)
+_STREAMING_HOSTS = frozenset(
+    {
+        "youtube.com",
+        "www.youtube.com",
+        "youtu.be",
+        "twitch.tv",
+        "www.twitch.tv",
+        "bilibili.com",
+        "www.bilibili.com",
+        "space.bilibili.com",
+        "picarto.tv",
+    }
+)
+_BLOG_HOSTS = frozenset(
+    {
+        "note.com",
+        "hatenablog.com",
+        "fc2.com",
+        "blogspot.com",
+        "wordpress.com",
+        "medium.com",
+        "substack.com",
+        "carrd.co",
+        "linktr.ee",
+        "lit.link",
+        "profcard.info",
+        "potofu.me",
+        "marshmallow-qa.com",
+    }
+)
+
+
+def classify_attribution_url(url: str) -> str:
+    """Classify an attribution URL without ever emitting ``'domain'``.
+
+    ``discovery/scan.py`` reserves ``url_kind = 'domain'`` exclusively for
+    domain-only entries, so full URLs always receive one of ``social``,
+    ``portfolio``, ``store_support``, ``streaming``, ``blog``, ``website``,
+    or ``unknown``.
+    """
+    from urllib.parse import urlsplit
+
+    raw = url.strip()
+    if not raw:
+        return "unknown"
+    candidate = raw if "://" in raw else f"https://{raw}"
+    try:
+        host = (urlsplit(candidate).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return "unknown"
+    if not host or "." not in host:
+        return "unknown"
+    if host in _SOCIAL_HOSTS or host.endswith(
+        (".tumblr.com", ".bsky.social", ".x.com", ".twitter.com", ".reddit.com")
+    ):
+        return "social"
+    if host in _PORTFOLIO_HOSTS or host.endswith(
+        (
+            ".newgrounds.com",
+            ".furaffinity.net",
+            ".lofter.com",
+            ".nicovideo.jp",
+            ".foriio.com",
+        )
+    ):
+        return "portfolio"
+    if host in _STORE_SUPPORT_HOSTS or host.endswith(
+        (".fanbox.cc", ".booth.pm", ".gumroad.com", ".dlsite.com", ".melonbooks.co.jp")
+    ):
+        return "store_support"
+    if host in _STREAMING_HOSTS or host.endswith((".bilibili.com", ".youtube.com")):
+        return "streaming"
+    if host in _BLOG_HOSTS or host.endswith(
+        (".carrd.co", ".blogspot.com", ".wordpress.com", ".hatenablog.com", ".fc2.com")
+    ):
+        return "blog"
+    return "website"
+
+
+def backfill_attribution_url_kinds(database: CatalogDatabase, *, limit: int = 50_000) -> dict:
+    """Classify existing ``attribution_urls`` rows where ``url_kind IS NULL``."""
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    counts: dict[str, int] = {}
+    updated = 0
+    with database.transaction():
+        rows = database.connection.execute(
+            """SELECT attribution_url_id, url
+                 FROM attribution_urls
+                WHERE url_kind IS NULL
+                ORDER BY attribution_url_id
+                LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        for row in rows:
+            kind = classify_attribution_url(str(row["url"]))
+            database.connection.execute(
+                "UPDATE attribution_urls SET url_kind = ? WHERE attribution_url_id = ?",
+                (kind, int(row["attribution_url_id"])),
+            )
+            counts[kind] = counts.get(kind, 0) + 1
+            updated += 1
+        remaining = int(
+            database.connection.execute(
+                "SELECT COUNT(*) FROM attribution_urls WHERE url_kind IS NULL"
+            ).fetchone()[0]
+        )
+    return {
+        "updated": updated,
+        "remaining_null": remaining,
+        "by_kind": dict(sorted(counts.items())),
+    }
+
+
 class MetadataWrites:
     def __init__(self, database: CatalogDatabase) -> None:
         self.connection = caller_connection(database)
@@ -685,9 +886,15 @@ class MetadataWrites:
         for url in record.urls:
             self.connection.execute(
                 """INSERT INTO attribution_urls (
-                       attribution_entity_id, url, observed_at, raw_observation_id
-                   ) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING""",
-                (entity_id, url, record.observed_at, raw_observation_id),
+                       attribution_entity_id, url, url_kind, observed_at, raw_observation_id
+                   ) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                (
+                    entity_id,
+                    url,
+                    classify_attribution_url(url),
+                    record.observed_at,
+                    raw_observation_id,
+                ),
             )
         for domain in record.domains:
             self.connection.execute(

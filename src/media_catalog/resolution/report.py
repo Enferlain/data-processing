@@ -36,6 +36,7 @@ from media_catalog.resolution.policy import (
     R7_CURRENT_PROFILE_RECIPROCAL,
     R8_PORTFOLIO_LINK,
     R9_ENTITY_PORTFOLIO,
+    R10_OFFICIAL_ACCOUNT_LINK,
     evaluate_r1,
     evaluate_r2,
     evaluate_r3_bind,
@@ -44,6 +45,7 @@ from media_catalog.resolution.policy import (
     evaluate_r7_bind,
     evaluate_r8,
     evaluate_r9,
+    evaluate_r10_account,
     materialize_portfolio_overlap,
 )
 from media_catalog.work_graph import WorkComponentIndex
@@ -237,6 +239,31 @@ def run_resolution(
     # guard.  Evidence retention is identical in dry-run and apply.
     connection.commit()
 
+    # Evaluate R10 account candidates against the same pre-apply state so
+    # dry-run reports and acknowledged digests cover every confirm apply writes.
+    account_pending = [
+        int(row[0])
+        for row in connection.execute(
+            """SELECT account_candidate_id FROM account_match_candidates
+                WHERE current_state = 'pending'
+                ORDER BY account_candidate_id"""
+        )
+    ]
+    account_accepted: list[dict[str, Any]] = []
+    account_abstained: dict[str, int] = {}
+    for acct_cid in account_pending:
+        outcome = evaluate_r10_account(connection, acct_cid)
+        if outcome.accepted:
+            account_accepted.append(
+                {
+                    "account_candidate_id": acct_cid,
+                    "rule_id": outcome.rule_id,
+                    "inputs": outcome.inputs,
+                }
+            )
+        else:
+            account_abstained[outcome.reason] = account_abstained.get(outcome.reason, 0) + 1
+
     # Phase 4: the report over the decision shape (before any decision
     # writes, so the digest is mode-independent).
     report = _build_report(
@@ -251,9 +278,20 @@ def run_resolution(
         pending_total=len(pending),
         max_candidates=max_candidates,
     )
+    if account_pending:
+        report["account_candidates"] = {
+            "rule_id": R10_OFFICIAL_ACCOUNT_LINK,
+            "pending_total": len(account_pending),
+            "would_confirm": len(account_accepted),
+            "abstained": account_abstained,
+            "applied_confirms": 0,
+            "applied": [],
+        }
+        report["report_digest"] = _report_digest(report)
 
     applied_binds: list[dict[str, Any]] = []
     applied_confirms: list[dict[str, Any]] = []
+    applied_account_confirms: list[dict[str, Any]] = []
     if apply:
         if not auto_apply:
             verify_acknowledgement(report, acknowledge_dry_run)
@@ -305,10 +343,36 @@ def run_resolution(
             except (ValueError, sqlite3.Error) as error:
                 entry["accepted"] = False
                 entry["reason"] = f"confirm failed: {error}"
+        # Shared max_candidates budget across attribution + account confirms.
+        for entry in account_accepted:
+            if len(applied_confirms) + len(applied_account_confirms) >= max_candidates:
+                break
+            try:
+                res = service.review(
+                    f"account:{entry['account_candidate_id']}",
+                    "confirmed",
+                    decision_author="policy",
+                    policy_version=POLICY_VERSION,
+                    rule_id=R10_OFFICIAL_ACCOUNT_LINK,
+                    inputs=entry["inputs"],
+                )
+                applied_account_confirms.append(
+                    {
+                        "account_candidate_id": entry["account_candidate_id"],
+                        "identity_id": res["identity_id"],
+                    }
+                )
+            except (ValueError, sqlite3.Error) as error:
+                reason = f"confirm failed: {error}"
+                account_abstained[reason] = account_abstained.get(reason, 0) + 1
         report["mode"] = "apply"
         report["applied_binds"] = applied_binds
         report["applied_confirms"] = applied_confirms
         report["auto_apply"] = bool(auto_apply)
+        if account_pending:
+            report["account_candidates"]["applied_confirms"] = len(applied_account_confirms)
+            report["account_candidates"]["applied"] = applied_account_confirms
+
     connection.commit()
     return report
 
@@ -417,25 +481,30 @@ def _build_report(
 def _report_digest(report: dict[str, Any]) -> str:
     """A stable digest over the decision-relevant shape (counts, not
     examples) — the token the operator acknowledges before an apply."""
-    payload = json.dumps(
-        {
-            "policy_version": report["policy_version"],
-            "pending_total": report["pending_total"],
-            "would_bind": report["would_bind"],
-            "would_confirm": report["would_confirm"],
-            "abstained_no_rule": report["abstained_no_rule"],
-            "abstained_total": report["abstained_total"],
-            "rules": {
-                str(rule): {
-                    "would_accept": data["would_accept"],
-                    "abstained": data["abstained"],
-                }
-                for rule, data in report["rules"].items()
-            },
+    digest_body: dict[str, Any] = {
+        "policy_version": report["policy_version"],
+        "pending_total": report["pending_total"],
+        "would_bind": report["would_bind"],
+        "would_confirm": report["would_confirm"],
+        "abstained_no_rule": report["abstained_no_rule"],
+        "abstained_total": report["abstained_total"],
+        "rules": {
+            str(rule): {
+                "would_accept": data["would_accept"],
+                "abstained": data["abstained"],
+            }
+            for rule, data in report["rules"].items()
         },
-        sort_keys=True,
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    }
+    if "account_candidates" in report:
+        ac = report["account_candidates"]
+        digest_body["account_candidates"] = {
+            "rule_id": ac["rule_id"],
+            "pending_total": ac["pending_total"],
+            "would_confirm": ac["would_confirm"],
+            "abstained": ac["abstained"],
+        }
+    return hashlib.sha256(json.dumps(digest_body, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def verify_acknowledgement(report: dict[str, Any], acknowledgement: str | None) -> None:
@@ -577,6 +646,16 @@ def resolution_state_report(connection: sqlite3.Connection) -> dict[str, Any]:
         )
     }
 
+    conflicts_by_kind = {
+        str(row["conflict_kind"]): int(row["count"])
+        for row in connection.execute(
+            """SELECT conflict_kind, COUNT(*) AS count
+                 FROM attribution_identity_conflicts
+                GROUP BY conflict_kind
+                ORDER BY conflict_kind"""
+        )
+    }
+
     return {
         "identities": {
             "total": identities_total,
@@ -605,5 +684,9 @@ def resolution_state_report(connection: sqlite3.Connection) -> dict[str, Any]:
         "match_evidence": {
             "total": sum(evidence_by_kind.values()),
             "by_kind": evidence_by_kind,
+        },
+        "attribution_identity_conflicts": {
+            "total": sum(conflicts_by_kind.values()),
+            "by_kind": conflicts_by_kind,
         },
     }

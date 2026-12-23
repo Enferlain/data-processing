@@ -321,12 +321,23 @@ class NormalizedPageWriter:
             elif item.object_kind == "post_relation":
                 source_id = self._post_id(posts, platform, data.get("source_post_id"), observed_at)
                 target_id = self._post_id(posts, platform, data.get("target_post_id"), observed_at)
+                relation_type = _required_text(data, "relation_type")
                 self.writer.add_relation(
                     source_id,
                     target_id,
-                    _required_text(data, "relation_type"),
+                    relation_type,
                     raw_observation_id=raw_observation_id,
                 )
+                if relation_type == "parent_of":
+                    from media_catalog.relationships.seed import sync_parent_relation
+
+                    sync_parent_relation(
+                        self.writer,
+                        source_id,
+                        target_id,
+                        observed_at,
+                        raw_observation_id=raw_observation_id,
+                    )
         # Track top-level posts explicitly so this origin-association boundary
         # remains correct if relation materialization later changes how the
         # per-page post cache is maintained. Referenced parent/child posts are

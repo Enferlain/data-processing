@@ -705,7 +705,7 @@ def _presences_section(
         [
             {
                 "url": str(row["url"]),
-                "url_kind": str(row["url_kind"]),
+                "url_kind": str(row["url_kind"]) if row["url_kind"] is not None else None,
                 "observed_at": str(row["observed_at"]),
                 "attribution_entity_id": int(row["attribution_entity_id"]),
             }
@@ -831,12 +831,30 @@ def _related_works_section(connection: sqlite3.Connection, limit: int) -> dict:
         for row in connection.execute(
             """SELECT pr.source_post_id, pr.target_post_id, pr.relation_type
                  FROM post_relations pr
-                 JOIN _dossier_posts d
-                   ON d.post_id IN (pr.source_post_id, pr.target_post_id)
-                WHERE pr.relation_type = 'parent_of'
-                ORDER BY pr.source_post_id, pr.target_post_id"""
+                WHERE EXISTS (
+                    SELECT 1 FROM _dossier_posts d
+                     WHERE d.post_id IN (pr.source_post_id, pr.target_post_id)
+                )
+                ORDER BY pr.relation_type, pr.source_post_id, pr.target_post_id"""
         )
     ]
+    occurrence_ids = [
+        int(r[0])
+        for r in connection.execute(
+            """SELECT mo.media_occurrence_id
+                 FROM media_occurrences mo
+                 JOIN _dossier_posts d ON d.post_id = mo.post_id"""
+        )
+    ]
+    connection.execute("DROP TABLE IF EXISTS _dossier_occurrences")
+    connection.execute(
+        "CREATE TEMP TABLE _dossier_occurrences (media_occurrence_id INTEGER PRIMARY KEY)"
+    )
+    if occurrence_ids:
+        connection.executemany(
+            "INSERT OR IGNORE INTO _dossier_occurrences (media_occurrence_id) VALUES (?)",
+            [(oid,) for oid in occurrence_ids],
+        )
     work_relationships = [
         {
             "relationship_id": int(row["relationship_id"]),
@@ -853,7 +871,11 @@ def _related_works_section(connection: sqlite3.Connection, limit: int) -> dict:
                       r.review_state, r.subject_kind, r.subject_id,
                       r.target_kind, r.target_id
                  FROM relationships r
-                WHERE r.relation_kind IN ('same_work', 'variant_of', 'same_bytes')
+                WHERE r.relation_kind IN (
+                          'same_work', 'variant_of', 'same_bytes',
+                          'derived_from', 'reposted_from', 'parent_of',
+                          'thumbnail_of', 'page_of'
+                      )
                   AND (
                       (r.subject_kind = 'work'
                        AND r.subject_id IN (SELECT work_id FROM _dossier_works))
@@ -862,7 +884,15 @@ def _related_works_section(connection: sqlite3.Connection, limit: int) -> dict:
                    OR (r.subject_kind = 'post'
                        AND r.subject_id IN (SELECT post_id FROM _dossier_posts))
                    OR (r.target_kind = 'post'
-                       AND r.target_id IN (SELECT post_id FROM _dossier_posts)))
+                       AND r.target_id IN (SELECT post_id FROM _dossier_posts))
+                   OR (r.subject_kind = 'media_occurrence'
+                       AND r.subject_id IN (
+                           SELECT media_occurrence_id FROM _dossier_occurrences
+                       ))
+                   OR (r.target_kind = 'media_occurrence'
+                       AND r.target_id IN (
+                           SELECT media_occurrence_id FROM _dossier_occurrences
+                       )))
                 ORDER BY r.relationship_id"""
         )
     ]
@@ -870,11 +900,35 @@ def _related_works_section(connection: sqlite3.Connection, limit: int) -> dict:
         {
             "pool_native_id": str(row["pool_native_id"]),
             "post_id": int(row["post_id"]),
+            "platform": str(row["platform"]),
+            "observed_at": str(row["observed_at"]),
+            "raw_observation_id": (
+                int(row["raw_observation_id"]) if row["raw_observation_id"] is not None else None
+            ),
+            "member_count": int(row["member_count"]) if row["member_count"] is not None else None,
+            "position": int(row["position"]) if row["position"] is not None else None,
         }
         for row in connection.execute(
-            """SELECT o.pool_native_id, o.post_id
+            """SELECT o.pool_native_id, o.post_id, pl.platform_key AS platform,
+                      o.observed_at, o.raw_observation_id,
+                      CASE WHEN po.pool_observation_id IS NULL THEN NULL
+                           ELSE (SELECT COUNT(*) FROM pool_member_observations m
+                                  WHERE m.pool_observation_id = po.pool_observation_id)
+                      END AS member_count,
+                      pmo.position
                  FROM post_pool_observations o
                  JOIN _dossier_posts d ON d.post_id = o.post_id
+                 JOIN posts p ON p.post_id = o.post_id
+                 JOIN platforms pl ON pl.platform_id = p.platform_id
+            LEFT JOIN pool_observations po
+                   ON po.pool_observation_id = (
+                       SELECT MAX(po2.pool_observation_id) FROM pool_observations po2
+                        WHERE po2.platform_id = p.platform_id
+                          AND po2.pool_native_id = o.pool_native_id
+                   )
+            LEFT JOIN pool_member_observations pmo
+                   ON pmo.pool_observation_id = po.pool_observation_id
+                  AND pmo.post_native_id = p.native_post_id
                 ORDER BY o.pool_native_id, o.post_id"""
         )
     ]
@@ -990,16 +1044,30 @@ def _disagreements(
     rows: list[dict[str, Any]] = []
     for row in connection.execute(
         """SELECT r.relationship_id, r.relation_kind, r.epistemic_status,
-                  r.review_state, r.subject_id, r.target_id
+                  r.review_state,
+                  CASE WHEN r.subject_kind = 'work' THEN sw.origin_post_id
+                       ELSE r.subject_id END AS subject_post_id,
+                  CASE WHEN r.target_kind = 'work' THEN tw.origin_post_id
+                       ELSE r.target_id END AS target_post_id
              FROM relationships r
-            WHERE r.relation_kind IN ('reposted_from', 'same_work')
-              AND r.review_state != 'rejected'
-              AND r.subject_kind = 'post' AND r.target_kind = 'post'
-              AND (r.subject_id IN (SELECT post_id FROM _dossier_posts)
-                OR r.target_id IN (SELECT post_id FROM _dossier_posts))
+        LEFT JOIN works sw ON r.subject_kind = 'work' AND sw.work_id = r.subject_id
+        LEFT JOIN works tw ON r.target_kind = 'work' AND tw.work_id = r.target_id
+            WHERE r.review_state != 'rejected'
+              AND (
+                  (r.relation_kind = 'reposted_from'
+                   AND r.subject_kind = 'post' AND r.target_kind = 'post'
+                   AND (r.subject_id IN (SELECT post_id FROM _dossier_posts)
+                     OR r.target_id IN (SELECT post_id FROM _dossier_posts)))
+               OR (r.relation_kind = 'same_work'
+                   AND r.subject_kind = 'work' AND r.target_kind = 'work'
+                   AND (r.subject_id IN (SELECT work_id FROM _dossier_works)
+                     OR r.target_id IN (SELECT work_id FROM _dossier_works)))
+              )
             ORDER BY r.relationship_id"""
     ):
-        subject_id, target_id = int(row["subject_id"]), int(row["target_id"])
+        if row["subject_post_id"] is None or row["target_post_id"] is None:
+            continue
+        subject_id, target_id = int(row["subject_post_id"]), int(row["target_post_id"])
         directions = (
             [(subject_id, target_id), (target_id, subject_id)]
             if subject_id in artist_posts and target_id in artist_posts

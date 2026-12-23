@@ -131,6 +131,7 @@ class MatchReviewService:
                 _serialize_decision_inputs(inputs) if decision_author == "policy" else None,
             )
             identity_id = None
+            materialization: dict[str, Any] | None = None
             if (
                 kind == "account"
                 and state == "confirmed"
@@ -161,7 +162,28 @@ class MatchReviewService:
                 self.rebuild_identity_component(
                     subject_attribution_id=int(row["subject_attribution_id"])
                 )
-        return {
+            elif kind == "post" and state == "confirmed":
+                from media_catalog.persistence.writer import CatalogWriter
+                from media_catalog.relationships.materialize_candidates import (
+                    _materialize_one,
+                )
+
+                updated_row = self.connection.execute(
+                    """SELECT post_candidate_id, subject_post_id, target_post_id,
+                              relation_kind, current_state
+                         FROM post_match_candidates
+                        WHERE post_candidate_id = ?""",
+                    (candidate_id,),
+                ).fetchone()
+                if updated_row is not None:
+                    mat = _materialize_one(
+                        CatalogWriter(self.database),
+                        self.connection,
+                        updated_row,
+                        now(),
+                    )
+                    materialization = mat.as_dict()
+        payload: dict[str, Any] = {
             "match_ref": match_ref,
             "decision_id": decision_id,
             "decision": state,
@@ -169,6 +191,246 @@ class MatchReviewService:
             "review_revision": revision + 1,
             "identity_id": identity_id,
         }
+        if materialization is not None:
+            payload["materialization"] = materialization
+        return payload
+
+    def list_attribution_conflicts(
+        self, *, attribution_candidate_id: int | None = None, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        if limit <= 0:
+            raise ValueError("limit must be positive")
+        clause = (
+            "WHERE attribution_candidate_id = ?" if attribution_candidate_id is not None else ""
+        )
+        params: tuple[Any, ...] = (
+            (attribution_candidate_id, limit) if attribution_candidate_id is not None else (limit,)
+        )
+        return [
+            dict(row)
+            for row in self.connection.execute(
+                f"""SELECT attribution_conflict_id, attribution_candidate_id,
+                           conflict_kind, detail, created_at
+                      FROM attribution_identity_conflicts
+                      {clause}
+                     ORDER BY attribution_conflict_id DESC
+                     LIMIT ?""",
+                params,
+            )
+        ]
+
+    def split_identity(
+        self,
+        identity_id: int,
+        *,
+        detach_accounts: tuple[int, ...] = (),
+        detach_entities: tuple[int, ...] = (),
+        note: str,
+    ) -> dict[str, Any]:
+        """Split an identity by reversing confirmed edges crossing the cut."""
+        if not note.strip():
+            raise ValueError("split note is required")
+        detach_acc = set(detach_accounts)
+        detach_ent = set(detach_entities)
+        if not detach_acc and not detach_ent:
+            raise ValueError("at least one --detach-account or --detach-entity is required")
+
+        current_accounts = {
+            int(row[0])
+            for row in self.connection.execute(
+                "SELECT account_id FROM identity_accounts WHERE identity_id = ?", (identity_id,)
+            )
+        }
+        current_entities = {
+            int(row[0])
+            for row in self.connection.execute(
+                "SELECT attribution_entity_id FROM identity_attribution_entities "
+                "WHERE identity_id = ?",
+                (identity_id,),
+            )
+        }
+        if not current_accounts and not current_entities:
+            raise ValueError(f"identity {identity_id} not found")
+        if not detach_acc.issubset(current_accounts):
+            missing = sorted(detach_acc - current_accounts)
+            raise ValueError(f"accounts not in identity {identity_id}: {missing}")
+        if not detach_ent.issubset(current_entities):
+            missing = sorted(detach_ent - current_entities)
+            raise ValueError(f"attribution entities not in identity {identity_id}: {missing}")
+        if not (current_accounts - detach_acc) and not (current_entities - detach_ent):
+            raise ValueError("split cannot detach every member of the identity")
+
+        def _is_cut(
+            left_acc: int | None,
+            left_ent: int | None,
+            right_acc: int | None,
+            right_ent: int | None,
+        ) -> bool:
+            left_det = (left_acc in detach_acc) or (left_ent in detach_ent)
+            right_det = (right_acc in detach_acc) or (right_ent in detach_ent)
+            return left_det != right_det
+
+        to_reverse: list[str] = []
+        for row in self.connection.execute(
+            """SELECT account_candidate_id, subject_account_id, target_account_id
+                 FROM account_match_candidates
+                WHERE current_state = 'confirmed' AND relation_kind = 'same_identity'
+                  AND target_account_id IS NOT NULL"""
+        ):
+            sa, ta = int(row["subject_account_id"]), int(row["target_account_id"])
+            if sa in current_accounts and ta in current_accounts and _is_cut(sa, None, ta, None):
+                to_reverse.append(f"account:{int(row['account_candidate_id'])}")
+
+        for row in self.connection.execute(
+            """SELECT attribution_candidate_id, subject_attribution_id,
+                      target_account_id, target_attribution_id
+                 FROM attribution_match_candidates
+                WHERE current_state = 'confirmed' AND relation_kind = 'same_identity'"""
+        ):
+            se = int(row["subject_attribution_id"])
+            ta = int(row["target_account_id"]) if row["target_account_id"] is not None else None
+            te = (
+                int(row["target_attribution_id"])
+                if row["target_attribution_id"] is not None
+                else None
+            )
+            if se not in current_entities:
+                continue
+            if (ta is not None and ta in current_accounts and _is_cut(None, se, ta, None)) or (
+                te is not None and te in current_entities and _is_cut(None, se, None, te)
+            ):
+                to_reverse.append(f"attribution:{int(row['attribution_candidate_id'])}")
+
+        if not to_reverse:
+            raise ValueError(
+                "no confirmed same_identity candidates connect the detached subset to the rest"
+            )
+
+        # Apply every reversal and rebuild once inside one atomic transaction.
+        timestamp = now()
+        split_note = f"identity split ({identity_id}): {note}"
+        with self.database.transaction():
+            for ref in to_reverse:
+                kind, raw_id = ref.split(":", 1)
+                cid = int(raw_id)
+                table = f"{kind}_match_candidates"
+                key_col = f"{kind}_candidate_id"
+                dec_table = f"{kind}_candidate_decisions"
+                row = self.connection.execute(
+                    f"SELECT current_state, evidence_generation, review_revision "
+                    f"FROM {table} WHERE {key_col} = ?",
+                    (cid,),
+                ).fetchone()
+                if row is None or row["current_state"] != "confirmed":
+                    raise ValueError(f"candidate {ref} is no longer confirmed")
+                self.connection.execute(
+                    f"""UPDATE {table}
+                           SET current_state = 'pending',
+                               review_revision = ?,
+                               updated_at = ?
+                         WHERE {key_col} = ?""",
+                    (int(row["review_revision"]) + 1, timestamp, cid),
+                )
+                self.connection.execute(
+                    f"""INSERT INTO {dec_table} (
+                           {key_col}, prior_state, decision, evidence_generation, note, decided_at
+                       ) VALUES (?, 'confirmed', 'pending', ?, ?, ?)""",
+                    (cid, int(row["evidence_generation"]), split_note, timestamp),
+                )
+            seed_account = next(iter(current_accounts), None)
+            seed_entity = next(iter(current_entities), None)
+            self.rebuild_identity_component(
+                subject_account_id=seed_account,
+                subject_attribution_id=seed_entity,
+            )
+        return {
+            "identity_id": identity_id,
+            "reversed_candidates": to_reverse,
+            "reversed_count": len(to_reverse),
+            "detached_accounts": sorted(detach_acc),
+            "detached_entities": sorted(detach_ent),
+        }
+
+    def undo_decision(
+        self,
+        ledger: str,
+        decision_id: int,
+        *,
+        new_state: str = "pending",
+        note: str,
+    ) -> dict[str, Any]:
+        """Reverse the latest active confirmed/bound decision append-only."""
+        if not note.strip():
+            raise ValueError("undo note is required")
+        if new_state not in {"pending", "rejected"}:
+            raise ValueError("new_state must be 'pending' or 'rejected'")
+        if ledger in {"attribution_candidate_decisions", "account_candidate_decisions"}:
+            kind = "attribution" if ledger == "attribution_candidate_decisions" else "account"
+            dec_pk = f"{kind}_decision_id"
+            cand_pk = f"{kind}_candidate_id"
+            row = self.connection.execute(
+                f"SELECT {cand_pk} AS cid, decision FROM {ledger} WHERE {dec_pk} = ?",
+                (decision_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"decision {decision_id} not found in {ledger}")
+            if str(row["decision"]) != "confirmed":
+                raise ValueError(
+                    f"decision {decision_id} in {ledger} is '{row['decision']}', not 'confirmed'"
+                )
+            latest = self.connection.execute(
+                f"SELECT MAX({dec_pk}) FROM {ledger} WHERE {cand_pk} = ?",
+                (int(row["cid"]),),
+            ).fetchone()
+            if latest is None or int(latest[0]) != decision_id:
+                raise ValueError(
+                    f"decision {decision_id} in {ledger} is superseded by a newer decision"
+                )
+            return self.review(
+                f"{kind}:{int(row['cid'])}",
+                new_state,
+                note=f"undo {ledger}:{decision_id}: {note}",
+            )
+        if ledger == "handle_binding_decisions":
+            if new_state != "pending":
+                raise ValueError(
+                    "handle_binding_decisions undo only supports --state pending (release)"
+                )
+            row = self.connection.execute(
+                """SELECT platform_reference_id, account_id, decision
+                     FROM handle_binding_decisions
+                    WHERE handle_binding_decision_id = ?""",
+                (decision_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"decision {decision_id} not found in {ledger}")
+            if str(row["decision"]) != "bound":
+                raise ValueError(
+                    f"decision {decision_id} in {ledger} is '{row['decision']}', not 'bound'"
+                )
+            latest = self.connection.execute(
+                """SELECT MAX(handle_binding_decision_id) FROM handle_binding_decisions
+                    WHERE platform_reference_id = ?""",
+                (int(row["platform_reference_id"]),),
+            ).fetchone()
+            if latest is None or int(latest[0]) != decision_id:
+                raise ValueError(
+                    f"decision {decision_id} in {ledger} is superseded by a newer decision"
+                )
+            current_ref = self.connection.execute(
+                "SELECT resolved_account_id FROM platform_references "
+                "WHERE platform_reference_id = ?",
+                (int(row["platform_reference_id"]),),
+            ).fetchone()
+            if current_ref is None or current_ref[0] is None:
+                raise ValueError("handle reference is not currently bound")
+            if int(current_ref[0]) != int(row["account_id"]):
+                raise ValueError("handle reference is currently bound to a different account")
+            return self.release_handle_reference(
+                int(row["platform_reference_id"]),
+                note=f"undo {ledger}:{decision_id}: {note}",
+            )
+        raise ValueError(f"unsupported undo ledger: {ledger}")
 
     def confirm_identity(self, candidate: Any, candidate_id: int, decision_id: int) -> int:
         subject_id = int(candidate["subject_account_id"])

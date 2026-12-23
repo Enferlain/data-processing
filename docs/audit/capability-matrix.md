@@ -37,7 +37,7 @@ rows; `library_expansion_plans` (7, pixiv only, estimates unknown).
 | 2.6 | Metadata completeness & enrichment | Partially implemented | booru occurrences complete; x occurrences lack mime/dims/hashes (3,441); enrichment passes exist for x/pixiv/sankaku; no completeness surface |
 | 2.7 | Historical observations, updates, deletions | Complete | 52,496 snapshots; observation revisions; deleted/unavailable states retained (397); `as-of` proven live (2 s) |
 | 2.8 | Search indexes & external datasets | Operational | 4 lookup-v1 indexes registered (e621×2, danbooru×2); 16,989 leads consumed; `discovery_index_hits` channel nearly unused (14); incremental FTS5 (`post_search`, `attribution_search`, `tag_search`) populated and trigger-maintained as of 2026-12-23 |
-| 2.9 | Works & representations layer | **Partially implemented** | `works` anchored for 22.7% of posts (sankaku 0.04%, pixiv 0%); `materialize_works` never completed; read-time components cover the gap for current consumers |
+| 2.9 | Works & representations layer | **Complete** | **195,315/195,315 (100%)** posts with occurrences anchored as of 2026-12-23 (`149,484` created + `45,831` existing, `150,229` representations linked); ongoing consistency hooked in `CatalogWrites.upsert_media()` |
 | 2.10 | Utilization of retained layers | Partially implemented | identity chain fully consumed; pools, `post_relations`, commentary/notes tables, `attribution_urls.url_kind` retained but unconsumed |
 
 ## Area 3 — Cross-referencing and matching (deterministic)
@@ -64,11 +64,11 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | # | capability | status | one-line assessment |
 | --- | --- | --- | --- |
 | 4.1 | Schema (typed, epistemic, reviewable, append-only) | Complete | migration 0015 + triggers; canonical orientation |
-| 4.2 | Materialized relationship graph | **Implemented but unvalidated** | 1 pilot row; seeder (same_bytes/thumbnail_of/reposted_from/parent_of) never run; materialization of reviewed candidates never run live |
+| 4.2 | Materialized relationship graph | **Operational** | **20,850** rows live (`20,784` `parent_of`, `65` `same_bytes`, `1` `same_work`) as of 2026-12-23; ongoing sync hooked in `publication.py`, `adoption.py`, `remote_sync/persistence.py`, and `discovery/review.py` |
 | 4.3 | Read-time work components | Operational | union-find over all posts; consumed by portfolio/corpus/labeling/harvest |
 | 4.4 | Pair-label channel | Operational | 19,558 labels carry work identity; review queue + UI |
 | 4.5 | Artists↔accounts / artists↔works / accounts↔posts | Operational | identities (433/501/669), attribution (tag links), participants with role discipline |
-| 4.6 | Identical files across sources | Operational (read-time) | 58 md5 groups → 42 copy components; not materialized as `same_bytes` relationships |
+| 4.6 | Identical files across sources | Operational | 58 md5 groups → 42 copy components AND **65** materialized `same_bytes` relationships (maintained incrementally on `link_asset`) |
 | 4.7 | Originals/samples/thumbnails & provider-declared versions | Partially implemented | variant roles retained (e621 role-named); parent_of 20,784 rows retained but never derived into relationships; pools unconnected |
 | 4.8 | Historical aliases/account changes | Operational with limitations | snapshot history + R4 evidence materialized; **R4 has never fired**; conflicts table 0 rows |
 | 4.9 | Downstream consumption of confirmed relationships | Partially implemented | portfolio/corpus consume components + labels; the `relationships` table itself feeds no live workflow |
@@ -82,7 +82,7 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | 5.3 | File verification & integrity | Operational | publication-time claim comparison (4,389 checks, 40 catches); CAS inspection; `asset_fingerprints` 3,216 |
 | 5.4 | Conflicting observations | Partially implemented | disagreements projection implemented; identity-conflict table 0 live rows |
 | 5.5 | Temporal validity | Operational | five timestamp kinds; as-of/change/timeline proven live |
-| 5.6 | Decision history & reversibility | Operational with limitations | append-only decisions + provenance; pair-label reversal proven (22); handle release exists; no identity-split/undo surface |
+| 5.6 | Decision history & reversibility | Operational | append-only decisions + provenance; pair-label reversals (22), handle release, plus `catalog identity undo` (latest active decision guard) and atomic `catalog identity split` |
 | 5.7 | Repair/replay/reprocess | Operational | reprocess (6 runs), historical repair scripts, remote-reconcile |
 | 5.8 | Backups & restoration | Operational | capability complete, test-pinned; verified backup `20261223T085337Z.sqlite3` (5.68 GiB, SHA-256 verified, 2026-12-23); `restore_catalog` uses zero-copy read + `shutil.copyfile`; `doctor` reports non-failing lag/age warnings (default retention schedule still open) |
 | 5.9 | Storage consistency checking | Implemented but unvalidated live | verification surface implemented + tested; no recorded live run; adoption path unused |
@@ -94,7 +94,7 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | --- | --- | --- |
 | 6.1 | No end-to-end drivers: every cycle is 10–14 operator-sequenced commands with internal-ID handoffs | Operational with limitations (by design, but unergonomic at scale) |
 | 6.2 | Browsing/inspection surfaces execute on live 5.93 GiB catalog via zero-copy `open_read_only_query` / `read_connection` (`media`, `assets`, `lookup runs`, `metadata runs`, `export`, `library`, `download-plan`) — 0.45–0.62 s, 55–60 MiB peak RSS, zero sidecars on clean checkpoints | **Operational** |
-| 6.3 | Account-candidate review has no queue and has never fired | Implemented but disconnected |
+| 6.3 | Account-candidate automated resolution (`R10_official_account_link`) implemented and dry-run verified (528/552 eligible, 24 unresolved refs, 0 conflicts; apply awaits operator digest sign-off) | **Operational with limitations** |
 | 6.4 | Expansion plans not executable until estimates run; estimates never run | Partially implemented |
 | 6.5 | Name/alias/tag search coverage | **Operational** | FTS5 tables (`post_search`, `attribution_search`, `tag_search`) maintained by `rowid`-keyed incremental triggers; zero per-query rebuild; live `search butterchalk` runs read-only in 0.546 s / 57.7 MiB RSS finding attribution artists, tags, and linked posts |
 | 6.6 | Interruption recovery strong on bounded paths (checkpoints, budgets), weak on full scans (`discover-links` one transaction) | Operational with limitations |

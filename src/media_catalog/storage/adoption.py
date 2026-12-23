@@ -701,6 +701,15 @@ def adopt_assets(
                                 ),
                                 relationship="reference",
                             )
+                            from media_catalog.relationships.seed import sync_same_bytes_for_asset
+
+                            sync_same_bytes_for_asset(
+                                writer,
+                                database.connection,
+                                asset_id,
+                                _now(),
+                                occurrence_id=item.media_occurrence_id,
+                            )
                             writer.add_asset_location(
                                 AssetLocationRecord(
                                     asset_id,

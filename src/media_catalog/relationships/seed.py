@@ -50,6 +50,33 @@ def _add(
     return result.outcome
 
 
+def _add_same_bytes_pair(
+    writer: CatalogWriter, first_id: int, second_id: int, sha256: str, now: str
+) -> str:
+    lower_sha = sha256.lower()
+    return _add(
+        writer,
+        RelationshipRecord(
+            subject_kind="media_occurrence",
+            subject_id=first_id,
+            relation_kind="same_bytes",
+            target_kind="media_occurrence",
+            target_id=second_id,
+            epistemic_status="verified",
+            created_at=now,
+        ),
+        evidence_kind="hash_equality",
+        direction="symmetric",
+        strength="exact",
+        detector="asset-sha256",
+        observed_at=now,
+        explanation=(
+            f"Both representations resolve to the same verified bytes (sha256 {lower_sha[:16]}...)."
+        ),
+        components={"sha256": lower_sha},
+    )
+
+
 def _seed_same_bytes(database: CatalogDatabase, writer: CatalogWriter, now: str) -> dict[str, int]:
     materialized = existing = 0
     rows = database.connection.execute(
@@ -63,27 +90,8 @@ def _seed_same_bytes(database: CatalogDatabase, writer: CatalogWriter, now: str)
          ORDER BY oa1.media_occurrence_id, oa2.media_occurrence_id"""
     ).fetchall()
     for row in rows:
-        outcome = _add(
-            writer,
-            RelationshipRecord(
-                subject_kind="media_occurrence",
-                subject_id=int(row["first_id"]),
-                relation_kind="same_bytes",
-                target_kind="media_occurrence",
-                target_id=int(row["second_id"]),
-                epistemic_status="verified",
-                created_at=now,
-            ),
-            evidence_kind="hash_equality",
-            direction="symmetric",
-            strength="exact",
-            detector="asset-sha256",
-            observed_at=now,
-            explanation=(
-                "Both representations resolve to the same verified bytes "
-                f"(sha256 {str(row['sha256'])[:16]}...)."
-            ),
-            components={"sha256": str(row["sha256"])},
+        outcome = _add_same_bytes_pair(
+            writer, int(row["first_id"]), int(row["second_id"]), str(row["sha256"]), now
         )
         materialized += outcome == "inserted"
         existing += outcome == "existing"
@@ -254,6 +262,90 @@ def _seed_parent_of(database: CatalogDatabase, writer: CatalogWriter, now: str) 
         materialized += outcome == "inserted"
         existing += outcome == "existing"
     return {"materialized": materialized, "existing": existing, "skipped": skipped}
+
+
+def sync_same_bytes_for_asset(
+    writer: CatalogWriter,
+    connection: Any,
+    asset_id: int,
+    now: str,
+    *,
+    occurrence_id: int | None = None,
+) -> int:
+    """Incrementally materialize ``same_bytes`` edges for one verified asset.
+
+    Uses the exact same evidence shape as ``_seed_same_bytes``.  When
+    ``occurrence_id`` is supplied, only pairs involving that occurrence are
+    examined (O(k) instead of O(k^2)).
+    """
+    if occurrence_id is not None:
+        rows = connection.execute(
+            """SELECT CASE WHEN oa.media_occurrence_id < ? THEN oa.media_occurrence_id
+                           ELSE ? END AS left_id,
+                      CASE WHEN oa.media_occurrence_id < ? THEN ?
+                           ELSE oa.media_occurrence_id END AS right_id,
+                      lower(a.verified_sha256) AS sha256
+                 FROM occurrence_assets oa
+                 JOIN assets a ON a.asset_id = oa.asset_id
+                WHERE oa.asset_id = ?
+                  AND oa.media_occurrence_id != ?
+                ORDER BY left_id, right_id""",
+            (occurrence_id, occurrence_id, occurrence_id, occurrence_id, asset_id, occurrence_id),
+        ).fetchall()
+    else:
+        rows = connection.execute(
+            """SELECT oa1.media_occurrence_id AS left_id,
+                      oa2.media_occurrence_id AS right_id,
+                      lower(a.verified_sha256) AS sha256
+                 FROM occurrence_assets oa1
+                 JOIN occurrence_assets oa2
+                   ON oa1.asset_id = oa2.asset_id
+                  AND oa1.media_occurrence_id < oa2.media_occurrence_id
+                 JOIN assets a ON a.asset_id = oa1.asset_id
+                WHERE oa1.asset_id = ?
+                ORDER BY oa1.media_occurrence_id, oa2.media_occurrence_id""",
+            (asset_id,),
+        ).fetchall()
+    inserted = 0
+    for row in rows:
+        outcome = _add_same_bytes_pair(
+            writer, int(row["left_id"]), int(row["right_id"]), str(row["sha256"]), now
+        )
+        if outcome == "inserted":
+            inserted += 1
+    return inserted
+
+
+def sync_parent_relation(
+    writer: CatalogWriter,
+    source_post_id: int,
+    target_post_id: int,
+    now: str,
+    *,
+    raw_observation_id: int | None = None,
+) -> str | None:
+    """Incrementally materialize one provider-declared ``parent_of`` relationship."""
+    if source_post_id == target_post_id:
+        return None
+    return _add(
+        writer,
+        RelationshipRecord(
+            subject_kind="post",
+            subject_id=source_post_id,
+            relation_kind="parent_of",
+            target_kind="post",
+            target_id=target_post_id,
+            epistemic_status="observed",
+            created_at=now,
+        ),
+        evidence_kind="provider_parent_relation",
+        direction="subject_to_target",
+        strength="moderate",
+        detector="provider-parent-relation",
+        observed_at=now,
+        explanation="The provider declares the subject post as the parent of the target.",
+        components={"raw_observation_id": raw_observation_id},
+    )
 
 
 def seed_relationships(database: CatalogDatabase, *, clock: Any) -> dict[str, Any]:
