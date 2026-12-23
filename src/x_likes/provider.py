@@ -106,6 +106,8 @@ class FxTwitterClient:
         attempts: int = 4,
         client: httpx.Client | None = None,
     ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._user_agent = user_agent
         self._attempts = attempts
         self._owns_client = client is None
         #: HTTP attempts consumed by the most recent fetch, transport
@@ -130,6 +132,20 @@ class FxTwitterClient:
     def __exit__(self, *_: object) -> None:
         if self._owns_client:
             self._client.close()
+
+    def fetch_status_response(self, post_id: str) -> httpx.Response:
+        """Issue one unretried GET for ``/2/status/{post_id}`` and return the raw response.
+
+        Works even when an injected ``httpx.Client`` has no ``base_url`` configured,
+        leaving retries, pacing, and raw-envelope retention to the caller.
+        """
+        pid = post_id.strip()
+        if not pid.isdigit():
+            raise ValueError(f"x post id must be numeric digits, got {post_id!r}")
+        return self._client.get(
+            f"{self._base_url}/2/status/{pid}",
+            headers={"User-Agent": self._user_agent, "Accept": "application/json"},
+        )
 
     def fetch(self, post_id: str, *, attempts: int | None = None) -> PostMetadata:
         payload = self._get_json(f"/2/status/{post_id}", attempts=attempts)

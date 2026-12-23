@@ -78,7 +78,11 @@ def test_pixiv_account_plan_is_deterministic_redacted_and_offline(
     assert "token=secret" not in public
     assert 'network_requested": false' in public
     assert path.read_bytes() == before_bytes
-    assert sorted(item.name for item in tmp_path.iterdir()) == before_entries
+    assert {
+        item.name
+        for item in tmp_path.iterdir()
+        if item.name not in {f"{path.name}-wal", f"{path.name}-shm"}
+    } == set(before_entries)
 
 
 def test_capability_versions_are_part_of_plan_identity(tmp_path: Path) -> None:

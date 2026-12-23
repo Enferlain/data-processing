@@ -710,17 +710,35 @@ def adopt_assets(
                                 _now(),
                                 occurrence_id=item.media_occurrence_id,
                             )
+                            rel_locator = adopted_relative_path or AssetStorage.cas_path(
+                                inspection.sha256
+                            )
                             writer.add_asset_location(
                                 AssetLocationRecord(
                                     asset_id,
                                     managed_id,
-                                    adopted_relative_path
-                                    or AssetStorage.cas_path(inspection.sha256),
+                                    rel_locator,
                                     byte_size=inspection.size,
                                     recorded_sha256=inspection.sha256,
                                 )
                             )
                             observed = _now()
+                            from media_catalog.locations.checks import record_location_check
+
+                            record_location_check(
+                                database.connection,
+                                media_occurrence_id=item.media_occurrence_id,
+                                asset_id=asset_id,
+                                managed_root_id=managed_id,
+                                location_kind="managed_cas",
+                                locator=rel_locator,
+                                check_method="cas_verify",
+                                status="present",
+                                checked_at=observed,
+                                observed_size=inspection.size,
+                                observed_sha256=inspection.sha256,
+                                observed_md5=inspection.md5,
+                            )
                             writer.add_asset_fingerprint(
                                 AssetFingerprintRecord(
                                     asset_id,

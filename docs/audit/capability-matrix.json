@@ -572,9 +572,9 @@
           "capability": "account-candidate review",
           "status": "Operational with limitations",
           "evidence": [
-            "R10_official_account_link stratified audit: 528 confirmed (66 reciprocal, 436 R10-only uncorroborated, 1 unavailable target cid=507, identity:179 canonical Danbooru duo)"
+            "R10_official_account_link stratified audit: 528 audited; cid=507 returned to pending (decision 529, preserving 505/provenance 2018)"
           ],
-          "notes": "unavailable-target guard added to evaluate_r10_account(); 24 unresolved refs pending"
+          "notes": "unavailable-target guard added to evaluate_r10_account(); identity:224 detached unavailable pixiv:9153585; 25 pending account refs remain"
         },
         {
           "id": "6.4",

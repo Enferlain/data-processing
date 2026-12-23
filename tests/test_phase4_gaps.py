@@ -73,7 +73,7 @@ def test_p42_x_url_resolution_and_fetch_guard(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert "x" in RESOLVED_PLATFORMS
-    assert "x" not in FETCHABLE_PLATFORMS
+    assert "x" in FETCHABLE_PLATFORMS
     for url in (
         "https://x.com/artist/status/1607584223069863939?s=20&t=abc",
         "https://x.com./artist/status/1607584223069863939",
@@ -104,10 +104,6 @@ def test_p42_x_url_resolution_and_fetch_guard(
     assert out["status"] == "resolved"
     assert out["platform"] == "x"
     assert out["target"] == "1607584223069863939"
-
-    with pytest.raises(SystemExit) as excinfo:
-        cli_main(["fetch", str(db_path), "https://x.com/artist/status/1607584223069863939"])
-    assert "FETCH_POST adapter for x" in str(excinfo.value)
 
 
 def test_p43_pixiv_retained_app_v1_estimate_ignores_empty_web_ajax(tmp_path: Path) -> None:

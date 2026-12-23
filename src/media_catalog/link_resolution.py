@@ -272,7 +272,6 @@ RESOLVED_PLATFORMS: frozenset[str] = frozenset(
 )
 
 #: Subset of ``RESOLVED_PLATFORMS`` backed by a MetadataAdapter ``FETCH_POST``
-#: path.  ``x`` URLs resolve to canonical status identifiers but single-status
-#: retrieval lives outside ``adapters/`` (FxTwitter in ``x_likes``) and must
-#: not be scheduled into Wave B ``fetch_post`` steps.
-FETCHABLE_PLATFORMS: frozenset[str] = RESOLVED_PLATFORMS - {"x"}
+#: path.  ``x`` is now backed by ``adapters.x.XAdapter`` (wrapping
+#: ``x_likes.provider.FxTwitterClient``).
+FETCHABLE_PLATFORMS: frozenset[str] = RESOLVED_PLATFORMS

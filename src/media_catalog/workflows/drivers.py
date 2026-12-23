@@ -167,6 +167,51 @@ def run_archive_intake(
     )
 
 
+def _run_bounded_lookup(
+    database: CatalogDatabase,
+    *,
+    seed: str,
+    provider: str,
+    strategy: str,
+    budget: WorkflowBudget,
+) -> dict[str, Any]:
+    """Execute one bounded deterministic lookup via existing CandidateLookupService."""
+    import httpx
+
+    from media_catalog.adapters.factory import adapter_construction
+    from media_catalog.candidate_lookup import CandidateLookupService, LookupLimits
+    from media_catalog.discovery.planning import LOOKUP_PROVIDERS
+
+    if provider not in LOOKUP_PROVIDERS:
+        raise ValueError(
+            f"provider {provider!r} does not support deterministic lookup; "
+            f"choose one of {', '.join(sorted(LOOKUP_PROVIDERS))}"
+        )
+
+    builder, min_interval = adapter_construction(provider)
+    limits = LookupLimits(
+        min(budget.max_requests, 50),
+        min(budget.max_pages, 50),
+        min(budget.max_records, 500),
+        min(budget.max_seconds, 600),
+    )
+    with httpx.Client(timeout=30.0) as client:
+        adapter = builder(client)
+        service = CandidateLookupService(
+            database,
+            adapter,
+            minimum_interval_seconds=min_interval,
+        )
+        plan = service.plan(seed, (strategy,), limits=limits)
+        results = service.execute(plan)
+    return {
+        "seed": seed,
+        "provider": provider,
+        "strategy": strategy,
+        "runs": [r.as_dict() for r in results],
+    }
+
+
 def run_file_intake(
     database: CatalogDatabase,
     path: Path,
@@ -174,6 +219,8 @@ def run_file_intake(
     budget: WorkflowBudget | None = None,
     apply_links: bool = False,
     note: str | None = None,
+    lookup_provider: str | None = None,
+    live: bool = False,
 ) -> WorkflowSummary:
     """Ingest a single bare file OR a folder into transient seeds (no CAS copy, no parent sweep)."""
     from media_catalog.imports.folder import ingest_folder
@@ -252,12 +299,36 @@ def run_file_intake(
     )
     if not apply_links:
         next_actions.append("re-run with --apply-links to persist local_pickup location checks")
-    if linked["unmatched_sightings"]:
-        next_actions.append("run bounded provider lookup/crosscheck for unmatched local file seeds")
+    ran_live_lookup = False
+    if live and lookup_provider and linked["unmatched_seed_ids"]:
+        unmatched_seed_ids = linked["unmatched_seed_ids"]
+        lookup = _run_bounded_lookup(
+            database,
+            seed=f"file:{int(unmatched_seed_ids[0])}",
+            provider=lookup_provider,
+            strategy="verified_md5",
+            budget=limits,
+        )
+        ran_live_lookup = True
+        steps.append(
+            WorkflowStepResult(
+                "external_lookup",
+                "complete",
+                counts={
+                    "run_count": len(lookup["runs"]),
+                    "deferred_unmatched_seeds": max(0, len(unmatched_seed_ids) - 1),
+                },
+                refs=lookup,
+            )
+        )
+    elif linked["unmatched_sightings"]:
+        next_actions.append(
+            "re-run with --live --lookup-provider danbooru (or e621/sankaku) for bounded lookup"
+        )
     return WorkflowSummary(
         workflow="file",
         input_ref=public_path(path),
-        mode="offline",
+        mode=_mode(ran_live_lookup),
         status="complete",
         budget=limits,
         steps=tuple(steps),
@@ -328,7 +399,9 @@ def run_url_intake(
     next_actions: list[str] = []
     provenance: dict[str, Any] = {}
     if unfetchable:
-        next_actions.append("ingest unfetchable X/Twitter URLs via archive or timeline sync")
+        next_actions.append(
+            "unfetchable URLs require a supported provider adapter or manual archive intake"
+        )
     if live:
         if not fetchable_urls:
             return WorkflowSummary(
@@ -402,6 +475,8 @@ def run_hash_intake(
     digest: str,
     *,
     budget: WorkflowBudget | None = None,
+    lookup_provider: str | None = None,
+    live: bool = False,
 ) -> WorkflowSummary:
     """Look up a known MD5 (32 hex) or SHA-256 (64 hex) across assets, occurrences, and seeds."""
     limits = budget or WorkflowBudget()
@@ -547,7 +622,7 @@ def run_hash_intake(
         # checks are ordered checked_at DESC (first seen is latest).
         latest_pickup_by_key.setdefault(key, c)
     local_pickup_present = any(c.get("status") == "present" for c in latest_pickup_by_key.values())
-    steps = (
+    step_list: list[WorkflowStepResult] = [
         WorkflowStepResult(
             "hash_lookup",
             "complete",
@@ -571,17 +646,55 @@ def run_hash_intake(
                 "index_hits": index_hits,
             },
         ),
-    )
+    ]
     next_actions: list[str] = []
+    lookup_seed: tuple[str, str] | None = None
     if occurrences and not assets:
+        lookup_seed = (f"post:{occurrences[0]['post_id']}", "declared_md5")
+    elif seeds and kind == "md5":
+        lookup_seed = (f"file:{seeds[0]['discovery_file_seed_id']}", "verified_md5")
+    elif assets and occurrences:
+        lookup_seed = (f"post:{occurrences[0]['post_id']}", "verified_md5")
+    ran_live_lookup = False
+    if live and lookup_provider:
+        if not isinstance(database, CatalogDatabase):
+            raise ValueError("live hash lookup requires a writable CatalogDatabase")
+        if lookup_seed is not None:
+            lookup = _run_bounded_lookup(
+                database,
+                seed=lookup_seed[0],
+                provider=lookup_provider,
+                strategy=lookup_seed[1],
+                budget=limits,
+            )
+            ran_live_lookup = True
+            step_list.append(
+                WorkflowStepResult(
+                    "external_lookup",
+                    "complete",
+                    counts={"run_count": len(lookup["runs"])},
+                    refs=lookup,
+                )
+            )
+        else:
+            next_actions.append(
+                "no retained post or discovery_file_seed anchor exists for this hash to seed "
+                "external lookup"
+            )
+    elif occurrences and not assets:
         post_id = occurrences[0]["post_id"]
         next_actions.append(
             f"run `catalog lookup plan <catalog> post:{post_id} --provider danbooru "
             "--strategy declared_md5` (or e621/sankaku) to find mirrors"
         )
-    elif assets and kind == "md5":
+    elif seeds and kind == "md5":
         next_actions.append(
-            f"run `catalog lookup plan <catalog> file:{assets[0]['asset_id']} "
+            f"run `catalog lookup plan <catalog> file:{seeds[0]['discovery_file_seed_id']} "
+            "--provider danbooru --strategy verified_md5` to cross-reference"
+        )
+    elif assets and occurrences and kind == "md5":
+        next_actions.append(
+            f"run `catalog lookup plan <catalog> post:{occurrences[0]['post_id']} "
             "--provider danbooru --strategy verified_md5` to cross-reference"
         )
     if historical_occurrences and not occurrences:
@@ -603,10 +716,10 @@ def run_hash_intake(
     return WorkflowSummary(
         workflow="hash",
         input_ref=f"{kind}:{value}",
-        mode="offline",
+        mode=_mode(ran_live_lookup),
         status="complete",
         budget=limits,
-        steps=steps,
+        steps=tuple(step_list),
         next_actions=tuple(next_actions),
     )
 
@@ -731,31 +844,86 @@ def run_subject_workflow(
     next_actions: list[str] = []
     should_apply = bool(apply_resolve or auto_apply)
     if should_apply:
-        applied = run_resolution(
-            database,
-            apply=True,
-            acknowledge_dry_run=acknowledge_dry_run,
-            auto_apply=auto_apply,
-            max_candidates=limits.max_candidates,
-        )
-        acct_res = applied.get("account_candidates") or {}
+        if subject_identity_id is None:
+            steps.append(
+                WorkflowStepResult(
+                    "resolve_apply",
+                    "blocked",
+                    reason=(
+                        "subject has no confirmed identity_id; refusing silent catalog-wide "
+                        "resolution (use `catalog resolve run` explicitly)"
+                    ),
+                    refs={"scope": "subject_only"},
+                )
+            )
+            return WorkflowSummary(
+                workflow="subject",
+                input_ref=entry,
+                mode="offline",
+                status="blocked",
+                budget=limits,
+                steps=tuple(steps),
+                next_actions=(
+                    "review or confirm an initial identity edge before scoped resolution",
+                ),
+            )
+        from media_catalog.discovery.review import MatchReviewService
+        from media_catalog.resolution.policy import POLICY_VERSION, evaluate_r10_account
+
+        pending_cids = [
+            int(r[0])
+            for r in database.connection.execute(
+                """SELECT c.account_candidate_id
+                     FROM account_match_candidates c
+                    WHERE c.current_state = 'pending'
+                      AND (c.subject_account_id IN (
+                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                           )
+                           OR c.target_account_id IN (
+                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                           ))
+                    ORDER BY c.account_candidate_id
+                    LIMIT ?""",
+                (subject_identity_id, subject_identity_id, limits.max_candidates),
+            )
+        ]
+        reviewer = MatchReviewService(database)
+        applied_ids: list[int] = []
+        abstained = 0
+        for cid in pending_cids:
+            outcome = evaluate_r10_account(database.connection, cid)
+            if not outcome.accepted:
+                abstained += 1
+                continue
+            reviewer.review(
+                f"account:{cid}",
+                "confirmed",
+                decision_author="policy",
+                policy_version=POLICY_VERSION,
+                rule_id=outcome.rule_id,
+                inputs=outcome.inputs,
+            )
+            applied_ids.append(cid)
         steps.append(
             WorkflowStepResult(
                 "resolve_apply",
                 "applied",
                 counts={
-                    "applied_binds": len(applied.get("applied_binds", ())),
-                    "applied_confirms": len(applied.get("applied_confirms", ())),
-                    "applied_account_confirms": int(acct_res.get("applied_confirms", 0)),
+                    "evaluated_account_candidates": len(pending_cids),
+                    "applied_account_confirms": len(applied_ids),
+                    "abstained": abstained,
                 },
-                refs={"scope": "catalog_wide", "report_digest": applied.get("report_digest")},
+                refs={
+                    "scope": f"identity:{subject_identity_id}",
+                    "applied_candidate_ids": applied_ids,
+                },
             )
         )
     else:
         next_actions.append(
-            "review candidates in `catalog review queue`, inspect dossier/expansion via "
-            f"`catalog workflow expand <catalog> {entry}`, or pass --apply-resolve with "
-            "--acknowledge-dry-run DIGEST (or --auto) to run catalog-wide resolution"
+            "review candidates in `catalog review queue`, inspect expansion via "
+            f"`catalog workflow expand <catalog> {entry}`, or pass --apply-resolve / --auto "
+            "for identity-scoped R10 account resolution"
         )
     return WorkflowSummary(
         workflow="subject",
@@ -978,6 +1146,19 @@ def run_review_summary(
                 "running_runs": running,
                 "paused_remote_run_ids": paused_remote_runs[:25],
                 "failed_remote_run_ids": failed_remote_runs[:25],
+                "correction_commands": {
+                    "review": (
+                        "catalog match-review <catalog> <ref> --decision confirm|reject|pending"
+                    ),
+                    "undo": (
+                        "catalog identity undo <catalog> --ledger <ledger> "
+                        "--decision-id <id> --state pending --note <reason>"
+                    ),
+                    "split": (
+                        "catalog identity split <catalog> <identity_id> "
+                        "--detach-account <id> --note <reason>"
+                    ),
+                },
             },
         ),
     )

@@ -275,7 +275,7 @@ def _replay_one(
             started_at=replayed_at,
             origin_reference=reference,
         )
-        record_count = NormalizedPageWriter(writer).write(
+        record_count = NormalizedPageWriter(writer, record_location_checks=False).write(
             page,
             observed_at=source_observed_at,
             raw_observation_id=raw_id,

@@ -120,8 +120,18 @@ def _persist_asset(
     relative_path: str,
     request_identity: str,
     observed_at: str,
+    check_method: str = "download",
 ) -> int:
-    asset_id = writer.link_asset(
+    from media_catalog.locations.checks import record_location_check
+    from media_catalog.persistence.catalog import CatalogWrites
+
+    variant_lower = item.variant_key.lower()
+    relationship = (
+        variant_lower
+        if variant_lower in {"sample", "preview", "thumbnail", "derivative"}
+        else "downloaded"
+    )
+    asset_id = CatalogWrites(writer.database).link_asset(
         item.media_occurrence_id,
         AssetRecord(
             inspection.sha256,
@@ -137,7 +147,11 @@ def _persist_asset(
             inspection.height,
             inspection.frame_count,
         ),
-        relationship="downloaded",
+        relationship=relationship,
+        media_occurrence_revision_id=item.source_revision_id,
+        variant_key=item.variant_key,
+        declared_md5=item.declared_md5,
+        declared_sha256=item.declared_sha256,
     )
     from media_catalog.relationships.seed import sync_same_bytes_for_asset
 
@@ -157,6 +171,20 @@ def _persist_asset(
             recorded_sha256=inspection.sha256,
             created_at=observed_at,
         )
+    )
+    record_location_check(
+        writer.database.connection,
+        media_occurrence_id=item.media_occurrence_id,
+        asset_id=asset_id,
+        managed_root_id=managed_root_id,
+        location_kind="managed_cas",
+        locator=relative_path,
+        check_method=check_method,
+        status="present",
+        checked_at=observed_at,
+        observed_size=inspection.size,
+        observed_sha256=inspection.sha256,
+        observed_md5=inspection.md5,
     )
     writer.add_occurrence_source(
         OccurrenceSourceRecord(
@@ -288,6 +316,29 @@ def verify_publish_and_persist(
             quarantined_bytes = 0
         with database.transaction():
             quarantine_id = writer.record_acquisition_quarantine(quarantine)
+            if (
+                acquisition_attempt_id is not None
+                and item.selected_url
+                and len(item.selected_url) <= 2000
+            ):
+                from media_catalog.locations.checks import (
+                    classify_remote_location_kind,
+                    record_location_check,
+                )
+
+                record_location_check(
+                    database.connection,
+                    media_occurrence_id=item.media_occurrence_id,
+                    location_kind=classify_remote_location_kind(item.selected_url),
+                    locator=item.selected_url,
+                    check_method="download",
+                    status="hash_mismatch",
+                    checked_at=created_at,
+                    observed_size=inspection.size,
+                    observed_sha256=inspection.sha256,
+                    observed_md5=inspection.md5,
+                    diagnostic="hash_mismatch",
+                )
         return PublicationResult(
             "hash_mismatch",
             inspection,
@@ -307,6 +358,7 @@ def verify_publish_and_persist(
             relative_path=relative_path,
             request_identity=request_identity,
             observed_at=created_at,
+            check_method="download" if acquisition_attempt_id is not None else "cas_verify",
         )
     return PublicationResult(
         "downloaded_exact_only" if inspection.exact_only else "downloaded",

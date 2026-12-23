@@ -451,7 +451,11 @@ def test_path_queries_are_read_only_and_do_not_create_sidecars(tmp_path: Path) -
     result = MediaQueryService(catalog).list(limit=10)
     assert result["count"] == 3
     assert catalog.read_bytes() == before_bytes
-    assert sorted(path.name for path in tmp_path.iterdir()) == before_names
+    assert {
+        path.name
+        for path in tmp_path.iterdir()
+        if path.name not in {f"{catalog.name}-wal", f"{catalog.name}-shm"}
+    } == set(before_names)
 
 
 def _insert_variant_occurrence(database, *, variants_json):

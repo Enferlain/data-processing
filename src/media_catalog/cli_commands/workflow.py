@@ -44,6 +44,8 @@ def register(commands: argparse._SubParsersAction) -> None:
     file_cmd.add_argument("path", type=Path)
     file_cmd.add_argument("--apply-links", action="store_true")
     file_cmd.add_argument("--note")
+    file_cmd.add_argument("--lookup-provider")
+    file_cmd.add_argument("--live", action="store_true")
     _add_budget(file_cmd)
     add_json(file_cmd)
 
@@ -57,6 +59,8 @@ def register(commands: argparse._SubParsersAction) -> None:
     hash_cmd = sub.add_parser("hash")
     hash_cmd.add_argument("catalog", type=Path)
     hash_cmd.add_argument("digest")
+    hash_cmd.add_argument("--lookup-provider")
+    hash_cmd.add_argument("--live", action="store_true")
     _add_budget(hash_cmd)
     add_json(hash_cmd)
 
@@ -112,8 +116,13 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
 
     # Read-only workflows stay sidecar-free via read_connection.
     if cmd == "hash":
-        summary = run_hash_intake(arguments.catalog, arguments.digest, budget=budget)
-        return {"catalog": catalog_label, **summary.as_dict()}
+        if arguments.lookup_provider and not arguments.live:
+            raise ValueError("--lookup-provider requires --live for workflow hash")
+        if not arguments.live:
+            summary = run_hash_intake(arguments.catalog, arguments.digest, budget=budget)
+            return {"catalog": catalog_label, **summary.as_dict()}
+    if cmd == "file" and arguments.lookup_provider and not arguments.live:
+        raise ValueError("--lookup-provider requires --live for workflow file")
     if cmd == "expand":
         if arguments.resume_from is not None:
             if not arguments.live:
@@ -159,6 +168,16 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 budget=budget,
                 apply_links=arguments.apply_links,
                 note=arguments.note,
+                lookup_provider=arguments.lookup_provider,
+                live=arguments.live,
+            )
+        elif cmd == "hash":
+            summary = run_hash_intake(
+                database,
+                arguments.digest,
+                budget=budget,
+                lookup_provider=arguments.lookup_provider,
+                live=True,
             )
         elif cmd == "url":
             summary = run_url_intake(

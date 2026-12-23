@@ -15,6 +15,7 @@ from media_catalog.locations.checks import (
     HASH_MODES,
     LOCATION_KINDS,
     LOCATION_STATUSES,
+    classify_remote_location_kind,
     list_locations,
     record_location_check,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "LOCATION_KINDS",
     "LOCATION_STATUSES",
     "backfill_source_revisions",
+    "classify_remote_location_kind",
     "link_discovery_file_seeds",
     "list_locations",
     "list_source_revisions",

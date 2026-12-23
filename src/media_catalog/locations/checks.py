@@ -7,7 +7,11 @@ import sqlite3
 from typing import Any
 
 from media_catalog.persistence.reads import DatabaseSource, read_connection
-from media_catalog.persistence.support import stable_digest, strip_volatile_url_params
+from media_catalog.persistence.support import (
+    _volatile_params_to_strip,
+    stable_digest,
+    strip_volatile_url_params,
+)
 
 LOCATION_KINDS = ("managed_cas", "local_pickup", "remote_direct", "remote_refresh_handle")
 CHECK_METHODS = (
@@ -32,6 +36,21 @@ LOCATION_STATUSES = (
 )
 HASH_MODES = ("stat", "md5", "sha256")
 _URL_IN_DIAGNOSTIC_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+def classify_remote_location_kind(url: str) -> str:
+    """Return ``remote_refresh_handle`` only when volatile signing params are present."""
+    from urllib.parse import parse_qsl, urlsplit
+
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "remote_direct"
+    if not parts.query or not parts.hostname:
+        return "remote_direct"
+    param_keys = {k.lower() for k, _ in parse_qsl(parts.query, keep_blank_values=True)}
+    volatile = _volatile_params_to_strip(parts.hostname, param_keys, None)
+    return "remote_refresh_handle" if (param_keys & volatile) else "remote_direct"
 
 
 def _scrub_diagnostic(diagnostic: str | None) -> str | None:
@@ -79,6 +98,7 @@ def record_location_check(
     if not clean_locator or len(clean_locator) > 2000:
         raise ValueError("locator must be between 1 and 2000 characters")
     clean_diagnostic = _scrub_diagnostic(diagnostic)
+    clean_etag = etag[:1000] if etag is not None else None
     norm_sha256 = observed_sha256.lower() if observed_sha256 is not None else None
     norm_md5 = observed_md5.lower() if observed_md5 is not None else None
     if check_method == "seed_match":
@@ -108,7 +128,7 @@ def record_location_check(
             norm_sha256,
             norm_md5,
             http_status,
-            etag,
+            clean_etag,
             expires_at,
             discovery_file_seed_id,
             clean_diagnostic,
@@ -133,7 +153,7 @@ def record_location_check(
             norm_sha256,
             norm_md5,
             http_status,
-            etag,
+            clean_etag,
             expires_at,
             discovery_file_seed_id,
             clean_diagnostic,

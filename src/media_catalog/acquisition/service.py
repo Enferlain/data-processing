@@ -747,6 +747,70 @@ class AcquisitionService:
                                 diagnostic=transfer.diagnostic,
                             )
                         )
+                        if (
+                            item.selected_url
+                            and len(item.selected_url) <= 2000
+                            and transfer.outcome
+                            not in {
+                                "budget_exhausted",
+                                "cancelled",
+                                "policy_failure",
+                                "storage_failure",
+                            }
+                        ):
+                            from media_catalog.locations.checks import (
+                                classify_remote_location_kind,
+                                record_location_check,
+                            )
+
+                            loc_kind = classify_remote_location_kind(item.selected_url)
+                            last_http = next(
+                                (
+                                    a
+                                    for a in reversed(transfer.attempts)
+                                    if a.status_code is not None
+                                ),
+                                None,
+                            )
+                            http_status = (
+                                last_http.status_code
+                                if last_http is not None
+                                else transfer.status_code
+                            )
+                            last_etag = last_http.response_etag if last_http is not None else None
+                            if http_status == 410:
+                                loc_status = "deleted"
+                            elif http_status == 404:
+                                loc_status = "missing"
+                            elif http_status == 403:
+                                loc_status = (
+                                    "expired"
+                                    if loc_kind == "remote_refresh_handle"
+                                    else "unreachable"
+                                )
+                            elif transfer.outcome in {
+                                "authentication_required",
+                                "authorization_denied",
+                                "rate_limited",
+                                "transient_provider",
+                                "timeout",
+                                "unavailable",
+                            }:
+                                loc_status = "unreachable"
+                            else:
+                                loc_status = "unknown"
+                            record_location_check(
+                                self.database.connection,
+                                media_occurrence_id=item.media_occurrence_id,
+                                location_kind=loc_kind,
+                                locator=item.selected_url,
+                                check_method="download",
+                                status=loc_status,
+                                checked_at=self.clock(),
+                                http_status=http_status,
+                                etag=last_etag,
+                                diagnostic=transfer.diagnostic,
+                            )
                     if state == "interrupted":
                         deferred += 1
                     else:
@@ -829,6 +893,39 @@ class AcquisitionService:
                             md5=publication.inspection.md5,
                         )
                     )
+                    if (
+                        publication.outcome in {"downloaded", "downloaded_exact_only"}
+                        and item.selected_url
+                        and len(item.selected_url) <= 2000
+                    ):
+                        from media_catalog.locations.checks import (
+                            classify_remote_location_kind,
+                            record_location_check,
+                        )
+
+                        last_http = next(
+                            (a for a in reversed(transfer.attempts) if a.status_code is not None),
+                            None,
+                        )
+                        http_status = (
+                            last_http.status_code if last_http is not None else transfer.status_code
+                        )
+                        last_etag = last_http.response_etag if last_http is not None else None
+                        record_location_check(
+                            self.database.connection,
+                            media_occurrence_id=item.media_occurrence_id,
+                            asset_id=publication.asset_id,
+                            location_kind=classify_remote_location_kind(item.selected_url),
+                            locator=item.selected_url,
+                            check_method="download",
+                            status="available",
+                            checked_at=self.clock(),
+                            observed_size=publication.inspection.size,
+                            observed_sha256=publication.inspection.sha256,
+                            observed_md5=publication.inspection.md5,
+                            http_status=http_status,
+                            etag=last_etag,
+                        )
                 counts[publication.outcome] += 1
                 result_items.append(
                     {

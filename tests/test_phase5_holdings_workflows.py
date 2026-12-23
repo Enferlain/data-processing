@@ -197,7 +197,7 @@ def test_p51_workflows_cover_core_intents_offline(tmp_path: Path) -> None:
     with CatalogDatabase(db_path) as db:
         budget = WorkflowBudget(max_requests=2, max_pages=2, max_records=20, max_seconds=30)
 
-        # URL intent: separates fetchable vs x.com unfetchable vs invalid
+        # URL intent: X is now fetchable via XAdapter (FxTwitter) alongside danbooru
         url_sum = run_url_intake(
             db,
             [
@@ -208,8 +208,8 @@ def test_p51_workflows_cover_core_intents_offline(tmp_path: Path) -> None:
             budget=budget,
         )
         assert url_sum.status == "planned"
-        assert url_sum.steps[0].counts["fetchable"] == 1
-        assert url_sum.steps[0].counts["resolved_unfetchable"] == 1
+        assert url_sum.steps[0].counts["fetchable"] == 2
+        assert url_sum.steps[0].counts["resolved_unfetchable"] == 0
         assert url_sum.steps[0].counts["invalid"] == 1
 
         # Hash intent: finds asset + occurrences across both MD5 and SHA-256
@@ -237,7 +237,7 @@ def test_p51_workflows_cover_core_intents_offline(tmp_path: Path) -> None:
         # Live URL intent with zero fetchable URLs must return blocked (not complete).
         blocked_url = run_url_intake(
             db,
-            ["https://x.com/artist/status/1607584223069863939"],
+            ["https://unknown.invalid/foo"],
             budget=budget,
             live=True,
         )

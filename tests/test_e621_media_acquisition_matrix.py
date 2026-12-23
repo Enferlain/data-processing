@@ -181,11 +181,16 @@ def test_e621_allowed_original_and_derivatives_verify_without_inheriting_claims(
         assert summary.completed_count == 3
         assert len(requests) == 3
         assert database.connection.execute("SELECT COUNT(*) FROM assets").fetchone()[0] == 1
-        # The neutral occurrence relation is idempotent while each named
-        # variant still has its own completed acquisition run item.
-        assert (
-            database.connection.execute("SELECT COUNT(*) FROM occurrence_assets").fetchone()[0] == 1
-        )
+        # Each acquired variant keeps its own honest relationship row
+        # ('downloaded' for original, 'sample'/'preview' for derivatives)
+        # while referencing the single deduplicated asset.
+        rels = {
+            r[0]
+            for r in database.connection.execute(
+                "SELECT relationship FROM occurrence_assets"
+            ).fetchall()
+        }
+        assert rels == {"downloaded", "sample", "preview"}
         assert (
             database.connection.execute(
                 "SELECT COUNT(*) FROM media_acquisition_run_items WHERE state = 'complete'"

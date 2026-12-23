@@ -46,6 +46,7 @@ def link_discovery_file_seeds(
     historical_only_sightings = 0
     ambiguous_sightings = 0
     unmatched_sightings = 0
+    unmatched_seed_ids: list[int] = []
     matched_occurrences: set[int] = set()
     already_in_assets_sightings = 0
     already_in_assets_distinct: set[int] = set()
@@ -152,6 +153,7 @@ def link_discovery_file_seeds(
             occ_ids = sorted(current_ids | hist_ids)
             if not occ_ids:
                 unmatched_sightings += 1
+                unmatched_seed_ids.append(int(row["discovery_file_seed_id"]))
                 continue
             matched_sightings += 1
             if not current_ids and hist_ids:
@@ -197,6 +199,7 @@ def link_discovery_file_seeds(
         "historical_only_sightings": historical_only_sightings,
         "ambiguous_sightings": ambiguous_sightings,
         "unmatched_sightings": unmatched_sightings,
+        "unmatched_seed_ids": unmatched_seed_ids,
         "conflicting_seed_md5_groups": conflicting_seed_md5_groups,
         "missing_files": None,
         "changed_files": None,

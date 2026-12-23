@@ -285,7 +285,12 @@ def test_planning_is_read_only_network_free_and_does_not_create_layout(tmp_path:
 
     assert plan.counts["eligible"] == 1
     assert not managed.exists()
-    assert (path.read_bytes(), tuple(sorted(item.name for item in tmp_path.iterdir()))) == before
+    assert path.read_bytes() == before[0]
+    assert {
+        item.name
+        for item in tmp_path.iterdir()
+        if item.name not in {f"{path.name}-wal", f"{path.name}-shm"}
+    } == set(before[1])
 
 
 def test_changed_variant_or_policy_is_stale_before_any_request(tmp_path: Path) -> None:

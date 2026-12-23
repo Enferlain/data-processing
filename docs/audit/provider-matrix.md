@@ -66,13 +66,12 @@ support for the whole provider. Legend: ✅ implemented + exercised live ·
   `profile.total_illusts` (preferring newer `retained_probe`), while the 7 historical
   executed plans stay immutable (`estimate_state='unknown'`).
 - The X family resolves canonical status URLs in `link_resolution.py`
-  (`fetch --resolve-only`), **but has no catalog `FETCH_POST` adapter**; Wave B
-  `fetch_post` skips non-fetchable platforms via `FETCHABLE_PLATFORMS`. Content enters
-  via archive import, timeline ingestion, and existence checks (`x_likes.provider.FxTwitterClient`
-  exists outside `adapters/` and was live-verified anonymously on `2026-12-23`:
-  `FxTwitterClient().fetch("1607560497536307200")` → HTTP `200` in `0.16 s` returning
-  `post_id`, `post_url`, `text`, `account`, `created_at`, `images`, `raw`).
-  So arbitrary X post retrieval is **disconnected from `adapters/`**, not externally blocked.
+  **and is now backed by `adapters/x.XAdapter`** (wrapping `x_likes.provider.FxTwitterClient`
+  with single unretried GETs, raw envelope retention for 404/401 tombstones, RFC-2822 UTC
+  timestamp normalization, and `FETCHABLE_PLATFORMS = RESOLVED_PLATFORMS`). Live-verified
+  end-to-end via `catalog fetch https://x.com/i/status/1607560497536307200` → `status: complete`,
+  `remote_runs: 1`, `raw_observations: 1`, `posts: 1`, `accounts: 1`, `post_participants: 1`,
+  `media_occurrences: 2`, `location_checks: 2` (`api_refresh`).
 - Provider lookup availability limits surface as honest typed failures, not silent gaps
   (sankaku artist records: 131 failed `fetch_attribution` runs recorded with
   `termination_outcome='unavailable'` when no post embeds the artist tag record).
@@ -90,10 +89,14 @@ provider-neutral. Future Sankaku-specific retrieval improvements should layer:
 
 1. **Layer 0 (zero network)**: skip occurrences whose `declared_md5` is already
    verified in `assets` or `present` in `location_checks` (`local_pickup`).
-2. **Layer 1 (windowed batch refresh)**: replace 1:1 `FETCH_POST` + per-item
-   `remote_run`/`acquisition_run` overhead in `download-fresh` with TTL-bounded
-   keyset/batched refreshes (first probing live whether `/v2/posts` supports multi-ID
-   `id_range` queries).
+2. **Layer 1 (windowed batch refresh — live-probed 2026-12-23)**:
+   Authenticated probe on `/v2/posts/keyset` (via `load_credentials()`) proved:
+   - `id_range:<id1>,<id2>,<id3>` returns **only 1 hit** (comma-separated `id_range` ignored after first ID).
+   - `~id_range:<id1> ~id_range:<id2>` and `~md5:<m1> ~md5:<m2>` return **0 hits**.
+   - **`md5:<m1>,<m2>` returns 2 hits in `0.17 s` (`['09az511LyMk', '09az1mKlMk6']`)!**
+   Since 100% of the `148,895` live Sankaku occurrences carry `declared_md5`, batch
+   signed-URL refreshes should use comma-separated `tags=md5:<m1>,<m2>,...` queries.
+   Authenticated CLI lookup also verified live: `catalog lookup run post:166466 --provider sankaku --strategy declared_md5` → `candidate_lookup_run_id: 77334`, `status: complete`, `result_count: 1`.
 3. **Layer 2 (cross-platform mirror preference)**: acquire unsigned mirrors
    (`danbooru`, `e621`, `gelbooru`) in the same work component before hitting
    Sankaku's signed CDN.

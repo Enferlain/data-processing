@@ -39,8 +39,9 @@ class NormalizedPageWriter:
     success.
     """
 
-    def __init__(self, writer: CatalogWriter) -> None:
+    def __init__(self, writer: CatalogWriter, *, record_location_checks: bool = True) -> None:
         self.writer = writer
+        self.record_location_checks = record_location_checks
 
     def _enqueue_teach(self, items: list[dict[str, Any]]) -> None:
         if not items:
@@ -409,22 +410,28 @@ class NormalizedPageWriter:
                 sort_keys=True,
                 separators=(",", ":"),
             )
-        mime_type = _text(data.get("mime_type") or data.get("media_type"))
-        self.writer.upsert_media(
+        raw_mime = _text(data.get("mime_type"))
+        raw_media_type = _text(data.get("media_type"))
+        mime_type = raw_mime or (
+            raw_media_type if raw_media_type and "/" in raw_media_type else None
+        )
+        remote_url = _text(data.get("remote_url"))
+        availability = _text(data.get("availability")) or "available"
+        result = self.writer.upsert_media(
             post_id,
             MediaOccurrenceRecord(
                 source_key=_required_text(data, "source_key"),
                 index=_integer(data.get("index")) or 0,
-                media_type=_text(data.get("media_type")) or mime_type or "unknown",
+                media_type=raw_media_type or mime_type or "unknown",
                 role=_text(data.get("role")),
-                remote_url=_text(data.get("remote_url")),
+                remote_url=remote_url,
                 preview_url=_text(data.get("preview_url")),
                 mime_type=mime_type,
                 width=_integer(data.get("width")),
                 height=_integer(data.get("height")),
                 duration_ms=_integer(data.get("duration_ms")),
                 variants_json=variants_json,
-                availability=_text(data.get("availability")) or "available",
+                availability=availability,
                 declared_md5=_text(data.get("declared_md5")),
                 declared_sha256=_text(data.get("declared_sha256")),
                 declared_file_size=_integer(data.get("declared_file_size")),
@@ -432,6 +439,24 @@ class NormalizedPageWriter:
             ),
             raw_observation_id=raw_observation_id,
         )
+        if self.record_location_checks and remote_url is not None and len(remote_url) <= 2000:
+            from media_catalog.locations.checks import (
+                classify_remote_location_kind,
+                record_location_check,
+            )
+
+            loc_status = (
+                availability if availability in {"available", "deleted", "missing"} else "unknown"
+            )
+            record_location_check(
+                self.writer.database.connection,
+                media_occurrence_id=result.id,
+                location_kind=classify_remote_location_kind(remote_url),
+                locator=remote_url,
+                check_method="api_refresh",
+                status=loc_status,
+                checked_at=observed_at,
+            )
 
     def _post_id(
         self,

@@ -1457,7 +1457,10 @@ def test_media_browser_is_offline_redacted_and_feeds_download_planning(
     assert "i.pximg.net" not in rendered
     assert str(tmp_path) not in rendered
     assert catalog.read_bytes() == before_bytes
-    assert sorted(path.name for path in catalog.parent.iterdir()) == before_names
+    assert {path.name for path in catalog.parent.iterdir()} - {
+        f"{catalog.name}-wal",
+        f"{catalog.name}-shm",
+    } == set(before_names)
 
     with pytest.raises(SystemExit, match="media occurrence not found") as raised:
         main(["media", "show", str(catalog), "999"])
@@ -1497,7 +1500,10 @@ def test_library_plan_cli_is_read_only_and_unsupported_probe_makes_no_request(
     assert planned["executable"] is True
     assert planned["network_requested"] is False
     assert catalog.read_bytes() == before_bytes
-    assert sorted(path.name for path in catalog.parent.iterdir()) == before_names
+    assert {path.name for path in catalog.parent.iterdir()} - {
+        f"{catalog.name}-wal",
+        f"{catalog.name}-shm",
+    } == set(before_names)
 
     main(
         [

@@ -27,6 +27,7 @@ from media_catalog.adapters.gelbooru import (
 from media_catalog.adapters.pawchive import PAWCHIVE_INSTANCES, PawchiveAdapter
 from media_catalog.adapters.pixiv import PixivAdapter
 from media_catalog.adapters.sankaku import SANKAKU, SankakuAdapter, SankakuCredentials
+from media_catalog.adapters.x import X, XAdapter
 
 
 def adapter_construction(platform: str) -> tuple[Callable[[httpx.Client], Any], float]:
@@ -90,4 +91,10 @@ def adapter_construction(platform: str) -> tuple[Callable[[httpx.Client], Any], 
             return PixivAdapter(require_auth=True, client=client)
 
         return build_pixiv, 1.0
+    if platform == "x":
+
+        def build_x(client: httpx.Client) -> XAdapter:
+            return XAdapter(X, client=client)
+
+        return build_x, X.minimum_interval_seconds
     raise ValueError(f"unsupported fetch platform: {platform}")

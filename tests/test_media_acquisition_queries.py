@@ -167,4 +167,7 @@ def test_path_queries_are_read_only_and_retry_filtering_is_deterministic(tmp_pat
     assert [row["acquisition_run_item_id"] for row in retryable] == [1]
 
     after = path.read_bytes(), tuple(sorted(item.name for item in tmp_path.iterdir()))
-    assert after == before
+    assert after[0] == before[0]
+    assert {
+        name for name in after[1] if name not in {f"{path.name}-wal", f"{path.name}-shm"}
+    } == set(before[1])

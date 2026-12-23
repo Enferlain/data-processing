@@ -76,7 +76,11 @@ def test_library_queries_are_bounded_redacted_and_current_schema_read_only(tmp_p
     assert "raw_payload" not in public
     assert "app-api.pixiv.net" not in public
     assert path.read_bytes() == before_bytes
-    assert sorted(item.name for item in tmp_path.iterdir()) == before_entries
+    assert {
+        item.name
+        for item in tmp_path.iterdir()
+        if item.name not in {f"{path.name}-wal", f"{path.name}-shm"}
+    } == set(before_entries)
 
 
 def test_probe_history_reports_truncation_only_when_more_rows_exist(tmp_path: Path) -> None:

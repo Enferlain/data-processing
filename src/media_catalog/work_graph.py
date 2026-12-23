@@ -130,16 +130,77 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
         value_post_kinds.setdefault(str(declared_md5).lower(), {}).setdefault(
             int(post_id), set()
         ).add(MD5_BINDING)
-    for post_id, verified_md5 in connection.execute(
-        """SELECT DISTINCT mo.post_id, a.verified_md5
+    # Revision-aware verified-byte associations:
+    # - Exclude explicit derivative relationships.
+    # - When occurrence_asset_revisions rows exist for a link, accept it as
+    #   CURRENT byte identity only if the occurrence's latest revision matches
+    #   with status 'matches_declared' or 'no_declared_hash' (never an obsolete
+    #   superseded revision or a 'hash_mismatch').
+    # - For legacy links with NO occurrence_asset_revisions rows, do not invent
+    #   history; skip only if the link conflicts with the occurrence's current
+    #   declared hash.
+    latest_rev_by_occ: dict[int, int] = {}
+    for occ_id, rev_id in connection.execute(
+        """SELECT o.media_occurrence_id, o.media_occurrence_revision_id
+             FROM media_occurrence_revision_observations o
+            WHERE o.media_occurrence_revision_observation_id = (
+                SELECT o2.media_occurrence_revision_observation_id
+                  FROM media_occurrence_revision_observations o2
+                 WHERE o2.media_occurrence_id = o.media_occurrence_id
+                 ORDER BY o2.observed_at DESC, o2.media_occurrence_revision_observation_id DESC
+                 LIMIT 1
+            )"""
+    ):
+        latest_rev_by_occ[int(occ_id)] = int(rev_id)
+    rev_status_by_link: dict[tuple[int, int, str], dict[int, str]] = {}
+    for occ_id, asset_id, rel, rev_id, match_status in connection.execute(
+        """SELECT media_occurrence_id, asset_id, relationship,
+                  media_occurrence_revision_id, match_status
+             FROM occurrence_asset_revisions"""
+    ):
+        rev_status_by_link.setdefault((int(occ_id), int(asset_id), str(rel)), {})[int(rev_id)] = (
+            str(match_status)
+        )
+    for post_id, occ_id, asset_id, rel, dec_md5, dec_sha, ver_md5, ver_sha in connection.execute(
+        """SELECT mo.post_id, mo.media_occurrence_id, oa.asset_id, oa.relationship,
+                  LOWER(mo.declared_md5), LOWER(mo.declared_sha256),
+                  LOWER(a.verified_md5), LOWER(a.verified_sha256)
              FROM media_occurrences mo
              JOIN occurrence_assets oa ON oa.media_occurrence_id = mo.media_occurrence_id
              JOIN assets a ON a.asset_id = oa.asset_id
             WHERE a.verified_md5 IS NOT NULL AND a.verified_md5 != ''"""
     ):
-        value_post_kinds.setdefault(str(verified_md5).lower(), {}).setdefault(
-            int(post_id), set()
-        ).add(VERIFIED_BINDING)
+        rel_str = str(rel)
+        if rel_str.lower() in {"sample", "preview", "thumbnail", "derivative"}:
+            continue
+        link_revs = rev_status_by_link.get((int(occ_id), int(asset_id), rel_str))
+        if link_revs is not None:
+            current_rev_id = latest_rev_by_occ.get(int(occ_id))
+            status = link_revs.get(current_rev_id) if current_rev_id is not None else None
+            if status in {"hash_mismatch", "derivative"}:
+                continue
+            if status is None:
+                # Allow metadata-only revision bumps (e.g. alt_text / URL rotation)
+                # when a prior revision was verified as 'matches_declared' AND the
+                # current revision's declared hash still agrees (never on mismatch
+                # or hashless revision).
+                has_match = "matches_declared" in link_revs.values()
+                current_agrees = (
+                    bool(dec_md5) and bool(ver_md5) and str(dec_md5) == str(ver_md5)
+                ) or (bool(dec_sha) and bool(ver_sha) and str(dec_sha) == str(ver_sha))
+                current_conflicts = (
+                    bool(dec_md5) and bool(ver_md5) and str(dec_md5) != str(ver_md5)
+                ) or (bool(dec_sha) and bool(ver_sha) and str(dec_sha) != str(ver_sha))
+                if not (has_match and current_agrees and not current_conflicts):
+                    continue
+        else:
+            if dec_md5 and ver_md5 and str(dec_md5) != str(ver_md5):
+                continue
+            if dec_sha and ver_sha and str(dec_sha) != str(ver_sha):
+                continue
+        value_post_kinds.setdefault(str(ver_md5), {}).setdefault(int(post_id), set()).add(
+            VERIFIED_BINDING
+        )
     for posts in value_post_kinds.values():
         if len(posts) < 2:
             continue

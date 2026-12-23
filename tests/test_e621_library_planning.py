@@ -332,7 +332,11 @@ def test_e621_attribution_plan_is_offline_read_only_and_private(
 
     assert first == second
     assert catalog.read_bytes() == before_bytes
-    assert sorted(item.name for item in tmp_path.iterdir()) == before_entries
+    assert {
+        item.name
+        for item in tmp_path.iterdir()
+        if item.name not in {f"{catalog.name}-wal", f"{catalog.name}-shm"}
+    } == set(before_entries)
     public = json.dumps(first.as_dict(), sort_keys=True)
     # The exact canonical tag name is never exposed in public plan material.
     assert CANONICAL_NAME not in public

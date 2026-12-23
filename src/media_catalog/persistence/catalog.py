@@ -788,7 +788,15 @@ class CatalogWrites:
         )
 
     def link_asset(
-        self, occurrence_id: int, record: AssetRecord, *, relationship: str = "reference"
+        self,
+        occurrence_id: int,
+        record: AssetRecord,
+        *,
+        relationship: str = "reference",
+        media_occurrence_revision_id: int | None = None,
+        variant_key: str | None = None,
+        declared_md5: str | None = None,
+        declared_sha256: str | None = None,
     ) -> int:
         self.connection.execute(
             """INSERT INTO assets (
@@ -873,36 +881,44 @@ class CatalogWrites:
                ) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING""",
             (occurrence_id, asset_id, relationship, record.verification_method),
         )
-        # Associate the verified asset with the latest observed occurrence revision
-        # so historical replacements never blur which revision these bytes verify.
-        latest_rev = self.connection.execute(
-            """SELECT r.media_occurrence_revision_id, r.role, r.declared_md5, r.declared_sha256
-                 FROM media_occurrence_revision_observations o
-                 JOIN media_occurrence_revisions r
-                   ON r.media_occurrence_revision_id = o.media_occurrence_revision_id
-                WHERE o.media_occurrence_id = ?
-                ORDER BY o.observed_at DESC, o.media_occurrence_revision_observation_id DESC
-                LIMIT 1""",
-            (occurrence_id,),
-        ).fetchone()
-        if latest_rev is not None:
-            role = str(latest_rev["role"]).lower() if latest_rev["role"] is not None else None
-            dec_md5 = (
-                str(latest_rev["declared_md5"]).lower() if latest_rev["declared_md5"] else None
-            )
-            dec_sha = (
-                str(latest_rev["declared_sha256"]).lower()
-                if latest_rev["declared_sha256"]
-                else None
-            )
+        # Associate the verified asset with the EXACT revision acquired when
+        # provided; otherwise fall back to the latest observed revision.
+        if media_occurrence_revision_id is not None:
+            target_rev = self.connection.execute(
+                """SELECT media_occurrence_revision_id, role, declared_md5, declared_sha256
+                     FROM media_occurrence_revisions
+                    WHERE media_occurrence_revision_id = ? AND media_occurrence_id = ?""",
+                (media_occurrence_revision_id, occurrence_id),
+            ).fetchone()
+        else:
+            target_rev = self.connection.execute(
+                """SELECT r.media_occurrence_revision_id, r.role, r.declared_md5, r.declared_sha256
+                     FROM media_occurrence_revision_observations o
+                     JOIN media_occurrence_revisions r
+                       ON r.media_occurrence_revision_id = o.media_occurrence_revision_id
+                    WHERE o.media_occurrence_id = ?
+                    ORDER BY o.observed_at DESC, o.media_occurrence_revision_observation_id DESC
+                    LIMIT 1""",
+                (occurrence_id,),
+            ).fetchone()
+        if target_rev is not None:
+            role = str(target_rev["role"]).lower() if target_rev["role"] is not None else None
+            if media_occurrence_revision_id is not None:
+                dec_md5_raw = target_rev["declared_md5"]
+                dec_sha_raw = target_rev["declared_sha256"]
+            else:
+                dec_md5_raw = target_rev["declared_md5"] or declared_md5
+                dec_sha_raw = target_rev["declared_sha256"] or declared_sha256
+            dec_md5 = str(dec_md5_raw).lower() if dec_md5_raw else None
+            dec_sha = str(dec_sha_raw).lower() if dec_sha_raw else None
             ver_md5 = record.md5.lower() if record.md5 is not None else None
             ver_sha = record.sha256.lower() if record.sha256 is not None else None
-            if role in {"sample", "preview", "thumbnail"} or relationship.lower() in {
-                "sample",
-                "preview",
-                "thumbnail",
-                "derivative",
-            }:
+            is_derivative = (
+                role in {"sample", "preview", "thumbnail"}
+                or relationship.lower() in {"sample", "preview", "thumbnail", "derivative"}
+                or (variant_key or "").lower() in {"sample", "preview", "thumbnail", "derivative"}
+            )
+            if is_derivative:
                 match_status = "derivative"
             elif (dec_md5 is not None and ver_md5 is not None and dec_md5 != ver_md5) or (
                 dec_sha is not None and ver_sha is not None and dec_sha != ver_sha
@@ -924,7 +940,7 @@ class CatalogWrites:
                     occurrence_id,
                     asset_id,
                     relationship,
-                    int(latest_rev["media_occurrence_revision_id"]),
+                    int(target_rev["media_occurrence_revision_id"]),
                     match_status,
                     record.verified_at or now(),
                 ),

@@ -19,7 +19,7 @@ from media_catalog.records import (
     normalize_timestamp,
 )
 
-PLAN_VERSION = "media-acquisition-plan-v1"
+PLAN_VERSION = "media-acquisition-plan-v2"
 MAX_VARIANTS_JSON_BYTES = 1024 * 1024
 
 
@@ -63,6 +63,7 @@ class PlannedAcquisitionItem:
     declared_mime_type: str | None
     declared_width: int | None
     declared_height: int | None
+    source_revision_id: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -73,6 +74,7 @@ class PlannedAcquisitionItem:
             "request_policy_key": self.request_policy.key if self.request_policy else None,
             "request_policy_version": self.request_policy.version if self.request_policy else None,
             "source_raw_observation_id": self.source_raw_observation_id,
+            "source_revision_id": self.source_revision_id,
             "eligibility": self.eligibility,
             "exclusion_reason": self.exclusion_reason,
             "satisfied_asset_id": self.satisfied_asset_id,
@@ -219,46 +221,87 @@ def resolve_occurrence_variants(row: Mapping[str, Any]) -> tuple[dict[str, str],
     return variants, None
 
 
+def _latest_occurrence_revision_id(
+    connection: sqlite3.Connection, media_occurrence_id: int
+) -> int | None:
+    row = connection.execute(
+        """SELECT media_occurrence_revision_id
+             FROM media_occurrence_revision_observations
+            WHERE media_occurrence_id = ?
+            ORDER BY observed_at DESC, media_occurrence_revision_observation_id DESC
+            LIMIT 1""",
+        (media_occurrence_id,),
+    ).fetchone()
+    return int(row[0]) if row is not None else None
+
+
 def _satisfied_asset(
     connection: sqlite3.Connection,
     row: Mapping[str, Any],
     variant_key: str,
     selected_url: str,
+    *,
+    material_digest: str,
+    declared: Mapping[str, Any],
 ) -> int | None:
+    original = selected_url == row["remote_url"] and variant_key in {"primary", "original"}
+    dec_sha = str(declared["sha256"]).lower() if declared.get("sha256") else None
+    dec_md5 = str(declared["md5"]).lower() if declared.get("md5") else None
     prior = connection.execute(
-        """SELECT ari.asset_id
-           FROM media_acquisition_run_items ari
-           JOIN media_acquisition_plan_items api USING(acquisition_plan_item_id)
-           WHERE api.media_occurrence_id = ? AND api.variant_key = ?
-             AND ari.state IN ('complete', 'satisfied') AND ari.asset_id IS NOT NULL
-           ORDER BY ari.acquisition_run_item_id DESC LIMIT 1""",
-        (row["media_occurrence_id"], variant_key),
+        """SELECT ari.asset_id, LOWER(a.verified_sha256) AS ver_sha,
+                  LOWER(a.verified_md5) AS ver_md5
+             FROM media_acquisition_run_items ari
+             JOIN media_acquisition_plan_items api USING(acquisition_plan_item_id)
+             JOIN assets a ON a.asset_id = ari.asset_id
+            WHERE api.media_occurrence_id = ?
+              AND api.variant_key = ?
+              AND api.material_digest = ?
+              AND ari.state IN ('complete', 'satisfied')
+              AND ari.asset_id IS NOT NULL
+            ORDER BY ari.acquisition_run_item_id DESC
+            LIMIT 1""",
+        (row["media_occurrence_id"], variant_key, material_digest),
     ).fetchone()
     if prior is not None:
-        return int(prior[0])
-    original = selected_url == row["remote_url"] and variant_key in {"primary", "original"}
+        if original:
+            if dec_sha is not None and prior["ver_sha"] is not None and prior["ver_sha"] != dec_sha:
+                return None
+            if dec_md5 is not None and prior["ver_md5"] is not None and prior["ver_md5"] != dec_md5:
+                return None
+        return int(prior["asset_id"])
     if not original:
         return None
-    if row["declared_sha256"]:
+    if dec_sha is not None:
         match = connection.execute(
-            """SELECT a.asset_id FROM occurrence_assets oa
-               JOIN assets a USING(asset_id)
-               WHERE oa.media_occurrence_id = ? AND a.verified_sha256 = ?
-               ORDER BY a.asset_id LIMIT 1""",
-            (row["media_occurrence_id"], row["declared_sha256"]),
+            """SELECT a.asset_id, LOWER(a.verified_md5) AS ver_md5
+                 FROM occurrence_assets oa
+                 JOIN assets a USING(asset_id)
+                WHERE oa.media_occurrence_id = ?
+                  AND LOWER(oa.relationship) NOT IN ('sample', 'preview', 'thumbnail', 'derivative')
+                  AND LOWER(a.verified_sha256) = ?
+                ORDER BY a.asset_id
+                LIMIT 1""",
+            (row["media_occurrence_id"], dec_sha),
+        ).fetchone()
+        if match is not None and (
+            dec_md5 is None or match["ver_md5"] is None or match["ver_md5"] == dec_md5
+        ):
+            return int(match["asset_id"])
+        return None
+    if dec_md5 is not None:
+        match = connection.execute(
+            """SELECT a.asset_id
+                 FROM occurrence_assets oa
+                 JOIN assets a USING(asset_id)
+                WHERE oa.media_occurrence_id = ?
+                  AND LOWER(oa.relationship) NOT IN ('sample', 'preview', 'thumbnail', 'derivative')
+                  AND LOWER(a.verified_md5) = ?
+                ORDER BY a.asset_id
+                LIMIT 1""",
+            (row["media_occurrence_id"], dec_md5),
         ).fetchone()
         if match is not None:
-            return int(match[0])
-    if row["declared_md5"]:
-        match = connection.execute(
-            """SELECT a.asset_id FROM occurrence_assets oa
-               JOIN assets a USING(asset_id)
-               WHERE oa.media_occurrence_id = ? AND a.verified_md5 = ?
-               ORDER BY a.asset_id LIMIT 1""",
-            (row["media_occurrence_id"], row["declared_md5"]),
-        ).fetchone()
-        if match is not None:
-            return int(match[0])
+            return int(match["asset_id"])
     return None
 
 
@@ -333,12 +376,20 @@ def _plan_item(
         "variant_key": selection.variant_key,
         "selected_url": strip_volatile_url_params(selected_url, platform=row["platform_key"]),
         "availability": row["availability"],
-        "raw_observation_id": row["raw_observation_id"],
         "policy": [policy.key, policy.version] if policy else None,
         "declared": declared,
     }
+    material_digest = _digest(material)
+    source_revision_id = _latest_occurrence_revision_id(connection, selection.media_occurrence_id)
     satisfied_asset_id = (
-        _satisfied_asset(connection, row_data, selection.variant_key, selected_url)
+        _satisfied_asset(
+            connection,
+            row_data,
+            selection.variant_key,
+            selected_url,
+            material_digest=material_digest,
+            declared=declared,
+        )
         if selected_url is not None and exclusion_reason is None
         else None
     )
@@ -354,7 +405,7 @@ def _plan_item(
         selection.media_occurrence_id,
         selection.variant_key,
         selected_url,
-        _digest(material),
+        material_digest,
         policy,
         row["raw_observation_id"],
         eligibility,
@@ -366,6 +417,7 @@ def _plan_item(
         declared["mime_type"],
         declared["width"],
         declared["height"],
+        source_revision_id=source_revision_id,
     )
 
 
