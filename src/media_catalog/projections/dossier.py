@@ -849,6 +849,7 @@ def _related_works_section(connection: sqlite3.Connection, limit: int) -> dict:
                  JOIN _dossier_posts d ON d.post_id = mo.post_id"""
         )
     ]
+    caller_owned = connection.in_transaction
     connection.execute("DROP TABLE IF EXISTS _dossier_occurrences")
     connection.execute(
         "CREATE TEMP TABLE _dossier_occurrences (media_occurrence_id INTEGER PRIMARY KEY)"
@@ -858,6 +859,8 @@ def _related_works_section(connection: sqlite3.Connection, limit: int) -> dict:
             "INSERT OR IGNORE INTO _dossier_occurrences (media_occurrence_id) VALUES (?)",
             [(oid,) for oid in occurrence_ids],
         )
+    if not caller_owned and connection.in_transaction:
+        connection.commit()
     work_relationships = [
         {
             "relationship_id": int(row["relationship_id"]),

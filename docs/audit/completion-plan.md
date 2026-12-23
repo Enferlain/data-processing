@@ -75,17 +75,17 @@ merely recognized URL grammars or exposed CLI flags.
 | P4.6 | Remaining provider gaps (pixiv lookup path, mastodon/safebooru/rule34 usable retrieval vs grammar-only classification) | Done | Updated [provider-matrix.md](provider-matrix.md): separated grammar-only `mastodon` from retrieval-capable (untested live, no lookup) `safebooru`/`rule34`, marked `pixiv` no lookup path, fixed live lookup/failure counts (`sankaku`: 175 lookup runs, 131 `unavailable` `fetch_attribution` runs; `sharkgone`: 174 lookup runs). |
 | P4.7 | **Better Sankaku retrieval/refresh strategy** (maintainer note 2026-12-23) | Documented follow-up | Added layered strategy in [provider-matrix.md](provider-matrix.md#b4-dedicated-follow-up--sankaku-signed-url--refresh-strategy-p47) preserving the provider-neutral location model (148,895/148,895 Sankaku occurrences carry signed URLs + `declared_md5`). |
 
-## Phase 5 — End-to-end workflow integration
+## Phase 5 — End-to-end workflow integration (**Done 2026-12-23**)
 
 Workflows must support **actual user intents across all seven audited input types**,
 not merely concatenate existing commands.
 
-| # | task | depends on | acceptance |
+| # | task | status | evidence / notes |
 | --- | --- | --- | --- |
-| P5.1 | Intent-driven workflow drivers across the seven audited input types (archives/likes DBs, bare local files, URLs, existing catalog accounts/attributions, known hashes, expansion plans, review/correction tasks) | P2–P4 | each intent runs end to end with bounded budgets, resume semantics, provenance linkage, and one summary |
-| P5.2 | Catalog-wide holdings/staleness report (coverage classes + changed since DATE) | P3.1, P3.3 | one command answers "what do I have / what's missing / what changed since DATE" |
-| P5.3 | Import-order smoke test guarding lazy-import placements | — | suite fails if a documented lazy edge becomes a hard cycle |
-| P5.4 | Reconcile or retire dormant credential resolvers (`EnvironmentCredentialResolver`, acquisition `CredentialResolver`) | — | active consumer or explicit contract-only documentation |
+| P5.1 | Intent-driven workflow drivers across the seven audited input types (archives/likes DBs, bare local files, URLs, existing catalog accounts/attributions, known hashes, expansion plans, review/correction tasks) | Done | Added `src/media_catalog/workflows/` (`WorkflowBudget`, `WorkflowSummary`, 7 in-process drivers) and `cli_commands/workflow.py` (`catalog workflow archive|file|url|hash|subject|expand|review`). Offline/dry-run by default; read-only intents use `read_connection`; single-file `file` intake never sweeps `path.parent` or copies bytes; `resolve` apply respects digest acknowledgement. |
+| P5.2 | Catalog-wide holdings/staleness report (coverage classes + changed since DATE) | Done | Added `projections/holdings.py:catalog_holdings_report()` and `catalog holdings [--since DATE] [--platform KEY]` (zero-copy `read_connection`, O(N + M) lookup sets for `location_checks`/`discovery_file_seeds`/`assets`, explicit `scope` label). |
+| P5.3 | Import-order smoke test guarding lazy-import placements | Done | Added `tests/test_import_order.py` (27 clean subprocess smoke imports with 30 s timeout + 8 documented lazy-edge `sys.modules` guards). |
+| P5.4 | Reconcile or retire dormant credential resolvers (`EnvironmentCredentialResolver`, acquisition `CredentialResolver`) | Done | Marked both explicitly **contract-only** (no production consumer) in docstrings and `remote_sync/README.md` + `acquisition/README.md`, pointing to active `credentials.py` / `adapters/credentials.py`. |
 
 ## Phase 6 — Foundational completeness validation
 

@@ -27,6 +27,7 @@ from media_catalog.cli_commands import (
     resolve,
     review,
     tags,
+    workflow,
     x_enrichment,
 )
 
@@ -52,6 +53,7 @@ FAMILIES = (
     inspect,
     library,
     locations,
+    workflow,
 )
 
 __all__ = [
@@ -75,5 +77,6 @@ __all__ = [
     "resolve",
     "review",
     "tags",
+    "workflow",
     "x_enrichment",
 ]

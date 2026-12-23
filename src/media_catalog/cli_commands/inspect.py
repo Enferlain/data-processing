@@ -7,6 +7,7 @@ from pathlib import Path
 
 from media_catalog.cli_commands.support import add_json
 from media_catalog.output import public_path
+from media_catalog.projections.holdings import catalog_holdings_report
 from media_catalog.projections.observations import list_observations
 from media_catalog.remote_sync.queries import (
     DEFAULT_RAW_MAX_BYTES,
@@ -14,7 +15,7 @@ from media_catalog.remote_sync.queries import (
     list_raw_observations,
 )
 
-COMMANDS = ("observations", "raw")
+COMMANDS = ("observations", "raw", "holdings")
 
 
 def register(commands: argparse._SubParsersAction) -> None:
@@ -51,9 +52,30 @@ def register(commands: argparse._SubParsersAction) -> None:
     raw_show.add_argument("--max-bytes", type=int, default=DEFAULT_RAW_MAX_BYTES)
     add_json(raw_show)
 
+    holdings = commands.add_parser(
+        "holdings",
+        description=(
+            "Catalog-wide coverage classes, staleness counters, and optional"
+            " changes since DATE (read-only zero-copy)"
+        ),
+    )
+    holdings.add_argument("catalog", type=Path)
+    holdings.add_argument("--since", help="YYYY-MM-DD or ISO-8601 UTC instant")
+    holdings.add_argument("--platform")
+    add_json(holdings)
+
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     catalog_label = public_path(arguments.catalog)
+    if arguments.command == "holdings":
+        return {
+            "catalog": catalog_label,
+            **catalog_holdings_report(
+                arguments.catalog,
+                since=arguments.since,
+                platform=arguments.platform,
+            ),
+        }
     if arguments.command == "observations":
         return {
             "catalog": catalog_label,

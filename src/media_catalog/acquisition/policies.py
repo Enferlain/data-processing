@@ -29,7 +29,13 @@ class PolicyIdentity:
 
 @dataclass(frozen=True, slots=True)
 class CredentialReference:
-    """A non-secret reference resolved only immediately before a request."""
+    """A non-secret reference resolved only immediately before a request.
+
+    Contract-only today (no concrete ``MediaRequestPolicy`` subclass sets it and
+    no production ``AcquisitionService`` call passes a resolver); retained for
+    future authenticated media downloads.  ``labeling.remote`` fails closed if
+    a recipe carries a non-``None`` reference.
+    """
 
     key: str
 

@@ -28,9 +28,9 @@ retained run/request ledgers.
   `x_timeline.py` (status ingestion with provider-namespaced checkpoints — deliberately
   its own continuation encoding, see the 2026-12-19 changelog), `rettiwt.py`
   (guest-CLI second source; silent guest failures are never tombstones).
-- `credentials.py` — `EnvironmentCredentialResolver` + redacted `SecretValue` (distinct
-  from `adapters/credentials.py`'s env pairs and the acquisition `CredentialResolver`
-  callable; same vocabulary, different contracts).
+- `credentials.py` — `EnvironmentCredentialResolver` + redacted `SecretValue`
+  (**contract-only**, no production consumer; active adapter auth uses
+  `adapters/credentials.py`'s env pairs and `media_catalog/credentials.py`).
 - `queries.py` — read-only inspection of remote runs, requests, checkpoints, and the
   retained observation ledgers (moved from the package root 2026-12-22).
 

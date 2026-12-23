@@ -18,6 +18,13 @@ class SecretValue:
 
 
 class EnvironmentCredentialResolver:
+    """Contract-only environment secret resolver (no production consumer).
+
+    Active adapter credential loading uses ``media_catalog.credentials.load_credentials``
+    and ``media_catalog.adapters.credentials`` (``env_pair`` / ``optional_env_pair``).
+    Kept as a redaction/refusal contract tested by ``tests/test_remote_sync_safety.py``.
+    """
+
     def __init__(self, environ: Mapping[str, str] | None = None) -> None:
         self._environ = os.environ if environ is None else environ
 

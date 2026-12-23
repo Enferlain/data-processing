@@ -19,8 +19,9 @@ against the managed-asset contract, and the interleaved refresh→download harve
   resolution (role-named variants preferred over generic `primary`), exclusion reasons,
   satisfied-asset detection, plan digests.
 - `policies.py` — `MediaRequestPolicy` per platform, `RetryClassification`,
-  `RequestRecipe`, the acquisition `CredentialResolver` callable contract (distinct
-  from the adapter env pairs — same vocabulary, different mechanism).
+  `RequestRecipe`, and the **contract-only** acquisition `CredentialResolver`
+  callable contract (no production consumer sets `credential_reference` or passes
+  a resolver; `labeling.remote` fails closed when a recipe carries one).
 - `service.py` — bounded execution: per-item failure containment, resume state,
   run summaries with the dual metrics (`new_verified_md5s` vs
   `new_work_components` — hashes and works are separate numbers).
