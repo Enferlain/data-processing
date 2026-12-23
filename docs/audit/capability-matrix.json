@@ -54,9 +54,10 @@
           "status": "Operational with limitations",
           "evidence": [
             "762 sankaku keyset checkpoints",
-            "7 pixiv expansion plans"
+            "7 pixiv expansion plans",
+            "offline _pixiv_estimate (account:4495 -> count 338)"
           ],
-          "notes": "estimates never executed (estimate_state=unknown x7)"
+          "notes": "offline pixiv-app-v1 estimate wired; 7 historical executed plans stay immutable"
         },
         {
           "id": "1.5",
@@ -86,7 +87,7 @@
           "evidence": [
             "provider-matrix.md"
           ],
-          "notes": "x.com URLs unresolvable; sankaku lookup absent from CLI; 4 platforms registered-unused"
+          "notes": "sankaku admitted to lookup CLI; x.com resolves (--resolve-only) via FETCHABLE_PLATFORMS guard; mastodon grammar-only; safebooru/rule34 untested live"
         },
         {
           "id": "1.8",
@@ -122,9 +123,11 @@
         {
           "id": "1.11",
           "capability": "detect incomplete/outdated metadata",
-          "status": "Missing",
-          "evidence": [],
-          "notes": "no staleness surface anywhere"
+          "status": "Operational",
+          "evidence": [
+            "catalog holdings --since 2026-12-23 (2.224s live)"
+          ],
+          "notes": "coverage classes, unanchored works, unmatched seeds, pickup staleness, and changes since DATE"
         }
       ]
     },
@@ -223,11 +226,11 @@
         {
           "id": "2.10",
           "capability": "utilization of retained layers",
-          "status": "Partially implemented",
+          "status": "Operational with limitations",
           "evidence": [
-            "pools/post_relations/commentary retained unconsumed"
+            "dossier consumes pools/post_relations/url_kind/locations/revisions"
           ],
-          "notes": ""
+          "notes": "commentary/notes tables still 0 rows"
         }
       ]
     },
@@ -327,13 +330,13 @@
         {
           "id": "3.10",
           "capability": "collected-but-unused evidence",
-          "status": "Implemented but disconnected",
+          "status": "Operational with limitations",
           "evidence": [
             "20848 post_relations",
             "pools 433+8991",
-            "commentary/notes 0"
+            "url_kind 7900 classified"
           ],
-          "notes": ""
+          "notes": "commentary/notes 0 rows"
         }
       ]
     },
@@ -404,10 +407,10 @@
         {
           "id": "4.7",
           "capability": "versions/parent-child/pools",
-          "status": "Partially implemented",
+          "status": "Operational with limitations",
           "evidence": [
-            "parent_of 20784 retained unused",
-            "pools unconnected"
+            "parent_of 20784 materialized",
+            "dossier enriched pools"
           ],
           "notes": ""
         },
@@ -512,9 +515,10 @@
           "capability": "backups & restore",
           "status": "Operational",
           "evidence": [
-            "capability complete+tested"
+            "20261223T111150Z.sqlite3 (schema 60, SHA-256 verified)",
+            "20261223T085337Z.sqlite3 (schema 54, SHA-256 verified)"
           ],
-          "notes": "Verified backup 20261223T085337Z.sqlite3 (5.68 GiB, SHA-256 verified); restore_catalog zero-copy + shutil.copyfile; doctor reports non-failing lag warning; retention schedule still open"
+          "notes": "restore_catalog zero-copy + shutil.copyfile; doctor reports non-failing lag warning; retention schedule still open"
         },
         {
           "id": "5.9",
@@ -543,11 +547,11 @@
         {
           "id": "6.1",
           "capability": "end-to-end drivers",
-          "status": "Missing",
+          "status": "Operational",
           "evidence": [
-            "10-14 command operator cycles"
+            "catalog workflow archive|file|url|hash|subject|expand|review"
           ],
-          "notes": "manual orchestration by design, unergonomic at scale"
+          "notes": "in-process composition over single CatalogDatabase with bounded budgets, offline default, and read_connection for read-only intents"
         },
         {
           "id": "6.2",
@@ -561,20 +565,20 @@
         {
           "id": "6.3",
           "capability": "account-candidate review",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
-            "R10_official_account_link dry-run: 528/552 eligible, 24 unresolved refs, 0 conflicts"
+            "R10_official_account_link applied live: 528/528 confirmed, 0 errors, 91/91 overlap agreed, 24 unresolved refs pending"
           ],
-          "notes": "included in report_digest & shared max_candidates; apply awaits operator sign-off"
+          "notes": "865 identities, 2041 decision_provenance rows, 0 conflicts, 0 split"
         },
         {
           "id": "6.4",
           "capability": "expansion estimates",
-          "status": "Partially implemented",
+          "status": "Operational",
           "evidence": [
-            "7 plans, all estimate_state=unknown"
+            "offline _pixiv_estimate live: account:4495 -> count 338"
           ],
-          "notes": "blocks plan execution"
+          "notes": "7 historical executed plans stay immutable"
         },
         {
           "id": "6.5",
@@ -589,10 +593,10 @@
         {
           "id": "6.6",
           "capability": "interruption recovery",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
             "checkpointed paths strong",
-            "discover-links single-transaction weak"
+            "0060_discovery_run_checkpoints.sql chunked discover-links"
           ],
           "notes": ""
         }
@@ -635,9 +639,9 @@
         {
           "id": "7.4",
           "capability": "holdings & missing",
-          "status": "Partially implemented",
+          "status": "Operational",
           "evidence": [
-            "per-identity coverage only"
+            "per-identity coverage + catalog holdings --since (2.224s live)"
           ],
           "notes": ""
         },
@@ -704,11 +708,11 @@
         {
           "id": "8.2",
           "capability": "dependency direction",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
-            "2 documented cycles; lazy imports prose-protected"
+            "tests/test_import_order.py (27 smoke + 8 lazy guards)"
           ],
-          "notes": "no import-graph test"
+          "notes": ""
         },
         {
           "id": "8.3",
@@ -722,9 +726,9 @@
         {
           "id": "8.4",
           "capability": "terminology consistency",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
-            "3+1 credential mechanisms, 2 dormant"
+            "2 dormant credential resolvers documented contract-only"
           ],
           "notes": ""
         },
@@ -780,5 +784,5 @@
     }
   ],
   "updated_from": "2026-12-22",
-  "schema_version_live": 56
+  "schema_version_live": 60
 }
