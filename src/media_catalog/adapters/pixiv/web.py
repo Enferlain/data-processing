@@ -1,4 +1,4 @@
-"""Pixiv web AJAX profile adapter (operator review of ``1a03654``).
+"""Pixiv web AJAX profile adapter.
 
 The app API's ``/v1/user/detail`` returns empty external-link fields for
 every profile measured (724/724 — webpage, twitter_url, social all blank),

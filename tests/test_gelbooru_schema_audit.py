@@ -1,4 +1,4 @@
-"""Task 2.5 audit: the neutral schema covers every fixture-proven Gelbooru fact."""
+"""Audit: the neutral schema covers every fixture-proven Gelbooru fact."""
 
 from __future__ import annotations
 

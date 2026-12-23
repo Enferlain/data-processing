@@ -1,10 +1,10 @@
-"""Artist dossier tests (bead data-processing-k9i): the composed read surface
-and the demonstrated booru-to-booru identity workflow.
+"""Artist dossier tests: the composed read surface and the demonstrated
+booru-to-booru identity workflow.
 
 The workflow test pins the operator-authorized demonstration: a reviewed
 same-identity confirmation joins two provider representations, and the
 dossier renders the merged artist from every entry point. The X
-bind→confirm→release path stays q71-gated and untouched.
+bind→confirm→release path stays gated and untouched.
 """
 
 from __future__ import annotations

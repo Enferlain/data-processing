@@ -101,11 +101,11 @@ def test_normalizes_scalar_website_and_flat_verification():
 
 
 def test_post_404_without_status_is_a_terminal_tombstone():
-    """(bead data-processing-4wg) FxTwitter answers an unresolvable post
-    with HTTP 404 and a null-status payload — the exact live shape the
-    posts channel misclassified as a retryable error until every stuck
-    account's budget burned.  It is provider-scoped unavailability
-    (post lookup failed today), never proof of deletion or a dead author."""
+    """FxTwitter answers an unresolvable post with HTTP 404 and a
+    null-status payload — the exact live shape the posts channel
+    misclassified as a retryable error until every stuck account's budget
+    burned.  It is provider-scoped unavailability (post lookup failed
+    today), never proof of deletion or a dead author."""
     payload = {"status": None, "thread": None, "author": None, "code": 404}
 
     with pytest.raises(ProviderUnavailable) as raised:
@@ -119,7 +119,7 @@ def test_protected_post_401_is_a_terminal_tombstone():
     """FxTwitter answers a protected post with HTTP 401 and the same
     null-status shape — terminal (we never authenticate), never a
     retryable error.  Live shape from the residual pass's last three
-    accounts (bead data-processing-4wg)."""
+    accounts."""
     payload = {"status": None, "thread": None, "author": None, "code": 401}
 
     with pytest.raises(ProviderUnavailable) as raised:

@@ -754,7 +754,7 @@ def test_sync_fetch_attribution_persists_artist_and_links_catalog_tag(
         assert connection.execute("SELECT COUNT(*) FROM attribution_urls").fetchone()[0] == 0
 
 
-# ── Bounded md5 lookup (bead data-processing-hvs phase 1) ─────────────
+# ── Bounded md5 lookup ────────────────────────────────────────────────
 
 
 def test_lookup_capabilities_declare_only_md5_strategies() -> None:

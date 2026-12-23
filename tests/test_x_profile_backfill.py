@@ -1,9 +1,8 @@
 """X profile recovery: importer fallback and the retained-raw backfill.
 
-Bead data-processing-onu, change backfill-x-handle-history: X account
-snapshots lost handle/display-name at the x-likes import layer while the
-author objects survived verbatim in retained raws.  These tests pin the
-recovery: the importer falls back to the raw author object when the legacy
+X account snapshots lost handle/display-name at the x-likes import
+layer while the author objects survived verbatim in retained raws.
+These tests pin the recovery: the importer falls back to the raw author object when the legacy
 columns are empty, the backfill walks retained raws into temporal
 observations (original observation times, state sampling, in-place repair
 of the importer's own empty extractions, divergent rows untouched,

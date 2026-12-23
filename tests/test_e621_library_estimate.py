@@ -1,4 +1,4 @@
-"""Task 6.2: offline retained-count estimation for e621 artist-library expansion.
+"""Offline retained-count estimation for e621 artist-library expansion.
 
 The estimate reports the exact retained ``post_count`` of a stable
 ``tag:<ID>`` artist target only when a current retained tag observation

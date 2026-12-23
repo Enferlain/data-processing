@@ -301,7 +301,7 @@ class PixivMediaPolicy(MediaRequestPolicy):
 
 
 class XMediaPolicy(MediaRequestPolicy):
-    """X photo media from the public pbs CDN (bead data-processing-62s).
+    """X photo media from the public pbs CDN.
 
     The archive-imported occurrences carry ``pbs.twimg.com`` URLs with no
     credentials; the CDN serves them without a Referer.  Only the photo
@@ -444,8 +444,8 @@ AIBOORU_MEDIA_POLICY = DanbooruMediaPolicy(
 )
 E621_MEDIA_POLICY = E621MediaPolicy()
 
-# Gelbooru-family media policies (live-captured 2026-11-05, bead
-# data-processing-3xv): gelbooru's CDN answers only with a
+# Gelbooru-family media policies (live-captured 2026-11-05): gelbooru's CDN
+# answers only with a
 # https://gelbooru.com/ Referer (a plain fetch gets a 302 to an HTML page);
 # rule34 serves images from api-cdn.rule34.xxx with no referer requirement
 # (its DAPI needs credentials, its CDN does not); safebooru serves media

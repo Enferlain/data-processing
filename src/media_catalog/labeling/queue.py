@@ -1,4 +1,4 @@
-"""Pair-queue building for the labeling tool (bead data-processing-w7j).
+"""Pair-queue building for the labeling tool.
 
 Queues candidate image pairs from NON-perceptual signals so the operator can
 label how two images relate without the tool needing the similarity judge it

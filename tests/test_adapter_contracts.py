@@ -106,8 +106,8 @@ def test_source_operation_registry_covers_the_adapter_vocabulary() -> None:
         "safebooru",
         "sankaku",
         "sharkgone",
-        # X runs through the FxTwitter client (bead data-processing-57g):
-        # bounded to the two operations its ledger honestly declares.
+        # X runs through the FxTwitter client, bounded to the two operations
+        # its ledger honestly declares.
         "x",
     }
     # X declares a subset (fetch_account, fetch_post); the union still

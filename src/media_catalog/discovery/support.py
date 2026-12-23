@@ -21,8 +21,7 @@ def find_identity_candidate(
 ) -> int | None:
     """Locate the existing ``same_identity`` candidate for one identity
     proposition — the candidate's identity is the PROPOSITION (subject
-    entity x target), never the detector that discovered it (review round
-    3, finding 1).
+    entity x target), never the detector that discovered it.
 
     Entity pairs are orientation-safe: a candidate holding the pair either
     way is the same proposition.  Entity-account propositions are

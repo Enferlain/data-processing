@@ -1,4 +1,4 @@
-"""Discovery orchestration (roadmap P0.1): the composition entry point.
+"""Discovery orchestration: the composition entry point.
 
 The orchestrator binds existing machinery — seed materialization, lookup
 planning materials, the candidate lookup service, the shared adapter

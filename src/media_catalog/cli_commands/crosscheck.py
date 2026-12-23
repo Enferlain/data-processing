@@ -1,4 +1,4 @@
-"""`catalog crosscheck`: whole-catalog batch provider cross-check (p1t)."""
+"""`catalog crosscheck`: whole-catalog batch provider cross-check."""
 
 from __future__ import annotations
 

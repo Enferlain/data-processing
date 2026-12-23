@@ -179,8 +179,8 @@ def recognize_url(
     elif host == "www.pixiv.net" and (
         match := re.fullmatch(r"/(?:[a-z]{2}/)?artworks/series/(\d+)", path)
     ):
-        # A series is a distinct evidence-only namespace (bead
-        # data-processing-7jx): stable provider id, never a post reference.
+        # A series is a distinct evidence-only namespace: stable provider id,
+        # never a post reference.
         native_id = match.group(1)
         reference = _reference(
             "pixiv",

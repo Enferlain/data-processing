@@ -1,6 +1,6 @@
 """Materialize confirmed post match candidates into relationship rows.
 
-The operator bridge from the candidate/review ledger into the Phase D
+The operator bridge from the candidate/review ledger into the
 relationship model: only confirmed candidates materialize, under a fixed
 kind mapping (post-level kinds become post relationships; work-level kinds
 resolve through the posts' deterministic work anchors).  Evidence carries

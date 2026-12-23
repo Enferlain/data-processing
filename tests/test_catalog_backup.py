@@ -1,4 +1,4 @@
-"""Catalog backup/restore with integrity verification (bead data-processing-dbq).
+"""Catalog backup/restore with integrity verification.
 
 Pins the operator contract: online consistent snapshots under active WAL
 writers, self-describing manifests whose digest is the trust anchor,

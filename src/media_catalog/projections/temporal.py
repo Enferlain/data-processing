@@ -1,5 +1,4 @@
-"""As-of review reports (bead ``data-processing-2ai``, change
-``add-asof-review-reports``).
+"""As-of review reports.
 
 Read-only reconstruction over the decision ledgers, implementing the
 temporal-semantics rule: review state at a cutoff is the latest decision at
@@ -265,7 +264,7 @@ def timeline(
     account_id: int | None = None,
     limit: int = 200,
 ) -> dict[str, Any]:
-    """The chronological provenance chain for one subject (bead 2ai).
+    """The chronological provenance chain for one subject.
 
     Every retained event about the subject in parsed-time order: source
     observations with their originating run, metadata observations, account

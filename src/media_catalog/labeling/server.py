@@ -1,4 +1,4 @@
-"""Minimal local labeling UI (bead data-processing-w7j, data-processing-efw).
+"""Minimal local labeling UI.
 
 A localhost server: shows one pair at a time (served from managed storage or
 provider-aware remote requests when no local copy exists), queueing signals,

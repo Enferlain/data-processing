@@ -1,4 +1,4 @@
-"""Catalog backup and restore with integrity verification (bead dbq).
+"""Catalog backup and restore with integrity verification.
 
 Backups are online, consistent SQLite snapshots (``VACUUM INTO``) paired
 with a self-describing manifest whose recorded digest is the trust anchor

@@ -1,6 +1,6 @@
-"""Series object-kind widening (bead data-processing-7jx, change
-``add-series-references``): the migration preserves rows, the records layer
-round-trips a series reference, and candidate guards still reject it."""
+"""Series object-kind widening: the migration preserves rows, the records
+layer round-trips a series reference, and candidate guards still reject
+it."""
 
 from __future__ import annotations
 

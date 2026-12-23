@@ -119,12 +119,12 @@ def test_capture_transport_errors_surface_sanitized_messages() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Task 7.2: network isolation — only Gelbooru endpoints are contacted
+# Network isolation — only Gelbooru endpoints are contacted
 # ---------------------------------------------------------------------------
 
 
 def test_dapi_adapter_contacts_only_gelbooru_endpoint() -> None:
-    """7.2: DAPI fetch makes exactly one request to gelbooru.com and no
+    """DAPI fetch makes exactly one request to gelbooru.com and no
     secondary requests to media hosts or other endpoints."""
     contacted_hosts: list[str] = []
 

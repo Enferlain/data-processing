@@ -92,8 +92,7 @@ def test_same_artist_contrast_pairs_queue(catalog: Path) -> None:
 
 def test_queue_interleaves_families_round_robin(catalog: Path) -> None:
     """A dominant family cannot monopolize the session queue: assembly
-    round-robins one pair per signal family per rotation (bead
-    data-processing-xm9, operator report 2026-11-21)."""
+    round-robins one pair per signal family per rotation."""
     import hashlib
 
     with CatalogDatabase(catalog) as database, database.transaction():
@@ -182,10 +181,10 @@ def test_queue_interleaves_families_round_robin(catalog: Path) -> None:
 def test_page_submit_fields_round_trip_through_label_endpoint(
     catalog: Path,
 ) -> None:
-    """The page's own submit fields must save at /label (bead
-    data-processing-v0y): a rendered page once carried pair_index =
-    cursor + 1 while showing queue[cursor], so every real click 400ed as
-    stale while hand-built POSTs in the HTTP suite stayed green."""
+    """The page's own submit fields must save at /label: a rendered page
+    once carried pair_index = cursor + 1 while showing queue[cursor], so
+    every real click 400ed as stale while hand-built POSTs in the HTTP
+    suite stayed green."""
     import http.client
     import re
 
@@ -244,7 +243,7 @@ def test_page_submit_fields_round_trip_through_label_endpoint(
         assert row is not None and row[0] == "different"
         # the page script must stay parseable JS: adjacent string literals
         # (quote-newline-quote with no operator between) are invalid
-        # JavaScript and once broke every handler at once (bead 1kf)
+        # JavaScript and once broke every handler at once
         script = body[body.index("<script>") : body.index("</script>")]
         assert not re.search(r"['\"]\s*\n\s*['\"]", script)
     finally:
@@ -1025,8 +1024,7 @@ def test_production_http_server_media_streaming_and_save_feedback(
         assert resp.status == 400
         assert b"stale pair mismatch" in resp.read()
         # the page itself carries the stale-recovery branch: a stale 400
-        # flashes and reloads instead of dead-ending the tab (bead
-        # data-processing-xve)
+        # flashes and reloads instead of dead-ending the tab
         conn.request("GET", "/")
         page = conn.getresponse()
         body = page.read()

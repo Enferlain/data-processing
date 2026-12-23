@@ -1,4 +1,4 @@
-"""Artist lead promotion into retained entities (bead data-processing-yaa).
+"""Artist lead promotion into retained entities.
 
 ``discovery_artist_leads`` recorded identifier-index hits as session-scoped
 leads for a "later artist search" that never existed.  Promotion is that
@@ -156,7 +156,7 @@ def test_promotion_persists_entity_with_provenance_chain(tmp_path: Path) -> None
         }
         assert ("greengirdle", "primary") in names
         assert ("greengird11e", "alias") in names
-        # The provider tag links (name-inferred, vnq's writer).
+        # The provider tag links (name-inferred).
         tag_links = connection.execute(
             """SELECT tl.link_basis FROM attribution_tag_links tl
                 JOIN tags t USING(tag_id) WHERE t.name = 'greengirdle'"""
@@ -382,7 +382,7 @@ def test_other_provider_leads_are_reported_not_ignored(tmp_path: Path) -> None:
 def test_promoted_entity_urls_feed_the_link_pass(tmp_path: Path) -> None:
     """Promotion is not a terminal write: the entity's URLs surface as
     attribution-subject link observations and the pixiv URL becomes a
-    reviewable attribution candidate (the vnq bridge shape)."""
+    reviewable attribution candidate."""
     catalog = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(catalog) as database:
         connection = database.connection

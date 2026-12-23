@@ -1,7 +1,6 @@
 """End-to-end Gelbooru metadata synchronization through the shared remote-sync stack.
 
-OpenSpec task 5.1 for change ``add-gelbooru-metadata-adapter``: the DAPI and HTML
-adapters are driven through :class:`MetadataSyncService` /
+The DAPI and HTML adapters are driven through :class:`MetadataSyncService` /
 :class:`BoundedRemoteExecutor` / :class:`NormalizedPageWriter` so an explicit
 Gelbooru synchronization retains the raw response before normalization, persists
 normalized facts under the shared numeric post identity, keeps DAPI and HTML
@@ -156,7 +155,7 @@ def _minimal_listing_body(count: int, first_id: int) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Task 5.1: raw-first retention and normalized persistence (DAPI)
+# Raw-first retention and normalized persistence (DAPI)
 # ---------------------------------------------------------------------------
 
 
@@ -209,9 +208,9 @@ def test_sync_dapi_post_retains_raw_then_persists_normalized_facts(tmp_path: Pat
 
 
 def test_sync_dapi_typed_tags_parent_and_title_persist(tmp_path: Path) -> None:
-    # add-gelbooru-bounded-lookup: a fields=tag_info detail observation lands
-    # typed tag categories, a directional parent relation, and the title in
-    # the shared persistence layer.
+    # A fields=tag_info detail observation lands typed tag categories, a
+    # directional parent relation, and the title in the shared persistence
+    # layer.
     path = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(path) as database:
         service = _dapi_service(database, _dapi_case_handler("post_typed_tags_parent_title_synth"))
@@ -345,7 +344,7 @@ def test_sync_dapi_listing_commits_checkpoint_and_resumes(tmp_path: Path) -> Non
 
 
 # ---------------------------------------------------------------------------
-# Task 5.2: DAPI and HTML observations coexist per transport
+# DAPI and HTML observations coexist per transport
 # ---------------------------------------------------------------------------
 
 
@@ -425,7 +424,7 @@ def test_sync_html_challenge_denied_without_normalized_writes(tmp_path: Path) ->
 
 
 # ---------------------------------------------------------------------------
-# Task 5.1: page commits are atomic; raw attempts survive a mid-commit failure
+# Page commits are atomic; raw attempts survive a mid-commit failure
 # ---------------------------------------------------------------------------
 
 
@@ -459,7 +458,7 @@ def test_sync_mid_commit_failure_rolls_back_page_but_keeps_raw_attempt(
 
 
 # ---------------------------------------------------------------------------
-# Task 5.3: tag categories, uploader attribution, and no activity writes
+# Tag categories, uploader attribution, and no activity writes
 # ---------------------------------------------------------------------------
 
 
@@ -560,7 +559,7 @@ def test_sync_creates_no_liked_or_bookmarked_activity(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Task 5.4: current-projection policy for partial/disagreeing observations
+# Current-projection policy for partial/disagreeing observations
 # ---------------------------------------------------------------------------
 
 LATER = "2026-10-02T12:00:00Z"
@@ -683,7 +682,7 @@ def test_sync_disagreeing_rating_newer_observation_wins_and_stays_auditable(
 
 
 # ---------------------------------------------------------------------------
-# Task 5.5: metadata-only boundaries — no assets, no acquisition, provider MD5
+# Metadata-only boundaries — no assets, no acquisition, provider MD5
 # ---------------------------------------------------------------------------
 
 
@@ -720,7 +719,7 @@ def test_sync_keeps_media_metadata_only_without_assets_or_acquisition(tmp_path: 
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# Task 7.1: acceptance matrix for all five real Gelbooru post IDs
+# Acceptance matrix for all five real Gelbooru post IDs
 # ---------------------------------------------------------------------------
 
 # The five real post IDs from the fixture contract, including the three
@@ -902,7 +901,7 @@ def test_acceptance_variation_preserves_distinct_and_pair_records(
 
 
 # ---------------------------------------------------------------------------
-# Task 7.2: privacy and network-isolation tests
+# Privacy and network-isolation tests
 # ---------------------------------------------------------------------------
 
 
@@ -982,8 +981,8 @@ def test_acceptance_only_gelbooru_endpoint_is_contacted(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Task 7.3: budget, interruption, rollback, reopen, resume, duplicates,
-#           malformed-response, and transport-mismatch tests
+# Budget, interruption, rollback, reopen, resume, duplicates,
+# malformed-response, and transport-mismatch tests
 # ---------------------------------------------------------------------------
 
 
@@ -1211,7 +1210,7 @@ def test_acceptance_three_variation_posts_have_independent_histories(
 
 
 # ---------------------------------------------------------------------------
-# Task 6.4: offline inspection of Gelbooru runs, posts, and occurrences
+# Offline inspection of Gelbooru runs, posts, and occurrences
 # ---------------------------------------------------------------------------
 
 
@@ -1245,8 +1244,8 @@ def test_offline_inspection_shows_gelbooru_identity_provenance_and_variants(
     variant_keys = {variant["key"] for variant in variants}
     assert {"original", "preview"} <= variant_keys
     # Stable selectors exist for every variant, and the gelbooru media
-    # policy (live-captured 2026-11-05, bead data-processing-3xv) makes the
-    # pinned img4 host's variants eligible for acquisition.
+    # policy (live-captured 2026-11-05) makes the pinned img4 host's
+    # variants eligible for acquisition.
     assert all(variant["selection"] for variant in variants)
     assert all(variant["eligibility"] == "eligible" for variant in variants)
     assert occurrence["asset_count"] == 0

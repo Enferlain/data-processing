@@ -1,4 +1,4 @@
-"""Focused e621 lookup contract tests (OpenSpec tasks 5.2/5.3).
+"""Focused e621 lookup contract tests.
 
 These tests cover capability declaration, the provider-neutral planning context,
 bounded fixed request rendering, secret-free request identity/material, injected
@@ -412,7 +412,7 @@ def test_incompatible_lookup_continuation_is_rejected_before_request() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Lookup normalization and conservative interpretation (OpenSpec task 5.3)
+# Lookup normalization and conservative interpretation
 # ---------------------------------------------------------------------------
 
 
@@ -562,7 +562,7 @@ def test_lookup_resume_boundary_and_artist_pagination_fail_closed() -> None:
         LookupStrategy.ARTIST_EXACT_NAME, artist_material, continuation=artist_cursor
     )
     # artist strategies take only the artist-record continuation; a keyset
-    # page token is refused before any request (r8b two-page design)
+    # page token is refused before any request (two-page design)
     with pytest.raises(ValueError, match="must be an artist-record page"):
         adapter.fetch_lookup(artist_request)
 
@@ -739,11 +739,11 @@ def test_lookup_interpreter_keeps_e621_attribution_weak_and_posts_reviewable(tmp
 
 
 def test_lookup_post_files_object_normalizes_with_flat_tags() -> None:
-    """(bead data-processing-loos) lookup posts arrive on the same migrated
-    wire as fetches (files object + flat tags array).  The shared coercion
-    covers the lookup's own field reads too: declared_md5 comes from
-    files.meta, and artist_tags/tag_categories stay honestly empty because
-    the flat array carries no provider categories."""
+    """Lookup posts arrive on the same migrated wire as fetches (files
+    object + flat tags array).  The shared coercion covers the lookup's own
+    field reads too: declared_md5 comes from files.meta, and
+    artist_tags/tag_categories stay honestly empty because the flat array
+    carries no provider categories."""
     post = {
         "id": 5757331,
         "sources": ["https://x.com/d_rex_too/status/1798541649188180313"],

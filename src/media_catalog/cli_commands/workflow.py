@@ -1,4 +1,4 @@
-"""Intent-driven workflow CLI across the seven audited input types (P5.1)."""
+"""Intent-driven workflow CLI across the seven audited input types."""
 
 from __future__ import annotations
 

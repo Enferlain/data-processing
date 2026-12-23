@@ -1,6 +1,5 @@
 """Operator-facing search policy: what gets searched and how fresh is fresh.
 
-Stage 1 of the discovery/search roadmap (change add-discovery-search-policy).
 The policy is one value object carried through planning and execution; the
 freshness verdict is a pure function over a ledger row so planner decisions
 stay explainable and testable without I/O.
@@ -32,8 +31,7 @@ FETCH_METHOD = "fetch_post"
 
 # Methods that search by derived or operator-supplied queries (artist names,
 # aliases, free text — later reverse-image and semantic searches) rather than
-# following references the subject already carries.  Stage 2 extends this set
-# alongside the method vocabulary.
+# following references the subject already carries.
 ACTIVE_METHODS = frozenset(
     strategy.value for strategy in LookupStrategy if strategy.value.startswith("artist_")
 )

@@ -1,7 +1,7 @@
-"""Pool co-membership labeling family (bead data-processing-rip, change
-add-pool-membership-evidence): provider-declared pool membership
-(post_pool_observations, recorded by the existing metadata writer) enqueues
-pairs within one platform namespace and never decides a verdict."""
+"""Pool co-membership labeling family: provider-declared pool membership
+(post_pool_observations, recorded by the existing metadata writer)
+enqueues pairs within one platform namespace and never decides a
+verdict."""
 
 from __future__ import annotations
 

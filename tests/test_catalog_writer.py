@@ -135,7 +135,7 @@ def test_anchorless_raw_observations_dedup_on_reintake(tmp_path: Path) -> None:
                 platform="danbooru",
             )
             assert writer.store_raw(later) == first_named
-            # Different source, identical bytes: never folds (7o0).  An
+            # Different source, identical bytes: never folds.  An
             # observation is "this source reported these bytes".
             mirror = writer.store_raw(
                 RawRecord(
@@ -187,7 +187,7 @@ def test_anchorless_raw_observations_dedup_on_reintake(tmp_path: Path) -> None:
             )
         }
         assert attribution == {("danbooru", first_named), ("aibooru", mirror)}
-        # Anchorless retention requires a declared source (7o0): platform-less
+        # Anchorless retention requires a declared source: platform-less
         # source reports must anchor to a run instead.
         with pytest.raises(ValueError, match="declared source platform"):
             writer.store_raw(RawRecord(b'{"x":1}', "application/json", "post", "7", NOW))

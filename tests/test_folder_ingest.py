@@ -59,8 +59,8 @@ def test_folder_ingest_is_idempotent_and_creates_no_posts(tmp_path: Path) -> Non
         assert expected in stored
 
         # the sidecar is retained as parsed operator-supplied evidence on
-        # its seed (bead data-processing-h6d): one import run, one raw
-        # observation, tags categorized, no provider tag tables touched
+        # its seed: one import run, one raw observation, tags categorized,
+        # no provider tag tables touched
         assert (
             connection.execute(
                 "SELECT count(*) FROM import_runs WHERE source_kind = 'folder_sidecar'"
@@ -102,8 +102,8 @@ def test_folder_ingest_is_idempotent_and_creates_no_posts(tmp_path: Path) -> Non
 def test_folder_ingest_parses_pool_metatags_and_skips_orphan_sidecars(
     tmp_path: Path,
 ) -> None:
-    """Pool metatags are counted for the pool bead; a sidecar without a
-    media twin is counted as orphan and never opened."""
+    """Pool metatags are counted; a sidecar without a media twin is counted
+    as orphan and never opened."""
     from media_catalog.imports.sidecar import parse_sidecar
 
     parsed = parse_sidecar(

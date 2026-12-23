@@ -1,4 +1,4 @@
-"""Similarity-corpus report (openspec change add-similarity-corpus-report).
+"""Similarity-corpus report.
 
 Pins the offline derivation: byte-identical copies keyed by hash value,
 cross-platform same-work components vs the byte-identical distinction,

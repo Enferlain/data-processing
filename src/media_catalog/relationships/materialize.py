@@ -10,7 +10,7 @@ from media_catalog.records import WorkRecord
 
 
 def ensure_work_anchor(writer: Any, connection: Any, post_id: int, now: str) -> int | None:
-    """Return the post's work anchor, creating it when missing (bead e2l).
+    """Return the post's work anchor, creating it when missing.
 
     Same deterministic rule as materialize_works — one anchor per post with
     occurrences, kind from the occurrence count, representations linked — so

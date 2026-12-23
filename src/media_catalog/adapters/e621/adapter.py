@@ -257,7 +257,8 @@ class E621Adapter:
             endpoint = "/tags.json"
         elif strategy is LookupStrategy.ARTIST_ALIAS:
             # Alias evidence restricted at request time to approved/active
-            # canonicalizable aliases; status interpretation is task 5.3.
+            # canonicalizable aliases; status interpretation is handled
+            # separately.
             _bounded_lookup_text(value, "artist alias")
             params = {
                 "search[antecedent_name]": value,
@@ -271,7 +272,7 @@ class E621Adapter:
             if strategy in _ARTIST_STRATEGIES:
                 # The only artist continuation is the artist-record page:
                 # the provider's /artists.json record for the name page 1
-                # resolved (bead data-processing-r8b).
+                # resolved.
                 record_name = _artist_record_page_name(page)
                 if record_name is None:
                     raise ValueError(
@@ -493,7 +494,7 @@ class E621Adapter:
                 # ENTITY (retained evidence the reviewed link pass consumes)
                 # and never on the result data, so name-retrieved record URLs
                 # cannot be promoted into account-identity candidates at
-                # lookup time (r8b weak-retrieval guarantee).
+                # lookup time (weak-retrieval guarantee).
                 record_results = self._artist_record_results(body, record_page, request, provenance)
                 return NormalizedLookupPage(tuple(record_results), None, len(record_results))
 
@@ -532,7 +533,7 @@ class E621Adapter:
             if isinstance(record_name, str) and record_name:
                 # Page one resolved the tag/alias: the artist-record page
                 # follows under the same bounded run, budgets and raw
-                # retention (r8b).
+                # retention.
                 continuation = LookupContinuation(
                     self.provider_key,
                     self.schema_version,
@@ -561,7 +562,7 @@ class E621Adapter:
         # e621 /posts.json lookup responses are full post objects.  Reuse the ordinary
         # normalizer so null media, dynamic categories, uploader role, sources, hashes,
         # and relationships keep exactly the same representation as explicit fetches.
-        # The files-object wire (2026-12-19, bead data-processing-loos) is coerced onto
+        # The files-object wire (2026-12-19) is coerced onto
         # the legacy container fields first so the lookup's own field reads and the
         # shared normalizer see one shape.
         entry = _coerce_post_body(entry)
@@ -768,7 +769,7 @@ class E621Adapter:
         ``search[name]`` is exact, so anything but the requested record name
         is skipped.  The record's URLs and other names persist on the
         attribution entity (the item); the result data deliberately omits
-        them (r8b weak-retrieval guarantee).
+        them (weak-retrieval guarantee).
         """
 
         results: list[NormalizedLookupResult] = []
@@ -803,7 +804,7 @@ class E621Adapter:
                 # No "urls" key on purpose: the record's account URLs are
                 # retained on the entity above and surface through the
                 # reviewed link pass, never as name-retrieved account
-                # candidates (r8b).
+                # candidates.
             }
             results.append(
                 NormalizedLookupResult("attribution", item.native_id, data, rank, (attribution,))
@@ -989,7 +990,7 @@ class E621Adapter:
         # ``files`` object and a flat ``tags`` array where every pre-migration
         # capture and the archived fixture carry ``file``/``sample``/
         # ``preview`` and categorized tag dicts.  The files-object shape is
-        # rebuilt onto the legacy container fields (bead data-processing-loos)
+        # rebuilt onto the legacy container fields
         # so media, score, and duration normalization stay single-path.
         body = _coerce_post_body(body)
         _validate_post_shapes(body)

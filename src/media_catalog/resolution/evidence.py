@@ -1,5 +1,5 @@
 """Evidence materialization for the automated resolution policy
-(`resolution-policy-v1`, change add-automated-identity-resolution).
+(`resolution-policy-v1`).
 
 Converts signals the catalog already retains — acquired profile metadata,
 reciprocal profile links, temporal handle windows — into machine-consumable

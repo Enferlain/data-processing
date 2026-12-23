@@ -1,4 +1,4 @@
-"""Shared contracts for intent-driven workflows (P5.1)."""
+"""Shared contracts for intent-driven workflows."""
 
 from __future__ import annotations
 

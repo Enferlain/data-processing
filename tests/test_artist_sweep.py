@@ -1,6 +1,5 @@
-"""Sankaku artist sweep (bead data-processing-hvs phase 2, change
-add-sankaku-artist-sweep): ranked-name bulk listing with prior-run skipping
-and budgets, plus the md5 overlap report."""
+"""Sankaku artist sweep: ranked-name bulk listing with prior-run skipping and
+budgets, plus the md5 overlap report."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
-"""X identity acquisition tests (bead data-processing-57g): bounded
-re-enrichment through the account's own posts, and profile-claim
-resolution with reciprocal-link extraction.
+"""X identity acquisition tests: bounded re-enrichment through the
+account's own posts, and profile-claim resolution with reciprocal-link
+extraction.
 
 Invariants under test: the live author's stable id is VERIFIED before
 anything is retained; tombstones fall back within the per-author cap and
@@ -435,7 +435,7 @@ def test_claims_respect_the_claim_bound_with_full_totals(tmp_path: Path) -> None
         assert report["stopped_reason"] == "claim limit reached"
 
 
-# ── reviewer-driven regressions (XEnrichmentReviewer, 2026-12-04) ───────
+# ── ledger, error, and CLI dispatch regressions ──────────────────────────
 
 
 def _seed_handle_reference(connection: sqlite3.Connection, handle: str) -> int:
@@ -483,9 +483,9 @@ def test_resolution_never_binds_an_unresolved_handle_reference(
 
 
 def test_tombstone_fetches_record_run_request_and_raw(tmp_path: Path) -> None:
-    """Ledger honesty on the dead path (reviewer T4): a tombstoned fetch
-    still records its run, its request, AND its response raw — the reason
-    text a later reprocess or re-classification would need."""
+    """Ledger honesty on the dead path: a tombstoned fetch still records
+    its run, its request, AND its response raw — the reason text a later
+    reprocess or re-classification would need."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -521,10 +521,10 @@ def test_tombstone_fetches_record_run_request_and_raw(tmp_path: Path) -> None:
 
 
 def test_transient_and_malformed_fetches_fail_their_runs(tmp_path: Path) -> None:
-    """The error paths (reviewer T2): transient provider failures and
-    author-less responses count as errors, fail their runs, and record
-    their payloads; a fully error-exhausted author stays in the residual
-    plan (it learned nothing — unlike tombstone exhaustion)."""
+    """The error paths: transient provider failures and author-less
+    responses count as errors, fail their runs, and record their
+    payloads; a fully error-exhausted author stays in the residual plan
+    (it learned nothing — unlike tombstone exhaustion)."""
     from x_likes.provider import PostMetadata as _PostMetadata
 
     catalog = _catalog(tmp_path)
@@ -569,8 +569,8 @@ def test_transient_and_malformed_fetches_fail_their_runs(tmp_path: Path) -> None
 def test_verified_author_without_a_handle_never_fabricates_urls(
     tmp_path: Path,
 ) -> None:
-    """A profile with a stable id but no handle (reviewer finding 5): no
-    fabricated canonical_url, no duplicate state rows on re-runs."""
+    """A profile with a stable id but no handle: no fabricated
+    canonical_url, no duplicate state rows on re-runs."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -602,8 +602,8 @@ def test_verified_author_without_a_handle_never_fabricates_urls(
 
 def test_cli_dispatch_wires_budgets_to_the_right_pass(monkeypatch, tmp_path: Path) -> None:
     """The CLI's explicit network authorization dispatches to the right
-    pass with its bound (reviewer T3): posts → max_requests, claims →
-    max_claims, both against a real catalog and the real client class."""
+    pass with its bound: posts → max_requests, claims → max_claims, both
+    against a real catalog and the real client class."""
     import argparse
 
     import media_catalog.remote_sync.x_enrichment as service_module
@@ -691,8 +691,7 @@ class _RetryingStubClient(_StubClient):
 def test_retry_budget_counts_transport_retries(tmp_path: Path) -> None:
     """Budget honesty: a fetch that needed 3 HTTP attempts (2 transport
     retries) must count as 3 requests, not one pass-level fetch unit —
-    and the persistent ledger records every attempt (reviewer: the
-    remote-run/request ledger must reflect actual transport attempts)."""
+    and the persistent ledger records every actual transport attempt."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -737,10 +736,10 @@ def test_retry_budget_counts_transport_retries(tmp_path: Path) -> None:
 
 
 def test_budget_is_enforced_inside_the_retry_loop(tmp_path: Path) -> None:
-    """The final fetch cannot overshoot the remaining budget (reviewer:
-    transport overhead was previously added after the fetch completed):
-    with 2 requests of budget left, a client that wants 3 attempts per
-    fetch is capped to 2, and the run spends exactly the budget."""
+    """The final fetch cannot overshoot the remaining budget (transport
+    overhead must not be added after the fetch completes): with 2
+    requests of budget left, a client that wants 3 attempts per fetch is
+    capped to 2, and the run spends exactly the budget."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -771,7 +770,7 @@ def test_budget_is_enforced_inside_the_retry_loop(tmp_path: Path) -> None:
 def test_bounded_claims_batches_advance_through_the_population(
     tmp_path: Path,
 ) -> None:
-    """Claims resumability (reviewer: the pass sliced the population
+    """Claims resumability (the pass previously sliced the population
     before exclusions and never skipped fresh successes): an ordinary
     bounded run skips handles a recent probe already resolved, so the
     next batch starts where the last ended — and only the explicit
@@ -963,7 +962,7 @@ def _begin_run(connection: sqlite3.Connection, target: str, account_id: int) -> 
     return inserted_id(cursor)
 
 
-# ── existence checks (bead data-processing-fjf, oEmbed second source) ──
+# ── existence checks (oEmbed second source) ─────────────────────────────
 
 
 def _unavailable() -> ProviderUnavailable:

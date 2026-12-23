@@ -1,7 +1,5 @@
-"""As-of revision playback (bead data-processing-i94, change
-add-observation-revision-asof-index): the playback index, its EXPLAIN
-contract, and the pinned append-only enforcement on the two provenance
-tables."""
+"""As-of revision playback: the playback index, its EXPLAIN contract,
+and the pinned append-only enforcement on the two provenance tables."""
 
 from __future__ import annotations
 

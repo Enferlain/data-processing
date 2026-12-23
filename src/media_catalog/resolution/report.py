@@ -5,7 +5,7 @@ the pending population, and either reports a dry-run simulation or applies
 the decisions (bounded, idempotent, gated on the operator's dry-run
 acknowledgement).
 
-Run order (design D4, refined for digest stability): materialize evidence
+Run order (refined for digest stability): materialize evidence
 → evaluate every rule over the ORIGINAL pending population (the decision
 shape a dry-run and an apply compute identically) → build the report → in
 apply mode, verify the acknowledged digest matches, THEN write the binds

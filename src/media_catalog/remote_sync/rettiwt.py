@@ -1,6 +1,5 @@
 """Rettiwt guest-mode profile lookup — the measured second source for
-FxTwitter profile-lookup misses (bead data-processing-53v, operator
-findings A2).
+FxTwitter profile-lookup misses.
 
 The benchmark (2026-12-12) measured ``rettiwt-api`` 7.2.0 (npm) guest
 mode resolving 5 of 9 sampled live-miss handles to stable numeric ids —

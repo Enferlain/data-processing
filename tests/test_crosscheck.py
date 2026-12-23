@@ -1,5 +1,4 @@
-"""Whole-catalog cross-check (bead data-processing-p1t, change
-add-catalog-cross-check): corpus selection, reuse, budget stops at item
+"""Whole-catalog cross-check: corpus selection, reuse, budget stops at item
 boundaries, durable resume, rate-limit visibility, and that matches never
 become relationships."""
 

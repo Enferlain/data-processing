@@ -1,6 +1,6 @@
-"""Calibrated candidate-scoring policy (bead data-processing-vo8, change
-``add-calibrated-scoring-policy``): per-family weights from operator label
-rates, negative same-artist weight, correlated-field compounding."""
+"""Calibrated candidate-scoring policy: per-family weights from operator
+label rates, negative same-artist weight, correlated-field
+compounding."""
 
 from __future__ import annotations
 
@@ -33,9 +33,9 @@ def test_unmapped_kinds_keep_v1_behavior() -> None:
 
 def test_official_link_restatements_of_one_source_count_once() -> None:
     """A restated claim (the same source link re-scanned) never doubles a
-    proposition's score: max per source, not a sum (operator review round
-    2026-12-05, finding 3 — the d-rex directory claims re-scanned by a
-    second discover-links run scored 140 for one strong claim)."""
+    proposition's score: max per source, not a sum (the d-rex directory
+    claims re-scanned by a second discover-links run previously scored
+    140 for one strong claim)."""
     restated = [
         {"evidence_kind": "official_link", "strength": "strong", "source_key": 42},
         {"evidence_kind": "official_link", "strength": "strong", "source_key": 42},
@@ -126,7 +126,7 @@ def test_negative_artist_discount_never_inflates_source_evidence() -> None:
 
 
 def test_artist_pair_lineage_compounds_never_sums_with_artist_kinds() -> None:
-    """Portfolio overlap joins the artist correlated group (jmo): per-kind
+    """Portfolio overlap joins the artist correlated group: per-kind
     maxima OR-compound, the same-artist discount applies additively after,
     and the combination never degenerates into a plain sum."""
     rows = [
@@ -218,7 +218,7 @@ def _seed_two_posts_with_shared_artist(catalog: Path) -> tuple[int, int]:
 
 def test_interpreter_attaches_negative_artist_evidence(tmp_path: Path) -> None:
     """The same_artist_overlap producer + calibrated policy land a negative
-    contribution on a real candidate (vo8 acceptance)."""
+    contribution on a real candidate."""
 
     from media_catalog.adapters import LookupStrategy, NormalizedLookupResult
     from media_catalog.candidate_lookup.interpretation import LookupInterpreter

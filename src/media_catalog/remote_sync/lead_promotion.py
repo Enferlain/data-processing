@@ -1,4 +1,4 @@
-"""Operator-gated promotion of artist leads into retained entities (yaa).
+"""Operator-gated promotion of artist leads into retained entities.
 
 ``discovery_artist_leads`` records identifier-index hits as session-scoped
 leads — "for operator inspection, later artist search" — and nothing ever

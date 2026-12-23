@@ -505,9 +505,9 @@ class GelbooruAdapter:
         """Render a DAPI note query for one post.
 
         The dapi note index serves XML regardless of json=1 (verified by the
-        credentialed live capture behind fixture gelbooru_notes_15172350.xml,
-        Bead data-processing-r4y); the enrichment parser reads that XML, and
-        json=1 stays on the wire exactly as captured.
+        credentialed live capture behind fixture gelbooru_notes_15172350.xml);
+        the enrichment parser reads that XML, and json=1 stays on the wire
+        exactly as captured.
         """
         post_id = _stable_id(target, "post ID")
         params = self._dapi_query(
@@ -627,7 +627,7 @@ class GelbooruAdapter:
     ) -> tuple[int, int]:
         """Validate every continuation scope dimension before network access.
 
-        Task 3.4: a continuation is admitted only when its operation, target,
+        A continuation is admitted only when its operation, target,
         query, sort, transport, direction, boundary, and version material all
         match the enumeration this adapter is about to render.  Any mismatch
         raises ``ValueError`` before an HTTP request exists, so an incompatible

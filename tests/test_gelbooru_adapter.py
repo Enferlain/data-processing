@@ -1,4 +1,4 @@
-"""Task 3.5: focused injected-transport tests for the Gelbooru DAPI adapter."""
+"""Focused injected-transport tests for the Gelbooru DAPI adapter."""
 
 from __future__ import annotations
 
@@ -987,7 +987,7 @@ class TestReviewHardening:
         assert "12345" not in str(exc_info.value)
 
 
-# ── Task 3.4: scope-validated continuations ──────────────────────────
+# ── Scope-validated continuations ───────────────────────────────────
 
 
 class TestScopedContinuations:

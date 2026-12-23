@@ -1,5 +1,4 @@
-"""As-of review reports (bead data-processing-2ai, change
-``add-asof-review-reports``): snapshot reconstruction, change windows,
+"""As-of review reports: snapshot reconstruction, change windows,
 reversal counting, mixed-precision ordering, cutoff validation."""
 
 from __future__ import annotations

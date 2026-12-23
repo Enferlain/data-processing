@@ -1,7 +1,6 @@
-"""Danbooru pool search (bead data-processing-rip, change
-add-danbooru-pool-discovery): discovery plus membership in one request —
-adapter request parts, payload parsing, the run/recording contract, and the
-artist-name discovery loop with prior-run skipping."""
+"""Danbooru pool search: discovery plus membership in one request —
+adapter request parts, payload parsing, the run/recording contract, and
+the artist-name discovery loop with prior-run skipping."""
 
 from __future__ import annotations
 

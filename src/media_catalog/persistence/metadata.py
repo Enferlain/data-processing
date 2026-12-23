@@ -916,17 +916,17 @@ class MetadataWrites:
         record_platform_id: int,
         raw_observation_id: int | None,
     ) -> None:
-        """Link the entity to the platform's artist tag (bead vnq).
+        """Link the entity to the platform's artist tag.
 
         Provider-declared when the record carries the provider's tag id and
         that tag resolves; otherwise name-inferred at an exactly-one
         artist-category name match (primary or alias, casefolded).  An
         ambiguous or empty match writes nothing.  Each retained observation
-        keeps its own basis (operator review finding 5): cross-observation
-        rows are never relabeled, and a provider-declared re-extraction of
-        the SAME raw observation upgrades that row only — its provenance
-        stays true for the same bytes.  Consumers project the strongest
-        currently supported basis per entity-tag pair.
+        keeps its own basis: cross-observation rows are never relabeled,
+        and a provider-declared re-extraction of the SAME raw observation
+        upgrades that row only — its provenance stays true for the same
+        bytes.  Consumers project the strongest currently supported basis
+        per entity-tag pair.
         """
 
         tag_id: int | None = None

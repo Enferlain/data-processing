@@ -1,4 +1,4 @@
-"""Tests for Phase 2 search, collection browsing, resolve report, and raw inspection."""
+"""Tests for search, collection browsing, resolve report, and raw inspection."""
 
 from __future__ import annotations
 

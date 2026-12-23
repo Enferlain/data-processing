@@ -91,7 +91,7 @@ class IdentityReviewState:
         return 0 <= self.cursor < len(self.queue["propositions"])
 
     # Lane and deferred filters select the VISIBLE slice of the ordered
-    # queue (finding 7): the default view is the full lane-ordered queue —
+    # queue: the default view is the full lane-ordered queue —
     # actionable candidates first — and lane chips / the deferred view let
     # the operator work one slice at a time.
     def set_view(self, lane: str | None, deferred_only: bool) -> None:
@@ -127,9 +127,8 @@ class IdentityReviewState:
                 if not proposition["deferred"]:
                     continue
             elif proposition["deferred"]:
-                # Ordinary active review hides deferred propositions
-                # (operator follow-up round 3, finding 4): a defer is a
-                # revisit-later — the proposition returns only through
+                # Ordinary active review hides deferred propositions: a defer
+                # is a revisit-later — the proposition returns only through
                 # this view or when materially new evidence (its
                 # generation advanced) clears the deferral.
                 continue
@@ -209,8 +208,8 @@ class IdentityReviewState:
     def related_in_group(self, proposition: dict[str, Any]) -> list[dict[str, Any]]:
         """Other propositions of the same artist group (bounded) — the
         operator sees what else this artist is claimed against without
-        leaving the page.  Deferred propositions left ordinary review
-        (round 3, finding 4): they return through the deferred view, so
+        leaving the page.  Deferred propositions are excluded from ordinary
+        review: they return through the deferred view, so
         the ordinary context line lists only active siblings; from a
         deferred page the links still point back into active review."""
         group = self.group_of(proposition)
@@ -645,10 +644,9 @@ def _identity_line(identity_ids: list[int]) -> str:
 
 def _acquisition_line(acquisition: dict[str, Any]) -> str:
     """The X acquisition history for a claimed handle, as one honest fact
-    row (operator follow-up: the operator must see whether an unresolved
-    claim was never probed, not-found by one source, confirmed dead by
-    both, or a live lookup miss — never discover an active profile by
-    hand)."""
+    row: the operator must see whether an unresolved claim was never
+    probed, not-found by one source, confirmed dead by both, or a live
+    lookup miss — never discover an active profile by hand."""
     status = str(acquisition.get("status"))
     finished = acquisition.get("finished_at")
     when = f" ({str(finished)[:10]})" if finished else ""
@@ -741,7 +739,7 @@ def _flag_legend(proposition: dict[str, Any]) -> str:
 
 
 def _lane_chips(queue: dict[str, Any], lane: str | None, deferred_only: bool) -> str:
-    """Lane and deferred navigation chips (finding 7): the default view is
+    """Lane and deferred navigation chips: the default view is
     the full lane-ordered queue; each chip narrows the visible slice."""
     by_lane = queue["totals"]["by_lane"]
     deferred_count = queue["totals"]["deferred"]
@@ -761,8 +759,7 @@ def _lane_chips(queue: dict[str, Any], lane: str | None, deferred_only: bool) ->
 
 def _proposition_statement(proposition: dict[str, Any]) -> str:
     """The proposition in one plain sentence, plus what each decision would
-    record for THIS target shape (finding 8: clear explanation of what
-    each decision changes)."""
+    record for THIS target shape."""
     subject = proposition["subject"]["label"]
     target = proposition["target"]
     if target["kind"] == "account":
@@ -898,7 +895,7 @@ def _confirm_reason(proposition: dict[str, Any]) -> str:
 
 
 def _bind_panel(proposition: dict[str, Any]) -> str:
-    """The in-review bind approval (finding 2): the canonical temporal
+    """The in-review bind approval: the canonical temporal
     evidence for the candidate account, an explicit operator-approval
     button, and the distinction between binding and confirming."""
     target = proposition["target"]
@@ -924,7 +921,7 @@ def _bind_panel(proposition: dict[str, Any]) -> str:
             f"<td>{_esc(window)}{rename}</td>"
             "</tr>"
         )
-    # Pre-bind disclosure (operator follow-up round 3, finding 2): the
+    # Pre-bind disclosure: the
     # retargeting is reference-wide — list every other pending claim on
     # this reference the bind will also retarget.
     impact_rows = []
@@ -941,7 +938,7 @@ def _bind_panel(proposition: dict[str, Any]) -> str:
             "<table>"
             "<tr><td>claiming artist</td><td>lane</td></tr>" + "".join(impact_rows) + "</table>"
         )
-    # Historical honesty (operator follow-up round 3, finding 2): the
+    # Historical honesty: the
     # binding service and the review projection share the canonical
     # windows, but a window OUTSIDE the claim proves the account held the
     # handle at another time — never proven ownership at claim time.
@@ -1096,8 +1093,8 @@ def _art_pane(
     inferred_views: list[dict[str, str]] | None = None,
     inferred_total: int = 0,
 ) -> str:
-    """One side's artwork grid, split by attribution provenance (operator
-    follow-up round 3, finding 1): the main grid shows CONFIRMED
+    """One side's artwork grid, split by attribution provenance: the main
+    grid shows CONFIRMED
     attribution (artist tag links, confirmed candidates and identity
     members); a labeled sub-section shows INFERRED attribution —
     accounts resolved from claimed handles through bindings, membership
@@ -1145,8 +1142,8 @@ def _art_pane(
 
 
 def _shared_works_line(proposition: dict[str, Any]) -> str:
-    """Distinct shared-work counts (operator follow-up round 3, finding
-    3): the work-graph lineage measurement (complete per pair), the exact
+    """Distinct shared-work counts: the work-graph lineage measurement
+    (complete per pair), the exact
     overlap over the scanned attribution windows, and a clearly labeled
     bounded sample — never the count of lineage evidence rows."""
     posts = proposition["representative_posts"]
@@ -1351,9 +1348,9 @@ def render_dossier_page(
 ) -> str:
     """The composed artist dossier rendered in the app's style with a link
     back to the current proposition — plus the artist's pending claims with
-    the operator's confirm affordance (operator follow-up: claims the
-    operator knows are correct must be confirmable from the identity view,
-    not only from the queue's one-proposition-at-a-time page)."""
+    the operator's confirm affordance, so claims the operator knows are
+    correct can be confirmed from the identity view and not only from the
+    queue's one-proposition-at-a-time page."""
 
     def section_rows(items: list[Any]) -> str:
         if not items:
@@ -1440,7 +1437,7 @@ for (var i = 0; i < buttons.length; i++) {
 
 def _dossier_claims_section(pending: list[dict[str, Any]], subject_raw: str) -> str:
     """This artist's pending claims, each with the action its target shape
-    honestly supports (operator follow-up): a confirmable proposition gets
+    honestly supports: a confirmable proposition gets
     the same reviewed /decide confirm the queue page records; a bare-handle
     claim names why confirmation cannot land yet and links into the queue
     where the reviewed bind is.  Nothing here bypasses the review

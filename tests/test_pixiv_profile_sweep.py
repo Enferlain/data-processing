@@ -1,9 +1,9 @@
-"""Pixiv profile acquisition for claimed stable-id accounts (bead
-``data-processing-ryw``): bounded batch planning, prior-probe skipping,
-failure containment, and the reciprocal evidence chain — a fetched
-profile's provider-declared links (webpage, twitter) become account link
-evidence through discovery, so a pixiv profile linking its x handle
-corroborates the artist's x claim without manual discovery."""
+"""Pixiv profile acquisition for claimed stable-id accounts: bounded batch
+planning, prior-probe skipping, failure containment, and the reciprocal
+evidence chain — a fetched profile's provider-declared links (webpage,
+twitter) become account link evidence through discovery, so a pixiv
+profile linking its x handle corroborates the artist's x claim without
+manual discovery."""
 
 from __future__ import annotations
 

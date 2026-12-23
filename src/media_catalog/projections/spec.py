@@ -1,6 +1,6 @@
 """Projection specification, digests, and the shared privacy guard.
 
-Every export is a stated recipe, not a convenient dump (gh#6): the
+Every export is a stated recipe, not a convenient dump: the
 projection spec carries the kind, the projection schema version, all six
 policy slots, the tool version, and the source database schema version.
 Its digest is deterministic across re-runs with identical inputs; the

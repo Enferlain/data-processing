@@ -253,8 +253,8 @@ def _execute_work_graph_run(arguments: argparse.Namespace) -> dict[str, object]:
 
 
 def _promotion_adapter_platform(provider: str, instance: str) -> str:
-    """The adapter follows the PROVIDER, never the e621 --instance choice
-    (review round 3): --provider danbooru must build the danbooru adapter
+    """The adapter follows the PROVIDER, never the e621 --instance choice:
+    --provider danbooru must build the danbooru adapter
     and land entities under the danbooru platform, not fetch
     e621.net/artists/{danbooru-id} and file the result under e621."""
     return instance if provider in ("e621", "e926") else provider

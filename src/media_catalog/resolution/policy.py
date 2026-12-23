@@ -7,7 +7,7 @@ as provenance.  Conflicts always gate: the rules evaluate the SAME conflict
 families the reviewed confirm path enforces (fail closed), plus
 same-platform competition and corroborating-account ambiguity.
 
-Rules (see docs/plans/automated-resolution.md §3 and the change's spec):
+Rules:
 
 - R1 declared_link_alias — provider-declared profile link + materialized
   account + alias agreement + no conflicts → confirm identity.
@@ -113,10 +113,9 @@ def _same_platform_competition(
     """Another pending candidate claims the SAME target account from a
     DIFFERENT subject — the target is contested.  Claimants whose subjects
     share a CONFIRMED identity are one artist in two provider
-    representations, not competition (operator feedback 2026-12-15: the
-    raw-entity-id comparison permanently blocked both sides of every
-    merged pair — all 4 live cases were same-identity claimants, 0
-    genuine contests)."""
+    representations, not competition (comparing raw entity ids
+    permanently blocked both sides of every merged pair — all 4 live
+    cases were same-identity claimants, 0 genuine contests)."""
     row = connection.execute(
         """SELECT 1
              FROM attribution_match_candidates other
@@ -925,15 +924,14 @@ def _file_verified_shared_components(
 ) -> list[SharedComponent]:
     """The shared work components whose overlap is FILE-VERIFIED on the
     account side — the account-side verification requirement, preserved
-    at component granularity (operator feedback 2026-12-17).  A
+    at component granularity.  A
     component counts only when some md5 value it contains is BOTH
     declared on an entity-side post AND file-verified on an account-side
     post (the acquisition channel's bytes); components joined only by
     declared hashes or structural edges (work anchors, relationships,
     labels) are corroborating evidence (R5, R9), never file-verified
     overlap.  Components — not raw md5s — so multiple pages or
-    re-encoded versions of ONE work can never inflate a threshold
-    (operator feedback 2026-12-15)."""
+    re-encoded versions of ONE work can never inflate a threshold."""
     shared_keys = {component.key for component in shared}
     verified_keys: set[int] = set()
     for (value,) in connection.execute(
@@ -984,9 +982,9 @@ def evaluate_r8(
     component counts only when some md5 value it contains is BOTH
     declared on an entity-side post AND file-verified on an account-side
     post, so components joined only by declared hashes or structural
-    edges (work anchors, relationships, labels) never count here
-    (operator feedback 2026-12-17: the component-counting refactor must
-    not relax the account-side verification requirement).  Components —
+    edges (work anchors, relationships, labels) never count here:
+    component counting must preserve the account-side verification
+    requirement.  Components —
     not raw md5s — so pages and versions of ONE work count once.  A
     mirror aggregator reposting the works satisfies the overlap exactly
     as well, so the DECLARATION carries the identity and the works

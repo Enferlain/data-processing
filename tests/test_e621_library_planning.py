@@ -1,7 +1,7 @@
-"""Task 6.1: versioned e621 attribution enumeration capability and resolution.
+"""Versioned e621 attribution enumeration capability and resolution.
 
-These tests cover the read-only planning slice only: registering the versioned
-e621 attribution capability, resolving only stable retained ``tag:<ID>`` artist
+These tests cover read-only planning: registering the versioned e621
+attribution capability, resolving only stable retained ``tag:<ID>`` artist
 targets, failing closed for aliases/numeric ids/missing/non-artist/mismatched
 targets, the private exact canonical-tag renderer, plan invalidation when the
 retained tag changes, and byte-compatible Danbooru/AIBooru regression.
@@ -97,7 +97,7 @@ def test_e621_attribution_capability_is_versioned_without_count_probe() -> None:
     assert capability.operation == "list_account_posts"
     assert capability.adapter_version == ADAPTER_VERSION
     assert capability.schema_version == SCHEMA_VERSION
-    # Task 6.1 declares no count probe; retained-count estimation is task 6.2.
+    # No count probe is declared here.
     assert capability.count_probe_key is None
 
 
@@ -135,10 +135,10 @@ def test_explicit_e621_artist_tag_target_is_executable_and_preserves_tag_identit
 
 
 def test_confirmed_entity_member_is_a_confirmed_expansion_target(tmp_path: Path) -> None:
-    """Bead data-processing-3ig: a seed account's confirmed identity holds
-    an e621 tag entity — the entity enumerates as a CONFIRMED-authority
-    target with candidate/decision provenance, and planning from the seed
-    composes account and attribution targets."""
+    """A seed account's confirmed identity holds an e621 tag entity — the
+    entity enumerates as a CONFIRMED-authority target with
+    candidate/decision provenance, and planning from the seed composes
+    account and attribution targets."""
     from media_catalog.discovery import DiscoveryService
 
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
@@ -247,7 +247,7 @@ def test_confirmed_member_without_capability_surfaces_as_exclusion(tmp_path: Pat
         # Alias ids must never masquerade as an exact tag target.
         (lambda w: _e621_attribution(w, provider_attribution_id="alias:99"), None, "stable tag"),
         # Direct artist-record ids (plain numerics) resolve through the retained
-        # tag link (operator review finding 4b): without one, fail closed.
+        # tag link: without one, fail closed.
         (lambda w: _e621_attribution(w, provider_attribution_id="404"), None, "artist tag link"),
         # tag:<ID> with no retained artist tag row fails closed.
         (lambda w: _e621_attribution(w), None, "retained artist tag"),

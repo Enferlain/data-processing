@@ -147,7 +147,7 @@ GELBOORU = GelbooruInstance(
 
 # Safebooru runs the same gelbooru 0.2 engine with an anonymous DAPI: no
 # credential dance is required, and its response contract is verified only by
-# live capture (never synthetic shapes; Bead data-processing-r4y rule).
+# live capture (never synthetic shapes).
 # Bounded reverse lookup stays undeclared until each strategy earns its own
 # captured fixture.
 SAFEBOORU = GelbooruInstance(
@@ -162,9 +162,8 @@ SAFEBOORU = GelbooruInstance(
 
 # rule34.xxx runs the gelbooru 0.2 engine behind a credentialed dapi on a dedicated
 # API host (the www host serves a CAPTCHA wall, not an API).  Its response contract is
-# verified only by live capture under maintainer-supplied credentials (Bead
-# data-processing-2e5, change add-e926-rule34-instances); notes serve XML there too,
-# exactly like the r4y gelbooru finding.
+# verified only by live capture under maintainer-supplied credentials; notes
+# serve XML there too, just like gelbooru.
 RULE34 = GelbooruInstance(
     platform_key="rule34",
     base_url=RULE34_BASE_URL,

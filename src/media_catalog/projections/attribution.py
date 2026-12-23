@@ -132,7 +132,7 @@ def _relationship_endpoint(
 
     Materialized candidates produce WORK-level relationships; the work's
     member posts carry the evidence.  Post-level ends behave as before;
-    unsupported kinds are counted, never silent (bead data-processing-r8b).
+    unsupported kinds are counted, never silent.
     """
 
     if kind == "post":
@@ -291,7 +291,7 @@ def _confirmed_join(
     across the ends: accounts with accounts, attribution entities with
     attribution entities, or either mixed — identity membership spans both
     member types, so a tag-implied entity joins a participant account the
-    same way two accounts join (bead data-processing-3ig)."""
+    same way two accounts join."""
 
     subject_accounts, subject_entities = _identity_members(subject)
     target_accounts, target_entities = _identity_members(target)

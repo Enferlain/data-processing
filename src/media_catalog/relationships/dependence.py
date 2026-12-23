@@ -1,6 +1,6 @@
 """Evidence dependence: lineage groups derived from the relationship graph.
 
-Observation count is not independent-corroboration count (gh#9): a mirror
+Observation count is not independent-corroboration count: a mirror
 chain repeats one original claim, and byte-identical files prove common
 origin.  Dependence is expressed by descent and equivalence relationships
 carrying epistemic status -- never by lineage stamps on evidence or

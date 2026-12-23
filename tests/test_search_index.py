@@ -1,7 +1,6 @@
-"""Local search indexes (bead data-processing-an1, change
-add-local-search-indexes).
+"""Local search indexes.
 
-Pins the slice contract: verified rebuildable projections, path-independent
+Pins the contract: verified rebuildable projections, path-independent
 target identity, snapshot-scoped freshness, offline index steps before
 providers, hits as leads bridged to fetches, and the shared post-commit teach
 boundary with failure containment.
@@ -1305,11 +1304,10 @@ def test_artist_identifier_records_leads_and_replans_on_reimport(
 def test_account_seed_probes_identifier_index_from_recovered_handles(
     catalog: Path, tmp_path: Path
 ) -> None:
-    """Bead data-processing-onu, change backfill-x-handle-history: an
-    account seed probes the artist-identifier index with its recovered
-    profile material — current handle first, then historical (renamed)
-    handles — with no operator search term; artist NAME strategies stay
-    term-gated."""
+    """An account seed probes the artist-identifier index with its
+    recovered profile material — current handle first, then historical
+    (renamed) handles — with no operator search term; artist NAME
+    strategies stay term-gated."""
     from media_catalog.search_index.importers.e621_artists_export import (
         import_e621_artists_export,
     )
@@ -1394,7 +1392,7 @@ def test_account_seed_probes_identifier_index_from_recovered_handles(
 
 def test_implausible_matched_urls_are_reported_not_recorded(catalog: Path, tmp_path: Path) -> None:
     """x.com/i is an intent page, not an artist profile: the hit is
-    reported as skipped and no lead is recorded (bead data-processing-r8b)."""
+    reported as skipped and no lead is recorded."""
     from media_catalog.search_index.importers.e621_artists_export import (
         import_e621_artists_export,
     )
@@ -1439,8 +1437,8 @@ def test_implausible_matched_urls_are_reported_not_recorded(catalog: Path, tmp_p
 
 
 def test_www_variant_probes_match_both_spellings(catalog: Path, tmp_path: Path) -> None:
-    """Bead data-processing-dp8: e621 exports list both www and non-www
-    spellings of the same page; either probe spelling must hit."""
+    """e621 exports list both www and non-www spellings of the same page;
+    either probe spelling must hit."""
     from media_catalog.search_index.importers.e621_artists_export import (
         import_e621_artists_export,
     )
@@ -1614,7 +1612,8 @@ def test_danbooru_parquet_import(tmp_path: Path) -> None:
 
 
 def test_review_fixes(catalog: Path, tmp_path: Path) -> None:
-    """Regression tests from the slice review."""
+    """Regression tests for artist export deduplication, numeric ids,
+    teach isolation, and explicit projection naming."""
     import sqlite3 as sqlite3_module
 
     from media_catalog.search_index.importers.e621_artists_export import (

@@ -1,10 +1,10 @@
-"""Library expansion composition across membership (bead data-processing-9gm).
+"""Library expansion composition across membership.
 
-Operator review finding 4: four composition gaps — attribution entities
-could not seed expansion, numeric e621 records stayed ineligible despite
-retained tag links, the sibling enumeration dropped accounts membered
-exclusively through attribution decisions, and post seeds ignored resolved
-artist membership.  These tests pin the composed behavior.
+Covers four composition cases — attribution entities seeding expansion,
+numeric e621 records resolving through retained tag links, sibling
+enumeration citing accounts membered exclusively through attribution
+decisions, and post seeds resolving artist membership.  These tests pin
+the composed behavior.
 """
 
 from __future__ import annotations
@@ -83,9 +83,9 @@ def _insert_entity_pair_candidate(connection: sqlite3.Connection, subject: int, 
 
 
 def test_attribution_entity_seed_plans_its_identity_members(tmp_path: Path) -> None:
-    """Finding 4a: an entity seed anchors 'everything confirmed to be artist
-    X' — the seed resolves as an explicit target and its identity's account
-    and entity members enumerate under CONFIRMED authority."""
+    """An entity seed anchors 'everything confirmed to be artist X' — the
+    seed resolves as an explicit target and its identity's account and
+    entity members enumerate under CONFIRMED authority."""
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         writer = CatalogWriter(database)
         with database.transaction():
@@ -158,17 +158,17 @@ def test_entity_seed_without_capability_surfaces_exclusion(tmp_path: Path) -> No
 
 
 def test_numeric_e621_record_resolves_through_tag_link(tmp_path: Path) -> None:
-    """Finding 4b: a plain-numeric e621 artist record (a promoted lead shape)
-    with exactly one retained artist tag link is executable with that tag."""
+    """A plain-numeric e621 artist record (a promoted lead shape) with
+    exactly one retained artist tag link is executable with that tag."""
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         writer = CatalogWriter(database)
         with database.transaction():
             _e621_tag(writer)
-            # Numeric identity: the yaa-promoted shape.
+            # Numeric identity: the promoted artist-record shape.
             entity_id = _e621_entity(writer, "115103", ())
             connection = database.connection
             tag_id = _tag_id(connection, TAG_ID)
-            # The vnq writer links the entity to its artist tag.
+            # Link the entity to its artist tag.
             connection.execute(
                 """INSERT INTO attribution_tag_links
                        (attribution_entity_id, tag_id, observed_at, link_basis)
@@ -219,9 +219,9 @@ def test_numeric_e621_record_with_ambiguous_links_fails_closed(tmp_path: Path) -
 def test_attribution_membered_account_sibling_cites_attribution_decision(
     tmp_path: Path,
 ) -> None:
-    """Finding 4c: an account that joined the identity exclusively through an
-    attribution decision (NULL account-candidate provenance) enumerates as a
-    sibling citing the confirming attribution candidate and decision."""
+    """An account that joined the identity exclusively through an attribution
+    decision (NULL account-candidate provenance) enumerates as a sibling
+    citing the confirming attribution candidate and decision."""
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         writer = CatalogWriter(database)
         with database.transaction():
@@ -270,10 +270,9 @@ def test_attribution_membered_account_sibling_cites_attribution_decision(
         )
 
         # An UNRELATED attribution decision in the same identity: a second
-        # entity joined via an entity-pair candidate (operator review round
-        # 2, finding 3).  The membered account's provenance must cite only
-        # the candidate that CONNECTS it (target = this account), never this
-        # entity-pair decision.
+        # entity joined via an entity-pair candidate.  The membered account's
+        # provenance must cite only the candidate that CONNECTS it (target =
+        # this account), never this entity-pair decision.
         _e621_tag(writer, provider_tag_id="77777", name="fluffy_foxy_2")
         unrelated_entity = _e621_entity(writer, "tag:77777", ())
         connection.commit()
@@ -312,7 +311,7 @@ def test_attribution_membered_account_sibling_cites_attribution_decision(
 
 
 def test_post_seed_consumes_resolved_artist_membership(tmp_path: Path) -> None:
-    """Finding 4d: a post seed's participant account's confirmed identity's
+    """A post seed's participant account's confirmed identity's
     attribution-entity members surface as CONFIRMED targets."""
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         writer = CatalogWriter(database)
@@ -374,10 +373,9 @@ def test_post_seed_consumes_resolved_artist_membership(tmp_path: Path) -> None:
 
 
 def test_post_seed_consumes_tag_implied_attribution(tmp_path: Path) -> None:
-    """Operator review round 2, finding 4: a post carrying an artist tag
-    linked (through a retained tag link, the vnq bridge) to an attribution
-    entity surfaces the entity as an observed attribution, and its
-    confirmed identity's members as CONFIRMED targets — even with no
+    """A post carrying an artist tag linked (through a retained tag link) to
+    an attribution entity surfaces the entity as an observed attribution, and
+    its confirmed identity's members as CONFIRMED targets — even with no
     participants and no external artist references."""
     with CatalogDatabase(tmp_path / "catalog.sqlite3") as database:
         writer = CatalogWriter(database)
@@ -395,8 +393,8 @@ def test_post_seed_consumes_tag_implied_attribution(tmp_path: Path) -> None:
                    VALUES (?, ?, ?, ?)""",
                 (post_id, tag_id, NOW, NOW),
             )
-        # The vnq writer linked the entity to its artist tag (exactly-one
-        # name match) — verify the chain input exists.
+        # Verify the retained entity-to-artist-tag link (exactly-one name
+        # match) exists as chain input.
         connection = database.connection
         assert (
             connection.execute(

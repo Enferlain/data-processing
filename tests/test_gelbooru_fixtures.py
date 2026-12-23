@@ -73,7 +73,7 @@ def test_dapi_expected_summaries_match_captured_bodies() -> None:
 
 
 def test_variation_trio_matches_the_documented_examples() -> None:
-    """docs/archive/test-list.md: one image with and without text, one different from both."""
+    """Variation trio: one image with and without text, one different from both."""
     expected = {case.name: case.expected for case in _dapi_suite().cases}
     pair_a = expected["variation_pair_10791439"]
     pair_b = expected["variation_pair_10791440"]

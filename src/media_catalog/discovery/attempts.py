@@ -1,4 +1,4 @@
-"""Durable cross-session search-attempt ledger (change add-discovery-search-policy).
+"""Durable cross-session search-attempt ledger.
 
 Rows are keyed by subject x search target (kind + source) x method x
 query-evidence digest; the strategy version lives on the row so freshness can

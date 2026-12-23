@@ -1,6 +1,6 @@
-"""The artist identity review mode (change ``add-artist-identity-review``):
-session navigation and page data, rendered pages, the localhost server
-routes, and the decision path through the existing review contracts."""
+"""The artist identity review mode: session navigation and page data,
+rendered pages, the localhost server routes, and the decision path through
+the existing review contracts."""
 
 from __future__ import annotations
 
@@ -139,8 +139,8 @@ def test_navigation_follows_projection_order(tmp_path: Path) -> None:
     with CatalogDatabase(catalog) as database:
         state = IdentityReviewState(database, _media_root(tmp_path))
         assert state.queue["totals"]["propositions"] == 2
-        # Lane ordering (finding 7): the immediately confirmable head
-        # leads; the merge-conflict proposition trails in its lane.
+        # Lane ordering: the immediately confirmable head leads; the
+        # merge-conflict proposition trails in its lane.
         head = state.current()
         assert head is not None
         assert head["lane"] == "confirmable"
@@ -821,7 +821,7 @@ def test_speculative_preconnect_does_not_block_requests(tmp_path: Path) -> None:
         database.close()
 
 
-# ── operator follow-up round 2: bind flow, lanes, goto, deferred ──────
+# ── bind flow, lanes, goto, and deferred propositions ───────────────────
 
 
 MID = "2026-03-01T00:00:00Z"
@@ -877,12 +877,11 @@ def _bindable_catalog(tmp_path: Path) -> tuple[Path, int, int]:
 
 
 def test_bind_retargets_refreshes_and_stays_on_the_proposition(tmp_path: Path) -> None:
-    """Finding 2: the in-review bind goes through the existing binding
-    service, resolves the reference, retargets the pending candidate to
-    its account, refreshes the queue, and the cursor FOLLOWS the
-    retargeted proposition — which re-sorts ahead of the confirmable
-    candidate that outranked it before — ready for the separate confirm
-    decision."""
+    """The in-review bind goes through the existing binding service,
+    resolves the reference, retargets the pending candidate to its account,
+    refreshes the queue, and the cursor FOLLOWS the retargeted proposition
+    — which re-sorts ahead of the confirmable candidate that outranked it
+    before — ready for the separate confirm decision."""
     catalog, reference, account = _bindable_catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1105,7 +1104,7 @@ def test_stable_id_reference_renders_ready_to_confirm_without_bind_panel(
             subprocess.run([node, "--check", str(path)], check=True)
 
 
-# ── operator follow-up round 3: circularity, bind impact, deferral ───
+# ── circularity, bind impact, and deferral ──────────────────────────────
 
 
 def _historical_two_claim_catalog(tmp_path: Path) -> tuple[Path, int, int]:
@@ -1151,10 +1150,10 @@ def _historical_two_claim_catalog(tmp_path: Path) -> tuple[Path, int, int]:
 def test_bind_panel_discloses_historical_honesty_and_reference_wide_impact(
     tmp_path: Path,
 ) -> None:
-    """Round 3, finding 2: the bind panel shows the OTHER pending claim the
-    bind retargets (the decision is reference-wide) and states that
-    historical agreement is not proven ownership at claim time — the same
-    window policy the binding service enforces."""
+    """The bind panel shows the OTHER pending claim the bind retargets (the
+    decision is reference-wide) and states that historical agreement is not
+    proven ownership at claim time — the same window policy the binding
+    service enforces."""
     catalog, _reference, _account = _historical_two_claim_catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         state = IdentityReviewState(database, _media_root(tmp_path))
@@ -1169,10 +1168,10 @@ def test_bind_panel_discloses_historical_honesty_and_reference_wide_impact(
 
 
 def test_bound_handle_artwork_renders_as_inferred_not_confirmed(tmp_path: Path) -> None:
-    """Round 3, finding 1: the subject's grid shows only confirmed
-    attribution; artwork from an account the subject's claimed handle
-    resolved to renders in a clearly labeled INFERRED section and never
-    leaks into the subject's confirmed count or shared works."""
+    """The subject's grid shows only confirmed attribution; artwork from an
+    account the subject's claimed handle resolved to renders in a clearly
+    labeled INFERRED section and never leaks into the subject's confirmed
+    count or shared works."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1221,10 +1220,10 @@ def test_bound_handle_artwork_renders_as_inferred_not_confirmed(tmp_path: Path) 
 
 
 def test_deferred_proposition_leaves_the_default_view_until_revisited(tmp_path: Path) -> None:
-    """Round 3, finding 4: after a defer, the proposition leaves ordinary
-    review (default and lane views) and returns through the deferred
-    view; the queue-empty page points the operator there; materially new
-    evidence (generation advanced) re-admits it to ordinary review."""
+    """After a defer, the proposition leaves ordinary review (default and
+    lane views) and returns through the deferred view; the queue-empty page
+    points the operator there; materially new evidence (generation
+    advanced) re-admits it to ordinary review."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1385,11 +1384,11 @@ def test_unresolved_reason_names_the_acquisition_status(tmp_path: Path) -> None:
 
 
 def test_bind_evidence_equals_the_canonical_policy_window(tmp_path: Path) -> None:
-    """Bead data-processing-gdn: the binding service derives its recorded
-    evidence from the CANONICAL handle policy — the ledger's window and
-    claim time equal reference_corroboration's candidate fields exactly
-    (case-insensitive handle match and snapshot-id tie-breaking included),
-    so the service and the projection can never drift apart again."""
+    """The binding service derives its recorded evidence from the CANONICAL
+    handle policy — the ledger's window and claim time equal
+    reference_corroboration's candidate fields exactly (case-insensitive
+    handle match and snapshot-id tie-breaking included), so the service and
+    the projection can never drift apart again."""
     from media_catalog.projections.handle_resolution import reference_corroboration
 
     catalog, reference, account = _bindable_catalog(tmp_path)

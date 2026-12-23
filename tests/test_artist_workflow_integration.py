@@ -1,8 +1,7 @@
-"""The end-to-end artist identity workflow (bead data-processing-ddw, final
-shape): one integration test composing the REAL service stack — retention
-seeding, index registration, the lexical pass, the work-graph pass, reviewed
-confirmation, reversal, and the artist dossier — with no component-only
-mocks and no network.
+"""The end-to-end artist identity workflow: one integration test composing
+the REAL service stack — retention seeding, index registration, the lexical
+pass, the work-graph pass, reviewed confirmation, reversal, and the artist
+dossier — with no component-only mocks and no network.
 
 The scenario classes exercised in this composed flow: differently-named
 shared-work artists (the work-graph pass creates the identity proposition
@@ -15,8 +14,7 @@ decisions (membership reverses and the surface splits again).
 
 The remaining classes — renamed accounts, conflicting attribution, stale
 observations — hold in their dedicated workflow tests (handle resolution,
-entity-pair conflicts, temporal as-of); the class-to-test map lives on the
-bead.
+entity-pair conflicts, temporal as-of).
 """
 
 from __future__ import annotations

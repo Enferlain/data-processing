@@ -1,4 +1,4 @@
-"""Post-field-sources projection tests (OpenSpec per-field-source-export).
+"""Post-field-sources projection tests.
 
 Every observed field carries its complete retained value history; the newest
 observation wins the current value under the stated policy; nulls never erase;

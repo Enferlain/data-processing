@@ -1,5 +1,4 @@
-"""Whole-catalog cross-check (bead data-processing-p1t, change
-add-catalog-cross-check).
+"""Whole-catalog cross-check.
 
 Batch coordination over the existing candidate-lookup machinery: explicit
 corpus selection, per-(subject x provider x strategy) outcomes keyed to

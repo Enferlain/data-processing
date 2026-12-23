@@ -1,6 +1,6 @@
-"""Sharkgone Danbooru-family instance (bead data-processing-9ds, change
-``add-sharkgone-instance``): the operator's personal booru as an independent
-cross-search source — artist surfaces omitted, never danbooru failover."""
+"""Sharkgone Danbooru-family instance: the operator's personal booru as
+an independent cross-search source — artist surfaces omitted, never
+danbooru failover."""
 
 from __future__ import annotations
 

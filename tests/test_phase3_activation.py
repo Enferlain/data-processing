@@ -1,4 +1,4 @@
-"""Tests for Phase 3 activation, ongoing consistency, R10, undo/split, url_kind, and dossier."""
+"""Tests for activation, ongoing consistency, R10, undo/split, url_kind, and dossier."""
 
 from __future__ import annotations
 

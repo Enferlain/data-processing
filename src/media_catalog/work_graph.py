@@ -1,5 +1,4 @@
-"""Read-time work-equivalence components and artist-pair lineage aggregation
-(jmo, corrected in review round 3).
+"""Read-time work-equivalence components and artist-pair lineage aggregation.
 
 The work graph answers ONE question here: which posts depict the same work.
 Artist identity is a different question answered elsewhere — attribution
@@ -12,7 +11,7 @@ statuses, and reviewed ``same`` pair labels — mirroring the dependence
 policy's equivalence-only rule (a variant is a different work; collapsing it
 would understate a portfolio).  Lineages are enumerated over COMPONENTS, not
 over shared-md5 pairs: equivalent works with different bytes produce portfolio
-evidence too (review round 3, finding 5), while the binding kinds — declared
+evidence too, while the binding kinds — declared
 hash agreement, reviewed relationship, operator label — stay distinguishable
 so added coverage is measured against the shared-md5 baseline instead of
 silently merging into it.  Nothing is stamped onto retained rows.
@@ -43,10 +42,10 @@ WORK_EQUIVALENCE_KINDS = frozenset({"same_bytes", "same_work"})
 DERIVATIVE_RELATIONSHIPS = frozenset({"sample", "preview", "thumbnail", "derivative"})
 
 #: File-verified byte identity: the acquisition channel's verified md5s
-#: bind works exactly like provider-declared ones (operator feedback
-#: 2026-12-15: account-side posts whose hashes are only verified, never
-#: declared, must join work components — otherwise the acceptance rules
-#: counting components cannot see the account side at all).
+#: bind works exactly like provider-declared ones (account-side posts
+#: whose hashes are only verified, never declared, must join work
+#: components — otherwise the acceptance rules counting components
+#: cannot see the account side at all).
 VERIFIED_BINDING = "verified"
 
 #: Conclusion-grade epistemic statuses a work-identity edge may carry.
@@ -286,7 +285,7 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
     ):
         components.union(("work", int(work_id)), ("post", int(post_id)))
     # Byte identity by hash VALUE: declared and file-verified hashes of the
-    # same value join ONE component (operator feedback 2026-12-15) — the
+    # same value join ONE component — the
     # account side of an overlap often carries only verified hashes while
     # the mirror side declares them, and separate registries would never
     # connect the two.  Binding kinds stay distinct in the measurement.

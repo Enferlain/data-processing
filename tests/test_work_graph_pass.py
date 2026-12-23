@@ -1,6 +1,5 @@
-"""Work-graph pass tests (bead data-processing-jmo; review round 3, bead
-data-processing-gcz): portfolio overlap into reviewable artist-identity
-candidates.
+"""Work-graph pass tests: portfolio overlap into reviewable
+artist-identity candidates.
 
 Under test: unique-resolution creation, corroboration of existing pair
 candidates (convergence on the identity PROPOSITION, not the detector),
@@ -274,7 +273,7 @@ def test_cross_provider_names_never_resolve_a_side(tmp_path: Path) -> None:
         connection = database.connection
         # A danbooru tag whose spelling matches an e621-registered entity's
         # name, with NO retained link: the cross-provider agreement is
-        # lexical evidence, never side resolution (review round 3, finding 2).
+        # lexical evidence, never side resolution.
         e621_tag = _tag(connection, "e621", "artist_x")
         danbooru_tag = _tag(connection, "danbooru", "artist_x")
         entity_a = _entity(connection, "e621", "e:1", ("artist_x",))

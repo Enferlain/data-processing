@@ -574,7 +574,7 @@ def _execute_index(arguments: argparse.Namespace) -> dict[str, object]:
         if arguments.download:
             raise ValueError("danbooru imports require --artifact (no provider export listing)")
         if arguments.export == "artists":
-            # The danbooru public artists dump (bead bsf): same lookup-v1
+            # The danbooru public artists dump: same lookup-v1
             # artist projection as the e621 exporters, registered as the
             # provider's artists target beside the posts target.
             from media_catalog.search_index.importers.danbooru_artists_dump import (

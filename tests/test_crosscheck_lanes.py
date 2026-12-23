@@ -1,6 +1,5 @@
-"""Provider lanes (bead data-processing-jq1, change add-crosscheck-provider-lanes):
-lanes overlap network waits, items record exactly once, budgets stop across
-lanes, and per-lane sequencing preserves behavior."""
+"""Provider lanes: lanes overlap network waits, items record exactly once,
+budgets stop across lanes, and per-lane sequencing preserves behavior."""
 
 from __future__ import annotations
 

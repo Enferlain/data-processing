@@ -562,8 +562,8 @@ def test_persisted_attempt_contains_only_redacted_request_evidence(tmp_path: Pat
 @pytest.mark.parametrize(
     ("policy", "url", "referer"),
     [
-        # Live-captured 2026-11-05 (bead data-processing-3xv): gelbooru's CDN
-        # 302s to an HTML page without the https://gelbooru.com/ Referer.
+        # Live-captured 2026-11-05: gelbooru's CDN 302s to an HTML page
+        # without the https://gelbooru.com/ Referer.
         (
             GELBOORU_MEDIA_POLICY,
             "https://img4.gelbooru.com/images/76/1b/a.jpg",

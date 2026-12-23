@@ -1,5 +1,4 @@
-"""Operator-gated X identity acquisition through FxTwitter (bead
-data-processing-57g).
+"""Operator-gated X identity acquisition through FxTwitter.
 
 Two bounded passes, both explicit network authorization, both recording
 their runs, requests, and raws through the existing remote-sync ledger —
@@ -27,7 +26,7 @@ never erases the ledger of completed fetches (the repo's run contract):
   cross-platform discovery evidence.
 
 - **Existence checks** (``check_x_handle_existence``): the second source
-  for profile-lookup misses (bead data-processing-fjf).  X's own
+  for profile-lookup misses.  X's own
   first-party anonymous oEmbed endpoint renders a timeline widget iff the
   handle's account exists — measured live, 20 of 30 sampled
   FxTwitter-"not-found" handles were actually live — so every handle
@@ -754,7 +753,7 @@ def recover_x_handle_posts(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Recover claimed handles' stable account ids through their own posts
-    (operator findings A2, the post-first recovery path).
+    (the post-first recovery path).
 
     The FxTwitter post endpoint resolves posts the profile endpoint
     cannot (the measured population: 195 live handles the profile
@@ -1042,8 +1041,7 @@ def check_x_handle_existence(
     refresh: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Second-source account-EXISTENCE checks for FxTwitter lookup misses
-    (bead data-processing-fjf).
+    """Second-source account-EXISTENCE checks for FxTwitter lookup misses.
 
     The benchmark measured that the FxTwitter profile endpoint misses live
     profiles: 20 of 30 sampled "not-found" verdicts were live accounts.

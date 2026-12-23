@@ -38,8 +38,8 @@ from media_catalog.search_index.projection import registered_targets
 # Providers that declare bounded lookup capabilities today; safebooru/rule34/
 # e926 deliberately ship none until captured, and pixiv/pawchive have no
 # lookup surface.  sharkgone is the operator's personal danbooru-family
-# booru (bead data-processing-9ds): post strategies only, artists endpoint
-# empty.  sankaku supports MD5 lookups (requires credentials when executed live).
+# booru: post strategies only, artists endpoint empty.  sankaku supports MD5
+# lookups (requires credentials when executed live).
 LOOKUP_PROVIDERS: tuple[Any, ...] = (DANBOORU, AIBOORU, SHARKGONE, E621, GELBOORU, SANKAKU)
 
 LOCAL = "local"

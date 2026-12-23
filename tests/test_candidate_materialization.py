@@ -1,4 +1,4 @@
-"""Candidate materialization tests (OpenSpec add-reviewed-candidate-materialization).
+"""Candidate materialization tests.
 
 Confirmed post candidates become reviewed relationship rows under the fixed
 kind mapping, with evidence carry-over and decision-ledger provenance;
@@ -236,7 +236,7 @@ def test_confirmed_candidates_materialize_with_provenance(tmp_path: Path) -> Non
 def test_confirmed_work_candidates_materialize_without_works_first(
     tmp_path: Path,
 ) -> None:
-    """Relationship materialization must not depend on works order (bead e2l).
+    """Relationship materialization must not depend on works order.
 
     A confirmed same_work candidate materializes with the posts' work anchors
     ensured lazily under the same deterministic rule; running works

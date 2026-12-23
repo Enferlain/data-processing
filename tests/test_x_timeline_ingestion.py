@@ -1,5 +1,4 @@
-"""X account timeline ingestion through FxTwitter statuses (openspec change
-add-x-timeline-ingestion).
+"""X account timeline ingestion through FxTwitter statuses.
 
 Pins the channel contract: the wire request's path and pagination, per-page
 author verification against the account's stable id, repost skipping, the
@@ -624,12 +623,12 @@ def test_rettiwt_non_json_failure_is_retryable_not_tombstone(tmp_path: Path) -> 
 def test_post_budget_interruption_preserves_the_pages_unprocessed_rows(
     tmp_path: Path,
 ) -> None:
-    """(work order 2026-12-20) A post budget that stops a page mid-way
-    re-anchors the checkpoint to the cursor that FETCHED the page, so the
-    page's unprocessed rows survive the stop: the resumed walk refetches
-    the page (idempotent upserts re-cover the processed rows) and the
-    unprocessed tail then lands.  Saving the page's cursor_bottom instead
-    would strand those rows forever."""
+    """A post budget that stops a page mid-way re-anchors the checkpoint
+    to the cursor that FETCHED the page, so the page's unprocessed rows
+    survive the stop: the resumed walk refetches the page (idempotent
+    upserts re-cover the processed rows) and the unprocessed tail then
+    lands.  Saving the page's cursor_bottom instead would strand those
+    rows forever."""
     requests: list[httpx.Request] = []
     page_one = _page_payload(
         [_status_row("10"), _status_row("11"), _status_row("12")], bottom="cursor-2"
@@ -670,12 +669,11 @@ def test_post_budget_interruption_preserves_the_pages_unprocessed_rows(
 
 
 def test_interrupted_final_page_is_never_marked_exhausted(tmp_path: Path) -> None:
-    """(work order 2026-12-20) Exhaustion is only marked when a fully
-    processed page carries no continuation cursor.  A post budget that
-    stops the LAST page mid-way must not mark it — incremental ``since``
-    mode would otherwise skip the unprocessed older rows forever.  Only
-    after the page is fully walked does the marker land and since mode
-    activate."""
+    """Exhaustion is only marked when a fully processed page carries no
+    continuation cursor.  A post budget that stops the LAST page mid-way
+    must not mark it — incremental ``since`` mode would otherwise skip
+    the unprocessed older rows forever.  Only after the page is fully
+    walked does the marker land and since mode activate."""
     requests: list[httpx.Request] = []
     page = _page_payload([_status_row("10"), _status_row("11")], bottom=None)
     with (
@@ -712,11 +710,11 @@ def test_interrupted_final_page_is_never_marked_exhausted(tmp_path: Path) -> Non
 
 
 def test_checkpoints_are_namespaced_by_provider(tmp_path: Path) -> None:
-    """(work order 2026-12-20) FxTwitter and rettiwt cursors are
-    provider-specific and incompatible: a walk begun under one never
-    resumes under the other, and interleaved walks keep independent
-    states — an alternating schedule must not shadow either provider's
-    own continuation into permanent fresh walks."""
+    """FxTwitter and rettiwt cursors are provider-specific and
+    incompatible: a walk begun under one never resumes under the other,
+    and interleaved walks keep independent states — an alternating
+    schedule must not shadow either provider's own continuation into
+    permanent fresh walks."""
     requests: list[httpx.Request] = []
     commands: list[list[str]] = []
     page_one = _page_payload([_status_row("10")], bottom="cursor-2")
@@ -787,12 +785,12 @@ def test_legacy_checkpoint_without_provider_namespace_is_not_resumed(
 def test_repeated_post_budget_calls_advance_through_the_interrupted_page(
     tmp_path: Path,
 ) -> None:
-    """(operator check 2026-12-21) A post budget below the page size must
-    still traverse the interrupted page across repeated invocations: a
-    resumed call re-fetches the page and its already-materialized rows are
-    idempotent re-covers, NOT budget consumption — only newly ingested
-    posts count.  Otherwise every call would re-process the same first row
-    and the walk would never pass it."""
+    """A post budget below the page size must still traverse the
+    interrupted page across repeated invocations: a resumed call
+    re-fetches the page and its already-materialized rows are idempotent
+    re-covers, NOT budget consumption — only newly ingested posts count.
+    Otherwise every call would re-process the same first row and the
+    walk would never pass it."""
     requests: list[httpx.Request] = []
     page_one = _page_payload(
         [_status_row("10"), _status_row("11"), _status_row("12")], bottom="cursor-2"

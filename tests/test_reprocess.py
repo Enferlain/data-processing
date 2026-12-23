@@ -1,4 +1,4 @@
-"""Reprocessing contract tests (OpenSpec add-reprocessing-contract).
+"""Reprocessing contract tests.
 
 Retained raw observations replay offline through the current normalizer:
 planning is read-only, replay never mutates the retained payload, facts land
@@ -286,7 +286,7 @@ def test_reprocess_rejects_unknown_or_foreign_raws(tmp_path: Path) -> None:
 
 
 def test_replay_preserves_source_observation_time(tmp_path: Path) -> None:
-    """Review regression (gh#8): replayed facts keep the source's chronology.
+    """Replayed facts keep the source's chronology.
 
     A January raw reprocessed under a newer normalizer in October must not
     outrank a genuinely newer February observation: facts land at the
@@ -352,7 +352,7 @@ def test_replay_preserves_source_observation_time(tmp_path: Path) -> None:
 
 
 def test_plan_reports_schema_version_drift(tmp_path: Path) -> None:
-    """Review regression (gh#8): schema-only drift is stale too.
+    """Schema-only drift is stale too.
 
     The normalization identity is (payload, adapter version, schema
     version), so planning must not depend solely on the version-discipline

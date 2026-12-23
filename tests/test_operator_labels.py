@@ -1,7 +1,6 @@
-"""Operator labels (bead data-processing-j7l, change add-operator-labels):
-free-form local facts on subjects — lifecycle, append-only assertions with
-latest-wins state, identical-content search expansion, and never touching
-provider tag tables."""
+"""Operator labels: free-form local facts on subjects — lifecycle,
+append-only assertions with latest-wins state, identical-content search
+expansion, and never touching provider tag tables."""
 
 from __future__ import annotations
 

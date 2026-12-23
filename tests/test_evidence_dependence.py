@@ -1,4 +1,4 @@
-"""Evidence-dependence derivation tests (OpenSpec model-evidence-dependence).
+"""Evidence-dependence derivation tests.
 
 Observation count is not independent-corroboration count: the pixiv ->
 danbooru -> gelbooru -> archive mirror chain keeps four observations but
@@ -40,7 +40,7 @@ def _platform(c: object, key: str) -> int:
 
 
 def _mirror_chain_fixture(catalog: Path) -> dict[str, int]:
-    """The gh#9 mirror chain plus two independent sources asserting the same claim."""
+    """A mirror chain plus two independent sources asserting the same claim."""
 
     with CatalogDatabase(catalog) as database:
         c = database.connection

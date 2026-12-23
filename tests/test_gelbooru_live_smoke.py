@@ -7,8 +7,6 @@ present for DAPI tests.
 
 No media host is contacted during these tests — only the Gelbooru metadata
 endpoints. Hard request, body, record, and time limits are enforced.
-
-OpenSpec task 7.5 for change ``add-gelbooru-metadata-adapter``.
 """
 
 from __future__ import annotations

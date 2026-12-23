@@ -2,7 +2,7 @@
 
 Sankaku's media URLs are per-request signed, and the tokens die within
 roughly 25-40 minutes of issuance regardless of their ``e=``/``expires=``
-parameters (measured live; plan doc section 11).  Batched refresh-then-
+parameters (measured live).  Batched refresh-then-
 download therefore fails wholesale, while interleaved per-item refresh ->
 download verified 494/500 files in the content pilot.
 
@@ -20,8 +20,8 @@ verified are skipped without spending a refresh request; one dead item
 never stops the batch; item, byte, and time budgets stop the operation
 between items.
 
-An explicit experiment selection mode (``selection="experiment"``, change
-``extend-matching-spike-corpus``) runs the same loop over a different,
+An explicit experiment selection mode (``selection="experiment"``) runs the
+same loop over a different,
 offline derivation: posts whose acquisition would COMPLETE a
 similarity-experiment pair class — cross-platform mirrors (unverified posts
 whose component holds a file-verified member on another platform),
@@ -612,7 +612,7 @@ def _select_experiment_posts(
     dead_occurrences: set[int],
 ) -> dict[str, Any]:
     """Offline experiment selection: posts whose acquisition would COMPLETE
-    a similarity-experiment pair class (change extend-matching-spike-corpus).
+    a similarity-experiment pair class.
 
     Three deterministic tiers, in order: cross-platform mirrors (unverified
     posts whose component holds a file-verified member post on another

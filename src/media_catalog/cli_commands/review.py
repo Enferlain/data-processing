@@ -1,5 +1,4 @@
-"""Operator review surfaces for artist identity propositions (change
-``add-artist-identity-review``).
+"""Operator review surfaces for artist identity propositions.
 
 The ``review`` command group exposes the shared review-queue projection.
 ``queue`` renders it for terminal/JSON consumption — the same projection,

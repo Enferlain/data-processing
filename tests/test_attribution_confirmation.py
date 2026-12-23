@@ -1,4 +1,4 @@
-"""Attribution candidate confirmation joins identities (bead data-processing-nw9).
+"""Attribution candidate confirmation joins identities.
 
 Confirming an attribution candidate used to flip state and stop.  These
 tests pin the full participation: stable-id reference resolution (metadata-

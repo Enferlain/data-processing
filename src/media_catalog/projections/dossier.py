@@ -1,4 +1,4 @@
-"""The artist dossier: one composed, read-only artist view (bead k9i).
+"""The artist dossier: one composed, read-only artist view.
 
 A projection over existing tables — no independent source of truth, no
 writes.  One entry (an account, an artist tag, a provider attribution

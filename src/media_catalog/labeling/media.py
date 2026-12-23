@@ -1,4 +1,4 @@
-"""Media resolution for the labeling UI (bead data-processing-cne).
+"""Media resolution for the labeling UI.
 
 Picks the best displayable representation of a post — verified local file,
 remote original, or fallback preview — respecting storage roots, verified

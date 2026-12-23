@@ -11,8 +11,8 @@ historical agreement (the account acquired the handle only after the claim
 — handle-reuse risk — or the claim time is unknown), and rows carry an
 ambiguity flag when more than one account shows the handle (X recycles
 handles).  An artist directory listing the URL remains a unilateral
-attribution claim (the audit's a24 W4 direction); renamed accounts surface
-as temporal discontinuities for review.
+attribution claim; renamed accounts surface as temporal discontinuities
+for review.
 
 The projection is report-only: it never resolves a reference, confirms a
 candidate, or writes any review state — the reviewed binding operation

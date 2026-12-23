@@ -1,4 +1,4 @@
-"""Danbooru-family pool collection tests (OpenSpec add-danbooru-pool-collection).
+"""Danbooru-family pool collection tests.
 
 A single pool fetch lands one ordered pool observation: members keep their
 provider-declared positions and native ids, posts link only when already

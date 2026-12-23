@@ -4,7 +4,7 @@ The fixtures are live captures from https://api.rule34.xxx (2026-10-31,
 maintainer-supplied credentials; credential values never appear in the
 fixtures). The www host serves a CAPTCHA wall and the api host rejects
 anonymous dapi requests, so this instance is credentials-required. Its notes
-endpoint serves XML, matching the gelbooru r4y finding.
+endpoint serves XML, matching gelbooru's behavior.
 """
 
 from __future__ import annotations
@@ -108,8 +108,8 @@ def test_wire_request_carries_credentials_only_in_the_query() -> None:
 
 
 def test_captured_notes_contract_parses_through_the_enrichment_parser() -> None:
-    # Same server behavior the gelbooru r4y capture proved: the notes dapi
-    # serves an XML document regardless of json=1, and the enrichment XML
+    # Same server behavior gelbooru exhibits: the notes dapi serves an
+    # XML document regardless of json=1, and the enrichment XML
     # parser is the contract consumer. The captured document (noted post
     # 11899541) must round-trip it with typed fields — including its
     # Ruby-style timestamps, which the strict parser ignores rather than

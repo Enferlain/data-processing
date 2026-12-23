@@ -68,8 +68,7 @@ REMOTE_OPERATIONS = frozenset(
         "list_related_posts",
     }
 )
-# Per-platform remote-operation registry (non-media-consumer spike F2,
-# docs/archive/non-media-consumer-spike.md): a platform key maps to the
+# Per-platform remote-operation registry: a platform key maps to the
 # operations its runs may honestly declare. The media family maps every
 # shipped platform key to the shared media set; a non-media family registers
 # its own operation names under its own platform key, never borrows the media
@@ -86,10 +85,9 @@ SOURCE_OPERATIONS: dict[str, frozenset[str]] = {
     "sankaku": REMOTE_OPERATIONS,
     "sharkgone": REMOTE_OPERATIONS,
     "pawchive": REMOTE_OPERATIONS,
-    # X runs through the FxTwitter client (bead data-processing-57g) plus
-    # the first-party oEmbed existence oracle (bead data-processing-fjf),
-    # and since the timeline channel (add-x-timeline-ingestion) also
-    # enumerates an account's own statuses: the four operations its ledger
+    # X runs through the FxTwitter client plus the first-party oEmbed
+    # existence oracle, and since the timeline channel also enumerates
+    # an account's own statuses: the four operations its ledger
     # honestly declares.  The shared SQL CHECK admits them (migration
     # 0050 widened it for check_existence; list_account_posts was already
     # in the shared CHECK from the booru family); the registry bounds what
@@ -118,8 +116,8 @@ TAG_CATEGORIES = frozenset({"general", "artist", "copyright", "character", "meta
 ATTRIBUTION_NAME_KINDS = frozenset({"primary", "alias", "other", "group"})
 # Origin kinds name what created a remote run; reprocess marks offline
 # replays of retained raw under a newer normalizer, artist lead promotion
-# marks the operator-gated lead-to-entity fetch (yaa), and X enrichment
-# marks the operator-gated FxTwitter re-enrichment passes (57g).
+# marks the operator-gated lead-to-entity fetch, and X enrichment
+# marks the operator-gated FxTwitter re-enrichment passes.
 LIBRARY_ORIGIN_KINDS = frozenset(
     {"library_expansion", "reprocess", "artist_lead_promotion", "x_enrichment"}
 )

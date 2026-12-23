@@ -1,4 +1,4 @@
-"""Bounded single-pool fetch for the danbooru family (Bead data-processing-cq0).
+"""Bounded single-pool fetch for the danbooru family.
 
 One pool by native id through the provider's pool endpoint, under the
 standard run contract: declared budgets, a recorded remote request, a

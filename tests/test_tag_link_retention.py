@@ -1,5 +1,4 @@
-"""Tag-link basis retention (bead data-processing-f7c, operator review
-finding 5).
+"""Tag-link basis retention.
 
 The provider-declared upgrade used to relabel existing name-inferred rows
 while keeping their raw-observation provenance — an evidence mislabel.

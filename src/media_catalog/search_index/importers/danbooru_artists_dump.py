@@ -1,6 +1,6 @@
 """Danbooru public artists dump → lookup-v1 artist projection (offline import).
 
-Bead data-processing-bsf, change add-danbooru-artists-index.  The audit
+The audit
 measured identifier-index coverage at 0.5% largely because the index existed
 only for e621; danbooru is the corpus's dominant matcher.  The chosen source
 is the danbooru public dump (the canonical ``gs://danbooru_public`` /

@@ -185,7 +185,7 @@ class LookupInterpreter:
 
         shared_artists = self._shared_artist_names(seed_post_id, normalized_post_id)
         if shared_artists:
-            # Calibrated negative evidence (vo8): same-artist agreement alone
+            # Calibrated negative evidence: same-artist agreement alone
             # is majority-different in operator labels, so it attaches as a
             # distinct evidence row whose calibrated weight is negative.
             self._post_candidate(

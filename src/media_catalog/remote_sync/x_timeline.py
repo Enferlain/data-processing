@@ -2,7 +2,7 @@
 
 butterchalk's confirmed X account holds zero ingested posts — the operator
 calls that an acquisition gap, not evidence of absence.  The channel audit
-(plan doc section 14) measured the viable door: FxTwitter's
+measured the viable door: FxTwitter's
 ``GET /2/profile/{account}/statuses`` — zero auth, the host this repo has
 trusted for months, cursor pages of at most 100.  The upstream endpoint is
 also intermittently unavailable (a live account 200s in the morning and
@@ -19,7 +19,7 @@ id, foreign rows (reposts) are skipped and counted — and materialization
 goes through the standard writer path, so re-invocation is idempotent and
 no identity, binding, or candidate state changes.
 
-Progressive resumability (operator review): every completed page saves its
+Progressive resumability: every completed page saves its
 continuation as a remote checkpoint (``{"provider": …, "cursor": …}``
 mid-walk, ``{"provider": …, "exhausted": true}`` at the end), namespaced by
 provider — FxTwitter and rettiwt cursors are provider-specific and
@@ -42,7 +42,7 @@ endpoint's ``since`` parameter (only posts newer than the newest ingested
 one).  A page whose retained rows are all foreign (a reposts-only page) is
 NOT exhaustion while a continuation cursor exists.
 
-Occurrence convergence (operator review): a post that entered the catalog
+Occurrence convergence: a post that entered the catalog
 through another channel (the bookmark import) may already hold the same
 photo's occurrence; the ingest converges on the existing row — same remote
 URL, or same post + media index + photo kind — instead of writing a
@@ -295,9 +295,8 @@ def ingest_account_timeline(
                         # A resumed call re-fetches an interrupted page and
                         # its already-materialized rows are idempotent
                         # re-covers — charging them would pin the walk on
-                        # the same first row forever (operator check
-                        # 2026-12-21).  Failed rows are contained by
-                        # max_pages the same way.
+                        # the same first row forever.  Failed rows are
+                        # contained by max_pages the same way.
                         if post_budget is not None:
                             post_budget -= 1
                     else:

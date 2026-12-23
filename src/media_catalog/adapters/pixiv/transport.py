@@ -418,7 +418,7 @@ class PixivAdapter:
         stable_id: str | int,
         continuation: Continuation | None = None,
     ) -> NormalizedPage:
-        """Bounded /v2/illust/related listing (bead data-processing-cyp).
+        """Bounded /v2/illust/related listing.
 
         The provider-declared related-works surface: each page lists the
         works pixiv associates with the queried artwork, bounded by the same
@@ -933,7 +933,7 @@ class PixivAdapter:
         return NormalizedPage(tuple(items))
 
     def _series_items(self, post_id: str, illust: Mapping[str, Any]) -> list[NormalizedItem]:
-        """Series membership as evidence (bead data-processing-7jx).
+        """Series membership as evidence.
 
         The App API reports ``series`` as an object with the series id (null
         outside any series).  Membership lands as one external reference on

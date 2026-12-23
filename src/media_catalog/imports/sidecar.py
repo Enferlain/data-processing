@@ -1,5 +1,4 @@
-"""Grabber sidecar tag files retained during folder ingest (bead
-``data-processing-h6d``, change ``parse-grabber-sidecars``).
+"""Grabber sidecar tag files retained during folder ingest.
 
 Grabber saves one ``<image>.txt`` per downloaded image carrying the booru
 tags the file was downloaded with.  The ingest walk already touches every
@@ -7,7 +6,7 @@ file, so parsing rides it: each sidecar is retained verbatim-plus-parsed as
 a raw observation attached to its file seed — operator-supplied declared
 material from the original download, evidence until a provider match
 brings fresher facts.  Tags never write the provider tag tables (they are
-post-scoped); ``pool:`` metatags are counted for the pool bead.
+post-scoped); ``pool:`` metatags are counted separately.
 """
 
 from __future__ import annotations

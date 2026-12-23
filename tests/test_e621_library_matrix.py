@@ -1,4 +1,4 @@
-"""Task 6.4 regression matrix for library expansion without CLI coverage."""
+"""Regression matrix for library expansion without CLI coverage."""
 
 from __future__ import annotations
 

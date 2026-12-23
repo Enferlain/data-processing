@@ -1,8 +1,8 @@
 """Characterization of the shared provider-neutral adapter boundary.
 
-OpenSpec changes that add provider adapters require characterization of the
-existing Danbooru/AIBooru/e621 behavior at the shared adapter boundary before a
-new parallel provider is added.  These tests lock the neutral contract surface
+Adding provider adapters requires characterization of the existing
+Danbooru/AIBooru/e621 behavior at the shared adapter boundary before a new
+parallel provider is added.  These tests lock the neutral contract surface
 (``fetch`` -> ``ResponseEnvelope`` -> ``normalize`` -> ``NormalizedPage``,
 secret-free identities, typed outcomes, keyset continuations, and no media
 requests) that the e621 adapter must mirror without changing Danbooru/AIBooru

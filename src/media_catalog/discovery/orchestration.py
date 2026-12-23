@@ -1,10 +1,10 @@
-"""Discovery orchestration (roadmap P0.1): the composition entry point.
+"""Discovery orchestration: the composition entry point.
 
 One session binds one subject (seed post/account/file) to planned and executed
 search steps.  Policy, freshness, and the attempt ledger live in
 :mod:`media_catalog.discovery.policy`, :mod:`media_catalog.discovery.planning`,
 and :mod:`media_catalog.discovery.attempts`; this module persists and executes
-their decisions (change add-discovery-search-policy).
+their decisions.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ _HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,30}$")
 
 
 def _plausible_artist_matched_url(url: object) -> bool:
-    """An artist lead's matched URL must name a plausible profile (r8b).
+    """An artist lead's matched URL must name a plausible profile.
 
     x/twitter matched URLs must be handle-shaped — one path segment outside
     the reserved intent set (``x.com/i`` is an intent page, not a profile)
@@ -543,8 +543,8 @@ class DiscoveryOrchestrator:
         if row["method"] == "artist_identifier":
             # Artist entries are not posts: leads only, never facts, and
             # never fetch follow-ups.  A matched URL must be a plausible
-            # profile — x.com/i is an intent page, not an artist presence
-            # (r8b); implausible hits are reported, not recorded.
+            # profile — x.com/i is an intent page, not an artist presence;
+            # implausible hits are reported, not recorded.
             for hit in hits:
                 if not _plausible_artist_matched_url(hit["matched_url"]):
                     implausible += 1

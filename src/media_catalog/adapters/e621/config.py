@@ -3,11 +3,10 @@
 This module is the single source of truth for the e621 provider policy: canonical
 API host, descriptive non-browser User-Agent, page-size ceiling, one-second
 minimum pacing, credential-reference names, and adapter/schema versions.  It also
-records the schema-audit conclusions for OpenSpec change
-``add-e621-metadata-adapter`` (task 1.1).
+records the schema-audit conclusions.
 
-Schema audit (task 1.1) -- e621 facts mapped to neutral catalog records
-----------------------------------------------------------------------
+Schema audit -- e621 facts mapped to neutral catalog records
+------------------------------------------------------------
 
 The adapter normalizes e621 responses into provider-neutral ``NormalizedItem``
 values and the complete raw response is retained through the existing raw
@@ -23,7 +22,7 @@ Post / media / attribution facts (representable losslessly today):
 * sample and preview representations
   -> named entries in ``MediaOccurrenceRecord.variants_json``; each variant
   carries only its own url/dimensions and never inherits the original's declared
-  md5/size (task 3.2).
+  md5/size.
 * nested ``tags`` grouped by category
   -> ``TagObservationRecord`` (``tags`` / ``post_tags`` /
   ``post_tag_observations``).
@@ -53,7 +52,7 @@ smallest neutral migration is applied):
 4. Score/counts, pool ids, and non-deletion flags require typed post
    observations and pool/flag links; migration 0009 adds those generic tables.
 
-Migration conclusion (task 1.3): the audit proves that aliases, native tag
+Migration conclusion: the audit proves that aliases, native tag
 identity, score/counts, pools, and flags cannot be retained queryably by the
 existing schema.  The additive migration preserves existing ids, keeps raw
 observations as provenance, and leaves remote operation CHECK constraints
@@ -146,7 +145,7 @@ def neutral_category(native_label: str) -> str:
     return label if label in NEUTRAL_TAG_CATEGORIES else "unknown"
 
 
-# Candidate-lookup capabilities (task 5.2).  e621 supports exactly the six
+# Candidate-lookup capabilities.  e621 supports exactly the six
 # bounded, exact reverse-lookup strategies below.  Arbitrary fuzzy/unrestricted
 # artist text (``ARTIST_TEXT``) is deliberately excluded: e621 has no bounded
 # artist-text contract, so it is rejected before any request rather than routed
@@ -231,7 +230,7 @@ class E621Instance:
 
     @property
     def lookup_capabilities(self) -> LookupCapabilities:
-        # The closed, exact reverse-lookup contract declared in task 5.2.  The
+        # The closed, exact reverse-lookup contract.  The
         # canonical instance serves all six strategies; family siblings ship
         # with empty capabilities until each strategy earns its own captured
         # fixture (the safebooru/rule34 precedent).

@@ -322,11 +322,11 @@ def test_pixiv_catalog_integration_preserves_profile_artwork_and_page_metadata(
 def test_single_page_artwork_with_empty_meta_pages_still_persists_media(
     tmp_path: Path,
 ) -> None:
-    """(bead data-processing-xux) the live App API reports single-page works
-    with ``meta_pages: []`` — an empty list, not null.  The captured fixture
-    carries null, so the original fallback missed the live shape and emitted
-    ZERO media occurrences: the artwork's bytes never reached the download
-    channel at all.  Both shapes must yield the one page occurrence."""
+    """The live App API reports single-page works with ``meta_pages: []``
+    — an empty list, not null.  The captured fixture carries null, so the
+    original fallback missed the live shape and emitted ZERO media
+    occurrences: the artwork's bytes never reached the download channel
+    at all.  Both shapes must yield the one page occurrence."""
     case = _suite_case("single_page_artwork")
     body = json.loads(case.response.payload)
     body["illust"]["meta_pages"] = []  # the live shape (captured 2026-12-15)
@@ -371,9 +371,9 @@ def test_single_page_artwork_with_empty_meta_pages_still_persists_media(
 
 
 def test_series_membership_normalizes_as_evidence_only_external_reference() -> None:
-    """(bead data-processing-7jx) a non-null series key lands exactly one
-    external_reference item targeting the pixiv series stable id; null (the
-    captured artworks) lands none."""
+    """A non-null series key lands exactly one external_reference item
+    targeting the pixiv series stable id; null (the captured artworks)
+    lands none."""
     adapter = PixivAdapter(refresh_token_env=None)
     in_series = adapter.normalize(_suite_case("artwork_in_series").response)
     series_items = [
@@ -389,10 +389,10 @@ def test_series_membership_normalizes_as_evidence_only_external_reference() -> N
     assert item.data["native_identifier"] == "987654"
     assert item.data["value"] == "https://www.pixiv.net/artworks/series/987654"
     assert item.data["evidence_only"] is True
-    # (bead f23) the reference_kind is the record contract's typed kind —
-    # the series-ness lives in the platform reference's object_kind, and
-    # a non-contract kind made every series-bearing artwork's detail
-    # fetch fail validation.
+    # The reference_kind is the record contract's typed kind — the
+    # series-ness lives in the platform reference's object_kind, and a
+    # non-contract kind made every series-bearing artwork's detail fetch
+    # fail validation.
     assert item.data["reference_kind"] == "provider_id"
 
     captured = adapter.normalize(_suite_case("single_page_artwork").response)
@@ -404,13 +404,13 @@ def test_series_membership_normalizes_as_evidence_only_external_reference() -> N
 
 
 def test_series_reference_persists_through_the_sync_service(tmp_path: Path) -> None:
-    """(bead data-processing-f23) the series item once carried a
-    ``reference_kind`` the record contract has never admitted, so every
-    series-bearing artwork's detail fetch failed ``local_persistence`` and
-    the post kept no occurrence (11 live posts, 2026-12-19).  With the
-    contract's typed kind the reference round-trips end to end: the typed
-    series platform reference, the retained external link, and the post's
-    occurrence all land, with the evidence-only guard intact."""
+    """The series item once carried a ``reference_kind`` the record
+    contract has never admitted, so every series-bearing artwork's detail
+    fetch failed ``local_persistence`` and the post kept no occurrence
+    (11 live posts, 2026-12-19).  With the contract's typed kind the
+    reference round-trips end to end: the typed series platform reference,
+    the retained external link, and the post's occurrence all land, with
+    the evidence-only guard intact."""
     body = json.loads(_suite_case("artwork_in_series").response.payload)
 
     def handler(request: httpx.Request) -> httpx.Response:

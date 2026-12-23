@@ -172,8 +172,7 @@ def test_remote_writer_keeps_distinct_observations_and_metadata_history(tmp_path
 
 
 def test_attribution_tag_links_written_with_basis(tmp_path: Path) -> None:
-    """(bead data-processing-vnq, retention per operator review finding 5)
-    upsert_attribution links the entity to the platform's artist tag:
+    """upsert_attribution links the entity to the platform's artist tag:
     provider-declared when the record carries a resolvable provider tag id,
     name-inferred at exactly-one artist-category name match, nothing on
     ambiguity — and each retained observation keeps its own basis (no
@@ -260,9 +259,9 @@ def test_attribution_tag_links_written_with_basis(tmp_path: Path) -> None:
         )
 
         # provider-declared by provider tag id.  Each observation keeps its
-        # own basis (operator review finding 5): the name-inferred row from
-        # the first upsert is retained untouched; the provider-declared
-        # observation adds its own row — never a cross-observation relabel.
+        # own basis: the name-inferred row from the first upsert is
+        # retained untouched; the provider-declared observation adds its
+        # own row — never a cross-observation relabel.
         connection.execute(
             "UPDATE tags SET provider_tag_id = '555001' WHERE tag_id = ?",
             (tag_ids["vnq_artist"],),

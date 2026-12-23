@@ -153,7 +153,7 @@ class FxTwitterClient:
 
     def fetch_profile(self, handle: str, *, attempts: int | None = None) -> AccountMetadata:
         """Resolve one handle to its live profile (FxTwitter v2
-        ``/2/profile/{handle}``, bead data-processing-57g).
+        ``/2/profile/{handle}``).
 
         The profile's numeric ``id`` is the stable account anchor; the
         handle is only today's spelling of it.  A 404 is a terminal
@@ -324,8 +324,7 @@ def normalize_fxtwitter(payload: dict[str, Any], *, expected_post_id: str) -> Po
         # results (we never authenticate), never retryable errors.  The
         # profile path classifies the 404 shape explicitly; missing the
         # post-path classification made the posts channel re-fetch dead
-        # posts until each account's budget burned out (bead
-        # data-processing-4wg).
+        # posts until each account's budget burned out.
         application_code = payload.get("code")
         if application_code == 404:
             not_found = payload.get("message") or "Post not found"

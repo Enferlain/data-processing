@@ -1,5 +1,4 @@
-"""Identity portfolio holdings report (openspec change
-add-identity-portfolio-harvesting).
+"""Identity portfolio holdings report.
 
 Pins the offline report: members' works resolved into work components,
 mirrors collapsing into one component row, the three coverage classes,

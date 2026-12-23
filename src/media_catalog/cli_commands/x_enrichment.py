@@ -1,10 +1,10 @@
-"""Operator-gated X identity acquisition (bead data-processing-57g).
+"""Operator-gated X identity acquisition.
 
 Each invocation is the explicit network authorization: a bounded batch of
 public requests that records today-observed account snapshots — never
 bindings, never confirmations.  ``posts`` and ``claims`` run through the
 FxTwitter client; ``existence`` probes X's own anonymous oEmbed endpoint
-as a second source for profile-lookup misses (bead data-processing-fjf).
+as a second source for profile-lookup misses.
 """
 
 from __future__ import annotations

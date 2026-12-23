@@ -1,4 +1,4 @@
-"""Kernel Phase D services: work materialization, deterministic seeding, review, queries."""
+"""Work materialization, deterministic seeding, review, and query services."""
 
 from media_catalog.relationships.dependence import lineage_components
 from media_catalog.relationships.materialize import materialize_works

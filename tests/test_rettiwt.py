@@ -1,8 +1,8 @@
-"""Rettiwt guest-mode second source (bead data-processing-53v, operator
-findings A2): silent guest failures are NEVER tombstones; a resolved user
-materializes through the claims machinery under the rettiwt transport
-identity; and the recently-tombstoned population (one source's miss) is
-exactly what the second source is allowed to probe."""
+"""Rettiwt guest-mode second source: silent guest failures are NEVER
+tombstones; a resolved user materializes through the claims machinery
+under the rettiwt transport identity; and the recently-tombstoned
+population (one source's miss) is exactly what the second source is
+allowed to probe."""
 
 from __future__ import annotations
 

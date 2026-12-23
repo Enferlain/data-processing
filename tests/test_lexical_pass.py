@@ -1,4 +1,4 @@
-"""The offline lexical retrieval pass (bead data-processing-vqv).
+"""The offline lexical retrieval pass.
 
 Pool → ladder → probes the registered artist indexes; hits record as leads
 (artist-page URL, snapshot revision), retained-entity name agreement
@@ -308,7 +308,7 @@ def test_lexical_pass_requires_an_artist_index(tmp_path: Path) -> None:
         LexicalPass(database).run()
 
 
-# ── review round 3 (bead data-processing-gcz) ─────────────────────────────
+# ── convergence, active flags, multi-origin leads, and replay safety ──────
 
 
 def _seed_entity(connection, platform_key: str, provider_id: str, names: tuple[str, ...]) -> int:
@@ -384,8 +384,8 @@ def _register_index(connection, tmp_path: Path, provider: str, source: str) -> N
 
 
 def test_lexical_attaches_to_existing_pair_candidate(tmp_path: Path) -> None:
-    """Convergence (finding 1): an existing pair candidate — any producer's
-    row, either orientation — receives the lexical evidence; the pass never
+    """Convergence: an existing pair candidate — any producer's row,
+    either orientation — receives the lexical evidence; the pass never
     creates a second row for the same identity proposition."""
     from media_catalog.discovery.support import digest
 
@@ -458,8 +458,8 @@ def test_lexical_convergence_preserves_decided_state(tmp_path: Path) -> None:
 
 
 def test_inactive_artist_matched_through_alias_keeps_status(tmp_path: Path) -> None:
-    """Finding 6c: is_active comes from the artist RECORD, never from the
-    alias row that matched."""
+    """is_active comes from the artist RECORD, never from the alias row
+    that matched."""
     catalog = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(catalog):
         pass
@@ -486,10 +486,9 @@ def test_inactive_artist_matched_through_alias_keeps_status(tmp_path: Path) -> N
 
 
 def test_lead_records_every_matching_origin(tmp_path: Path) -> None:
-    """Finding 3: two distinct pool identifiers matching one index artist
-    record ONE lead with TWO origins — kind, stable reference, raw spelling,
-    matched index name, rung — never a redundant lead, never a dropped
-    match."""
+    """Two distinct pool identifiers matching one index artist record ONE
+    lead with TWO origins — kind, stable reference, raw spelling, matched
+    index name, rung — never a redundant lead, never a dropped match."""
     catalog = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(catalog):
         pass
@@ -549,8 +548,8 @@ def test_lead_records_every_matching_origin(tmp_path: Path) -> None:
 
 
 def test_multi_linked_tag_probes_all_entities(tmp_path: Path) -> None:
-    """Finding 6a: a tag linked to two entities stands for BOTH — the pool
-    item carries every link.  The discriminating shape: the entities carry
+    """A tag linked to two entities stands for BOTH — the pool item
+    carries every link.  The discriminating shape: the entities carry
     DISTINCT names (so they never pair through them), and an account handle
     agrees with the TAG spelling — both linked entities must reach the
     handle as separate candidates.  The old LIMIT-1 pick silently saw only
@@ -620,8 +619,8 @@ def test_multi_linked_tag_probes_all_entities(tmp_path: Path) -> None:
 
 
 def test_candidate_limit_keeps_lexical_measurement_complete(tmp_path: Path) -> None:
-    """Finding 6d: the candidate budget gates creation only — the
-    population is fully counted and the skipped-creation count reported."""
+    """The candidate budget gates creation only — the population is fully
+    counted and the skipped-creation count reported."""
     catalog = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(catalog):
         pass
@@ -649,11 +648,11 @@ def test_candidate_limit_keeps_lexical_measurement_complete(tmp_path: Path) -> N
 
 
 def test_lead_origin_migration_replays_without_losing_children(tmp_path: Path) -> None:
-    """The 0048 rebuild is replay-safe (bead data-processing-gcz): the repair
-    path rewinds user_version and replays the chain, and the leads table has
-    two ON DELETE CASCADE children (origins, promotions).  Replaying the
-    migration over a fully-shaped catalog must preserve every child row —
-    the naive DROP would have cascaded through 5,445 live origins."""
+    """The 0048 rebuild is replay-safe: the repair path rewinds
+    user_version and replays the chain, and the leads table has two ON
+    DELETE CASCADE children (origins, promotions).  Replaying the migration
+    over a fully-shaped catalog must preserve every child row — the naive
+    DROP would have cascaded through 5,445 live origins."""
     import sqlite3 as _sqlite3
 
     catalog = tmp_path / "catalog.sqlite3"

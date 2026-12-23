@@ -1,5 +1,4 @@
-"""Danbooru pool search: discovery plus membership in one request (bead
-``data-processing-rip``, change ``add-danbooru-pool-discovery``).
+"""Danbooru pool search: discovery plus membership in one request.
 
 ``GET /pools.json?search[name_matches]=<name>`` returns full pool objects
 with complete ordered ``post_ids`` (verified by live capture 2026-11-15), so

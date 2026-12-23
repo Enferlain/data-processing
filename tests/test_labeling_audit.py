@@ -1,5 +1,4 @@
-"""Labeling audit stream (bead data-processing-4o3, change
-add-labeling-audit-stream): seeded sampling of the populations the queue
+"""Labeling audit stream: seeded sampling of the populations the queue
 never asks about, and the calibration report with Wilson intervals."""
 
 from __future__ import annotations

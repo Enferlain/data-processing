@@ -106,7 +106,7 @@ def _seed_thumbnail_of(
     # Occurrence-level roles only: e621 declares original/sample/preview per
     # occurrence, while danbooru carries role NULL with variant roles inside
     # variants_json below occurrence level.  Variant-level thumbnail linking
-    # waits for Phase D occurrence-variant objects; do not flatten
+    # waits for occurrence-variant objects; do not flatten
     # sub-occurrence variants into occurrence relations here.
     rows = database.connection.execute(
         """SELECT t.media_occurrence_id AS thumbnail_id, t.role AS role,

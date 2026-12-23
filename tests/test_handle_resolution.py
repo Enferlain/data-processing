@@ -1,8 +1,7 @@
 """The handle-resolution projection: temporal evidence, never a verdict.
 
-Bead data-processing-onu, change backfill-x-handle-history.  Handle-kind
-account references (an artist directory listing ``https://x.com/<handle>``
-is a UNILATERAL claim) joined against recovered snapshot handle history:
+Handle-kind account references (an artist directory listing
+``https://x.com/<handle>`` is a UNILATERAL claim) joined against recovered snapshot handle history:
 candidate-account rows where the account itself was observed under the
 claimed handle (corroboration), one unilateral row where no history shows
 it, rename flags, claim provenance — and the projection writes nothing.
@@ -173,8 +172,8 @@ def test_build_reports_historical_lag_renamed_and_casefold_candidates(
     renamed = next(row for row in d_rex_rows if row["candidate_native_id"] == "9001")
     # The claim was observed LATE but the account's d_rex_art window closed
     # at EARLY (it renamed to d_rex_too) — the directory listing lags the
-    # rename: HISTORICAL agreement, not ownership at claim time (operator
-    # review round 2, finding 2), flagged ambiguous (two candidates).
+    # rename: HISTORICAL agreement, not ownership at claim time, flagged
+    # ambiguous (two candidates).
     assert renamed["corroboration"] == "historical"
     assert renamed["claim_observed_at"] == LATE
     assert renamed["first_observed_at"] == EARLY
@@ -268,7 +267,7 @@ def test_kind_registered_in_export_planning(tmp_path: Path) -> None:
     assert report["counts"]["included"] == 4
 
 
-# ── platform scoping and temporal semantics (bead data-processing-ql8) ──
+# ── platform scoping and temporal semantics ──────────────────────────────
 
 
 def _platform_leak_seed(connection: sqlite3.Connection) -> None:
@@ -395,7 +394,7 @@ def test_historical_corroboration_marks_reuse_risk(tmp_path: Path) -> None:
     assert row["ambiguous"] is False
 
 
-# ── the reviewed binding operation (bead data-processing-ql8) ───────────
+# ── the reviewed binding operation ──────────────────────────────────────
 
 
 def _binding_fixture(connection: sqlite3.Connection) -> tuple[int, int, int]:
@@ -593,11 +592,11 @@ def test_bind_confirm_release_workflow_without_manual_sql(tmp_path: Path) -> Non
 
 
 def test_bind_rediscover_release_leaves_no_stale_target(tmp_path: Path) -> None:
-    """Operator review round 2, finding 1: the candidate generator used to
-    clear target_reference_id when a reference resolved, so a re-discovery
-    between bind and release stranded the account target — release predi-
-    cates on the reference, and confirm would accept the stale target. The
-    full cycle must leave the candidate pending with NO account target."""
+    """The candidate generator used to clear target_reference_id when a
+    reference resolved, so a re-discovery between bind and release stranded
+    the account target — release predicates on the reference, and confirm
+    would accept the stale target. The full cycle must leave the candidate
+    pending with NO account target."""
     from media_catalog.discovery import DiscoveryService
 
     catalog = tmp_path / "catalog.sqlite3"

@@ -46,7 +46,7 @@ class CandidateGenerator:
             )
         elif occurrence.subject_kind == "attribution" and reference["object_kind"] == "artist":
             # An artist directory listing ANOTHER provider's artist record:
-            # a direct entity-to-entity same-identity claim (bead eiw).
+            # a direct entity-to-entity same-identity claim.
             # Artist references are stable ids; resolve the target entity
             # the same way the library post branch does.
             if reference["identifier_kind"] != "stable_id":
@@ -158,13 +158,12 @@ class CandidateGenerator:
                 (key, legacy_candidate[id_column]),
             )
         # Attribution candidates RETAIN their reference alongside a resolved
-        # target (operator review round 2, finding 1): the reference is the
-        # claim provenance the confirm path and the handle-resolution report
-        # read, and reference-scoped release (handle bindings) predicates on
-        # it — clearing it on re-discovery stranded a confirmable account
-        # target after release.  The candidate key includes the reference
-        # tuple, so a conflict here IS the same reference.  Account
-        # candidates keep the retiring semantics (nw9 unchanged).
+        # target: the reference is the claim provenance the confirm path and
+        # the handle-resolution report read, and reference-scoped release
+        # (handle bindings) predicates on it — clearing it on re-discovery
+        # stranded a confirmable account target after release.  The candidate
+        # key includes the reference tuple, so a conflict here IS the same
+        # reference.  Account candidates keep the retiring semantics.
         reference_clause = (
             "target_reference_id = excluded.target_reference_id"
             if kind == "attribution"

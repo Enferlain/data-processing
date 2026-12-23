@@ -1,4 +1,4 @@
-"""Anchorless-observation repair tests (OpenSpec source-scoped-anchorless-identity).
+"""Anchorless-observation repair tests.
 
 The repair dedups pre-0018 anchorless duplicates under the strict 0018
 definition so the migration chain passes: keep the earliest row, re-point

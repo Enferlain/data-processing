@@ -1,4 +1,4 @@
-"""Task 4.4: focused tests for the Gelbooru anonymous HTML adapter."""
+"""Focused tests for the Gelbooru anonymous HTML adapter."""
 
 from __future__ import annotations
 

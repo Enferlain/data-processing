@@ -328,7 +328,7 @@ def capture_gelbooru_dapi_notes(
     clock: Callable[[], str] = _utc_now,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> GelbooruCaptureResult:
-    """Capture one DAPI note-index response for a post (Bead data-processing-r4y)."""
+    """Capture one DAPI note-index response for a post."""
 
     validated_id = validate_post_id(post_id)
     max_bytes, timeout_sec = _capture_limits(instance, max_response_bytes, request_timeout_seconds)

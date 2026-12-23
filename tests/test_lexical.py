@@ -1,4 +1,4 @@
-"""The artist-name normalization ladder (bead data-processing-vqv).
+"""The artist-name normalization ladder.
 
 Four rungs measured per name — exact, NFKC-casefolded,
 separator-equivalent, compact — with raw spellings and qualifiers

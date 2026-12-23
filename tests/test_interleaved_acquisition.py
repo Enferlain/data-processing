@@ -1,7 +1,6 @@
 """Interleaved refresh-and-download for signed-URL channels.
 
-Pins the operation's contract (openspec change
-add-identity-portfolio-harvesting): per-item refresh-then-download order,
+Pins the operation's contract: per-item refresh-then-download order,
 deliberate harvest selection (uncovered work components first, identity
 scope, known-identical skip), prior-completion skipping without refresh
 spend, per-item failure containment, between-item budget stops, and the
@@ -915,11 +914,10 @@ def test_expired_terminal_failures_return_to_selection(tmp_path: Path) -> None:
 
 def test_terminal_failure_cooldown_is_occurrence_level(tmp_path: Path) -> None:
     """One occurrence's terminal failure must not condemn the post's
-    OTHER occurrences (operator review 2026-12-20): the cooldown skips the
-    dead occurrence only — the post's live mirror stays harvestable, and
-    the batch downloads the live representation instead of skipping the
-    post or re-spending the dead one.  The metric counts skipped
-    occurrences, not posts."""
+    OTHER occurrences: the cooldown skips the dead occurrence only — the
+    post's live mirror stays harvestable, and the batch downloads the
+    live representation instead of skipping the post or re-spending the
+    dead one.  The metric counts skipped occurrences, not posts."""
     events: list[str] = []
     dead_payload, live_payload = _png((10, 20, 30)), _png((40, 50, 60))
     managed = tmp_path / "managed"
@@ -1123,11 +1121,11 @@ def _label_same(connection, post_a: int, post_b: int) -> None:
 
 
 def test_experiment_selection_completes_cross_platform_pairs(tmp_path: Path) -> None:
-    """Tier 1 (change extend-matching-spike-corpus): an unverified post
-    whose work component holds a file-verified member on ANOTHER platform
-    is selected first — acquiring it completes a real-world cross-platform
-    pair for the experiment corpus (a re-encode mirror, bound by a
-    reviewed label, NOT byte-identical)."""
+    """Tier 1: an unverified post whose work component holds a
+    file-verified member on ANOTHER platform is selected first —
+    acquiring it completes a real-world cross-platform pair for the
+    experiment corpus (a re-encode mirror, bound by a reviewed label,
+    NOT byte-identical)."""
     events: list[str] = []
     original, mirror = _png((10, 20, 30)), _png((40, 50, 60))
     managed = tmp_path / "managed"

@@ -1,4 +1,4 @@
-"""Attribution URLs feed the recognized link graph (bead data-processing-9er).
+"""Attribution URLs feed the recognized link graph.
 
 An artist-record fetch persists its stable account URLs into
 attribution_urls as opaque strings; the link pass now observes them as
@@ -136,9 +136,9 @@ def test_recognized_attribution_url_becomes_reviewable_candidate(tmp_path: Path)
         ).fetchall()
         assert evidence and evidence[0]["evidence_kind"] == "official_link"
         # Review flows through the generic candidate surface — and a handle
-        # reference CANNOT confirm (bead data-processing-nw9): the attempt
-        # defers with the diagnostic naming the temporal resolution path,
-        # records nothing, and the candidate stays pending.
+        # reference CANNOT confirm: the attempt defers with the diagnostic
+        # naming the temporal resolution path, records nothing, and the
+        # candidate stays pending.
         with pytest.raises(ValueError, match="handle reference"):
             DiscoveryService(database).review(
                 f"attribution:{row['attribution_candidate_id']}",

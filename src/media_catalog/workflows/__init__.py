@@ -1,4 +1,4 @@
-"""Intent-driven workflow drivers across the seven audited input types (P5.1).
+"""Intent-driven workflow drivers across the seven audited input types.
 
 Composes existing catalog services in-process over a single ``CatalogDatabase``
 connection with bounded budgets, offline-by-default safety, provenance ID

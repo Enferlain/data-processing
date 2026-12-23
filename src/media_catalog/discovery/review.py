@@ -80,7 +80,7 @@ class MatchReviewService:
         if kind == "attribution" and state == "confirmed":
             # Contradicting evidence must surface before the decision is
             # recorded: conflicts are recorded append-only and the confirm
-            # fails closed (design D4).
+            # fails closed.
             self._fail_closed_attribution_conflicts(candidate_id)
         with self.database.transaction():
             row = self.connection.execute(
@@ -158,7 +158,7 @@ class MatchReviewService:
                 and row["current_state"] == "confirmed"
             ):
                 # Reversal: membership recomputed from the remaining
-                # confirmed candidates; decisions retained (design D3).
+                # confirmed candidates; decisions retained.
                 self.rebuild_identity_component(
                     subject_attribution_id=int(row["subject_attribution_id"])
                 )
@@ -511,9 +511,8 @@ class MatchReviewService:
     ) -> int:
         """Confirm a same-identity attribution candidate: resolve the target
         like an account candidate, then join the subject attribution entity
-        and the target account into one identity (bead data-processing-nw9).
-        Entity targets (bead eiw) join two entities directly — no
-        intermediary account."""
+        and the target account into one identity.  Entity targets join two
+        entities directly — no intermediary account."""
         target_entity_id = candidate["target_attribution_id"]
         if target_entity_id is None and candidate["target_reference_id"] is not None:
             reference = self._account_reference(candidate["target_reference_id"])
@@ -640,7 +639,7 @@ class MatchReviewService:
                (identity_id, account_id, account_candidate_id, decision_id, added_at)
                VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id) DO NOTHING""",
             # Account-side provenance stays NULL: the attribution membership
-            # row carries the candidate and decision (design D2).
+            # row carries the candidate and decision.
             (identity_id, target_id, None, None, now()),
         )
         return identity_id
@@ -652,8 +651,8 @@ class MatchReviewService:
         candidate_id: int,
         decision_id: int,
     ) -> int:
-        """Join two attribution entities into one identity directly (bead
-        eiw): both sides are retained entities, no account involved."""
+        """Join two attribution entities into one identity directly: both
+        sides are retained entities, no account involved."""
         if subject_entity == target_entity:
             raise ValueError("attribution candidate pairs an entity with itself")
         subject_row = self.connection.execute(
@@ -742,8 +741,7 @@ class MatchReviewService:
         peers, so a rejection recorded through one representation
         fails-close confirms through its siblings — or the entity and
         target already in different identities.
-        Entity targets (bead eiw) check the entity pair in either
-        direction."""
+        Entity targets check the entity pair in either direction."""
         candidate = self.connection.execute(
             """SELECT subject_attribution_id, target_account_id, target_reference_id,
                       target_attribution_id, relation_kind
@@ -904,7 +902,7 @@ class MatchReviewService:
 
     def _fail_closed_attribution_conflicts(self, candidate_id: int) -> None:
         """Record conflicts in their own committed transaction, then fail the
-        confirm so no hollow confirmation is written (design D4)."""
+        confirm so no hollow confirmation is written."""
         conflicts = self._attribution_confirm_conflicts(candidate_id)
         if not conflicts:
             return
@@ -930,9 +928,8 @@ class MatchReviewService:
         inputs: dict[str, Any] | None = None,
     ) -> dict[str, object]:
         """Bind a handle-kind account reference to a stable account through a
-        reviewed decision backed by temporal evidence (bead ql8; the
-        evidence derivation is the canonical handle policy, bead
-        data-processing-gdn).
+        reviewed decision backed by temporal evidence derived from the
+        canonical handle policy.
 
         Fail-closed unless the canonical handle-resolution policy shows
         the claimed handle in the account's snapshot history on the
@@ -963,10 +960,9 @@ class MatchReviewService:
         if int(account["platform_id"]) != int(reference["platform_id"]):
             raise ValueError("binding account platform does not match the reference platform")
         claimed = str(reference["native_identifier"])
-        # The evidence gate is the CANONICAL handle policy (bead
-        # data-processing-gdn): the same window derivation the
-        # handle-resolution report, the review queue, and the bind
-        # approval panel consume — one implementation, never a parallel
+        # The evidence gate is the CANONICAL handle policy: the same window
+        # derivation the handle-resolution report, the review queue, and the
+        # bind approval panel consume — one implementation, never a parallel
         # one.  The platform check above pins the account to this
         # reference's platform, so the policy's candidate window for the
         # account is authoritative; a missing candidate means the

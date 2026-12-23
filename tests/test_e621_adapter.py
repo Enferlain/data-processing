@@ -290,10 +290,9 @@ def test_video_post_media_type_is_detected() -> None:
 
 
 def test_post_content_duration_and_alternates_normalize() -> None:
-    # OpenSpec extend-e621-post-content-facts: description content lands as
-    # post text, the top-level seconds float becomes duration_ms, and
-    # URL-bearing sample alternates become alternate:* variants with their
-    # technical metadata.
+    # Description content lands as post text, the top-level seconds float
+    # becomes duration_ms, and URL-bearing sample alternates become alternate:*
+    # variants with their technical metadata.
     media = _by_kind(_adapter().normalize(_case("video_post").response))["media_occurrence"][0]
     assert media.data["duration_ms"] == 13_026
     by_role = {variant["role"]: variant for variant in media.data["variants"]}
@@ -365,7 +364,7 @@ def test_active_alias_is_typed_evidence() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Bounded older-ID listing with opaque b<ID> continuations (task 3.4)
+# Bounded older-ID listing with opaque b<ID> continuations
 # ---------------------------------------------------------------------------
 
 
@@ -443,7 +442,7 @@ def test_invalid_continuation_is_rejected_before_any_request() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Adapter contract behavior (task 3.5)
+# Adapter contract behavior
 # ---------------------------------------------------------------------------
 
 
@@ -542,22 +541,22 @@ def test_unknown_id_does_not_invent_post_or_occurrence() -> None:
 
 def test_artist_fetch_by_name_fails_with_resolution_path() -> None:
     """A name is not a stable artist id: the diagnostic states the
-    requirement and the name-resolution path (bead data-processing-r8b)."""
+    requirement and the name-resolution path."""
     with pytest.raises(ValueError, match="artist_exact_name"):
         _adapter().fetch(AdapterRequest(AdapterOperation.FETCH_ATTRIBUTION, "d-rex"))
 
 
 def test_files_object_post_normalizes_with_flat_unknown_tags() -> None:
-    """(bead data-processing-loos) e621's post wire migrated (live 2026-12-19):
-    the singular endpoint now serializes a ``files`` object (meta/original/
-    sample/preview, sample and preview carrying jpg+webp twins) and a FLAT
-    ``tags`` array, where every pre-migration capture and the archived suite
-    carry file/sample/preview objects and categorized tag dicts.  All four
-    first-seen posts of the d-rex e621 harvest were refused by the
-    categorized-tags contract.  The migrated shape is retained verbatim as
-    ``e621_wire_migration.json`` (raw_observation_id 88861): the files object
-    rebuilds onto the legacy container fields and flat tags land as honest
-    unknown-category observations — the provider did not categorize."""
+    """e621's post wire migrated (live 2026-12-19): the singular endpoint now
+    serializes a ``files`` object (meta/original/sample/preview, sample and
+    preview carrying jpg+webp twins) and a FLAT ``tags`` array, where every
+    pre-migration capture and the archived suite carry file/sample/preview
+    objects and categorized tag dicts.  All four first-seen posts of the
+    d-rex e621 harvest were refused by the categorized-tags contract.  The
+    migrated shape is retained verbatim as ``e621_wire_migration.json``
+    (raw_observation_id 88861): the files object rebuilds onto the legacy
+    container fields and flat tags land as honest unknown-category
+    observations — the provider did not categorize."""
     migrated = load_fixture_suite(FIXTURES / "e621_wire_migration.json")
     page = _adapter().normalize(migrated.cases[0].response)
     by_kind = _by_kind(page)

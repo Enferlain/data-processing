@@ -6,7 +6,7 @@ Credentials are exchanged once per process for a bearer token that exists
 only in HTTP headers; the login/password pair itself travels only to the
 token endpoint, and neither secrets nor tokens ever reach durable identities,
 observations, logs, or diagnostics.  Response contracts are blessed only by
-the captured fixture suite (Bead data-processing-4ly).
+the captured fixture suite.
 """
 
 from __future__ import annotations

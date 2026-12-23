@@ -1,4 +1,4 @@
-"""Import-order smoke tests guarding documented lazy-import placements (P5.3)."""
+"""Import-order smoke tests guarding documented lazy-import placements."""
 
 from __future__ import annotations
 

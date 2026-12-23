@@ -1,4 +1,4 @@
-"""Replay-stamp repair tests (Bead data-processing-3qq).
+"""Replay-stamp repair tests.
 
 A fact row is replay damage exactly when its timestamp equals a reprocess
 run's started_at AND an identical-facts earlier twin exists.  The repair

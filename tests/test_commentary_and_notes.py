@@ -1,4 +1,4 @@
-"""Commentary and notes enrichment tests (OpenSpec add-commentary-and-notes).
+"""Commentary and notes enrichment tests.
 
 Opt-in enrichment never touches default sync: an operator fetches one
 retained post's commentary or notes; observations are digest-deduplicated
@@ -92,7 +92,7 @@ def _e621_notes_payload() -> bytes:
 
 def _gelbooru_notes_payload() -> bytes:
     # Real credentialed capture: the dapi note index serves XML even with
-    # json=1 on the wire (Bead data-processing-r4y).
+    # json=1 on the wire.
     return (FIXTURES / "gelbooru_notes_15172350.xml").read_bytes()
 
 

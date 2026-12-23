@@ -1,8 +1,8 @@
-"""Pure work-graph derivation tests (bead data-processing-jmo): work keys
-and artist-pair lineage aggregation over the catalog's retained facts.
+"""Pure work-graph derivation tests: work keys and artist-pair lineage
+aggregation over the catalog's retained facts.
 
 The invariants under test are the kernel's lineages-not-observations rule and
-the bead's complication cases: N works over one artist pair are ONE lineage;
+the complication cases: N works over one artist pair are ONE lineage;
 mirror copies and copied tag rows collapse into the works they restate;
 collaborations split pairwise without artist-set claims; distinct works stay
 separate from evidence-source dependence.

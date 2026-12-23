@@ -4,8 +4,8 @@ A run is a synchronous, sequential loop over explicit subjects — each subject
 gets its own session through the existing orchestrator — under one request
 budget and deadline.  Freshness makes re-running the same command cheap:
 previously successful work is skipped, deferred work resumes.  Concurrency is
-deliberately out of scope (change add-discovery-search-policy); the persisted
-queue states are the contract a later executor can build on.
+deliberately out of scope; the persisted queue states are the contract a
+later executor can build on.
 """
 
 from __future__ import annotations

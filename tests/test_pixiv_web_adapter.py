@@ -1,11 +1,11 @@
-"""The pixiv web AJAX dialect (operator review of ``1a03654``): the
-anonymous ``/ajax/user/{id}?full=1`` endpoint exposes the external links
-the authenticated app API does not serve — live-measured 28/30 sampled
-profiles carry explicit links vs 0/724 from the app dialect.  These tests
-pin the extraction contract (social destinations, webpage, profile
-comment URLs, service-authentication filtering, dedup), the
-failure/unavailable classification, the separate raw/run provenance, and
-the sweep's per-dialect probe ledger over already-held profiles."""
+"""The pixiv web AJAX dialect: the anonymous ``/ajax/user/{id}?full=1``
+endpoint exposes the external links the authenticated app API does not
+serve — live-measured 28/30 sampled profiles carry explicit links vs
+0/724 from the app dialect.  These tests pin the extraction contract
+(social destinations, webpage, profile comment URLs,
+service-authentication filtering, dedup), the failure/unavailable
+classification, the separate raw/run provenance, and the sweep's
+per-dialect probe ledger over already-held profiles."""
 
 from __future__ import annotations
 

@@ -1,15 +1,12 @@
-"""Sankaku artist sweep (bead ``data-processing-hvs``, phase 2, change
-``add-sankaku-artist-sweep``): bounded bulk listing of the catalog's top
-artist names through the existing sankaku keyset listing, with prior-run
-skipping, budgets, platform-floor pacing, and a post-sweep md5 overlap
-report — the compare half of the sankaku plan before any similarity channel
-lands.
+"""Sankaku artist sweep: bounded bulk listing of the catalog's top artist
+names through the existing sankaku keyset listing, with prior-run skipping,
+budgets, platform-floor pacing, and a post-sweep md5 overlap report — the
+compare half of the sankaku plan before any similarity channel lands.
 
 The sweep records post metadata only (the standard adapter flow); media
-pulls, similarity, and new-content acquisition are later phases.  Research
-provenance (bead data-processing-84v): keyset tag search is the listing
-path gallery-dl uses; 429/quota handling and signed-URL expiry live in the
-adapter and service layers already.
+pulls, similarity, and new-content acquisition are later phases.  Keyset
+tag search is the listing path gallery-dl uses; 429/quota handling and
+signed-URL expiry live in the adapter and service layers already.
 """
 
 from __future__ import annotations

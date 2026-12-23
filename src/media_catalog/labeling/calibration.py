@@ -1,5 +1,4 @@
-"""Calibration report from recorded pair labels (bead ``data-processing-4o3``,
-change ``add-labeling-audit-stream``).
+"""Calibration report from recorded pair labels.
 
 Per queue signal: label counts by verdict, the same-or-variant share, and a
 Wilson score 95% confidence interval for that share — the small-sample

@@ -443,10 +443,10 @@ def test_flagged_propositions_order_first(tmp_path: Path) -> None:
 
         queue = build_review_queue(connection)
         first, second = queue["propositions"]
-        # Actionable first (operator follow-up finding 7): the immediately
-        # confirmable account-target proposition leads its lane; the
-        # merge-conflict proposition sits in the conflict lane behind it,
-        # never crowding out useful candidates.
+        # Actionable first: the immediately confirmable account-target
+        # proposition leads its lane; the merge-conflict proposition sits
+        # in the conflict lane behind it, never crowding out useful
+        # candidates.
         assert first["lane"] == "confirmable"
         assert first["flags"]["merge_conflict"] is False
         assert first["name_match"] is True  # cleanartist ≡ handle cleanartist
@@ -624,7 +624,7 @@ def test_review_group_registers_on_the_parser() -> None:
     assert arguments.artist is None
 
 
-# ── operator follow-up round 2: canonical policy, lanes, artworks ─────
+# ── canonical policy, lanes, artworks ────────────────────────────────
 
 
 MAR = "2026-03-01T00:00:00Z"
@@ -661,7 +661,7 @@ def _seed_tagged_post(
 
 
 def test_canonical_window_renamed_away_is_historical(tmp_path: Path) -> None:
-    """Finding 3, the distinguishing case the first-only rule got wrong:
+    """The distinguishing case the first-only rule got wrong:
     the account held the claimed handle in January and RENAMED AWAY in
     June; the directory claim was observed in August.  The claimed
     handle's observation window on the account does not contain the claim
@@ -716,7 +716,7 @@ def test_canonical_window_renamed_away_is_historical(tmp_path: Path) -> None:
 
 
 def test_canonical_window_containing_claim_is_temporal(tmp_path: Path) -> None:
-    """Finding 3, the positive window case: the account held the handle
+    """The positive window case: the account held the handle
     January through June and the claim was observed in March — inside the
     window — so corroboration is temporal and no uncertainty flag fires."""
     catalog = _catalog(tmp_path)
@@ -794,7 +794,7 @@ def test_ambiguous_handle_lands_in_conflict_lane(tmp_path: Path) -> None:
 
 
 def test_account_target_in_another_identity_flags_merge_conflict(tmp_path: Path) -> None:
-    """Finding 4: the target is a resolved ACCOUNT already belonging to a
+    """The target is a resolved ACCOUNT already belonging to a
     different confirmed identity (identity_accounts) — the proposition
     must flag the merge conflict, not just entity targets."""
     catalog = _catalog(tmp_path)
@@ -828,7 +828,7 @@ def test_account_target_in_another_identity_flags_merge_conflict(tmp_path: Path)
 
 
 def test_same_identity_members_claiming_one_target_flag_same_artist(tmp_path: Path) -> None:
-    """Finding 5: two entities that are CONFIRMED members of one identity
+    """Two entities that are CONFIRMED members of one identity
     claiming the same target are the same artist's own representations
     agreeing — same_artist_claims, never competition or bridge."""
     catalog = _catalog(tmp_path)
@@ -853,7 +853,7 @@ def test_same_identity_members_claiming_one_target_flag_same_artist(tmp_path: Pa
 
 
 def test_unflagged_proposition_is_not_counted_as_flagged(tmp_path: Path) -> None:
-    """Finding 6: the flagged total reads flag VALUES — a queue where no
+    """The flagged total reads flag VALUES — a queue where no
     proposition carries a true flag reports zero flagged (the old
     nonempty-dict truthiness counted every proposition)."""
     catalog = _catalog(tmp_path)
@@ -876,7 +876,7 @@ def test_unflagged_proposition_is_not_counted_as_flagged(tmp_path: Path) -> None
 
 
 def test_unresolved_claims_order_behind_actionable_candidates(tmp_path: Path) -> None:
-    """Finding 7: a dead-handle claim (no account ever observed holding it)
+    """A dead-handle claim (no account ever observed holding it)
     lands in the unresolved lane and never orders ahead of an immediately
     confirmable candidate."""
     catalog = _catalog(tmp_path)
@@ -913,7 +913,7 @@ def test_unresolved_claims_order_behind_actionable_candidates(tmp_path: Path) ->
 
 
 def test_tag_attributed_artwork_appears_without_any_account(tmp_path: Path) -> None:
-    """Finding 1: booru tag-based attribution (post_tags joined to
+    """Booru tag-based attribution (post_tags joined to
     attribution_tag_links) supplies subject artwork even when no account is
     attributed, and the total separates known-but-undisplayable from
     none-at-all."""
@@ -941,7 +941,7 @@ def test_tag_attributed_artwork_appears_without_any_account(tmp_path: Path) -> N
 
 
 def test_deferred_decision_marks_the_proposition_for_the_deferred_lane(tmp_path: Path):
-    """Finding 7: recording a defer (a `pending` decision) through the real
+    """Recording a defer (a `pending` decision) through the real
     review service marks the proposition deferred — revisit it in the
     deferred view instead of re-seeing it in the default flow."""
     from media_catalog.discovery.review import MatchReviewService
@@ -988,10 +988,10 @@ def test_stable_id_reference_is_confirmable_without_temporal_uncertainty(tmp_pat
 
 
 def test_materialized_stable_id_profile_names_the_account(tmp_path: Path) -> None:
-    """Bead data-processing-ryw: when profile acquisition has already
-    materialized the stable-id account (handle, display name, snapshot),
-    the confirmable claim surfaces WHO the confirm joins — not a bare
-    number — for the operator's judgment."""
+    """When profile acquisition has already materialized the stable-id
+    account (handle, display name, snapshot), the confirmable claim
+    surfaces WHO the confirm joins — not a bare number — for the
+    operator's judgment."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1032,7 +1032,7 @@ def test_materialized_stable_id_profile_names_the_account(tmp_path: Path) -> Non
         assert "materialized" not in by_label["bare_claimer@danbooru"]["target"]
 
 
-# ── operator follow-up round 3: circularity, bind impact, counts ──────
+# ── circularity, bind impact, counts ─────────────────────────────────
 
 
 def _seed_lineage_evidence(
@@ -1060,11 +1060,10 @@ def _seed_lineage_evidence(
 
 
 def test_bound_handle_artwork_is_inferred_never_confirmed_evidence(tmp_path: Path) -> None:
-    """Round 3, finding 1: artwork from an account resolved through a
-    reviewed handle binding — identity membership NOT confirmed — must be
-    reported as inferred attribution, never as confirmed subject-side
-    evidence, and must not corroborate the proposal through shared
-    works."""
+    """Artwork from an account resolved through a reviewed handle binding
+    — identity membership NOT confirmed — must be reported as inferred
+    attribution, never as confirmed subject-side evidence, and must not
+    corroborate the proposal through shared works."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1116,10 +1115,10 @@ def test_bound_handle_artwork_is_inferred_never_confirmed_evidence(tmp_path: Pat
 
 
 def test_proposed_target_account_never_feeds_the_subject_side(tmp_path: Path) -> None:
-    """Round 3, finding 1, the circular case: the proposed target account
-    also resolves from the subject's claimed reference — its artwork is
-    the TARGET side of this very proposition and must never leak back
-    into the subject side (not even as inferred attribution)."""
+    """The circular case: the proposed target account also resolves from
+    the subject's claimed reference — its artwork is the TARGET side of
+    this very proposition and must never leak back into the subject side
+    (not even as inferred attribution)."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1168,13 +1167,12 @@ def test_proposed_target_account_never_feeds_the_subject_side(tmp_path: Path) ->
 
 
 def test_confirmed_member_target_never_self_corroborates(tmp_path: Path) -> None:
-    """Round 3, finding 1, the settled-membership case: the proposed
-    target account is ALREADY a confirmed identity member of the
-    subject's identity with attributed artwork.  Its posts are the
-    PROPOSED attribution — they stay on the target pane and never enter
-    the subject side or shared works, so an account never corroborates a
-    proposal of itself (subject tags overlapping the target still
-    would)."""
+    """The settled-membership case: the proposed target account is
+    ALREADY a confirmed identity member of the subject's identity with
+    attributed artwork.  Its posts are the PROPOSED attribution — they
+    stay on the target pane and never enter the subject side or shared
+    works, so an account never corroborates a proposal of itself (subject
+    tags overlapping the target still would)."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1207,10 +1205,10 @@ def test_confirmed_member_target_never_self_corroborates(tmp_path: Path) -> None
 
 
 def test_bind_impact_discloses_every_other_claim_on_the_reference(tmp_path: Path) -> None:
-    """Round 3, finding 2: a handle binding retargets reference-wide —
-    each proposition claiming the reference lists the OTHER pending
-    claims its bind would also retarget, so the operator approves with
-    the full impact in view."""
+    """A handle binding retargets reference-wide — each proposition
+    claiming the reference lists the OTHER pending claims its bind would
+    also retarget, so the operator approves with the full impact in
+    view."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1258,10 +1256,10 @@ def test_bind_impact_discloses_every_other_claim_on_the_reference(tmp_path: Path
 def test_portfolio_overlap_count_reports_distinct_works_not_evidence_rows(
     tmp_path: Path,
 ) -> None:
-    """Round 3, finding 3: the overlap count comes from the work-graph
-    lineage evidence's own distinct-work measurement — two rows claiming
-    5 and 3 shared works report 5 (the strongest pair), never 2 (the
-    number of evidence rows)."""
+    """The overlap count comes from the work-graph lineage evidence's own
+    distinct-work measurement — two rows claiming 5 and 3 shared works
+    report 5 (the strongest pair), never 2 (the number of evidence
+    rows)."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1283,10 +1281,10 @@ def test_portfolio_overlap_count_reports_distinct_works_not_evidence_rows(
 
 
 def test_shared_works_total_is_exact_with_a_bounded_sample(tmp_path: Path) -> None:
-    """Round 3, finding 3: the shared-work overlap over the attributed
-    posts reports an EXACT distinct count with a bounded display sample —
-    six shared works report 6, and the sample list stays at the
-    representative bound of 4."""
+    """The shared-work overlap over the attributed posts reports an EXACT
+    distinct count with a bounded display sample — six shared works
+    report 6, and the sample list stays at the representative bound of
+    4."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1327,10 +1325,10 @@ def test_shared_works_total_is_exact_with_a_bounded_sample(tmp_path: Path) -> No
 
 
 def test_deferred_leaves_lane_counts_until_new_generation_arrives(tmp_path: Path) -> None:
-    """Round 3, finding 4: a defer hides the proposition from ordinary
-    lane counts (revisit through the deferred view only); when materially
-    new evidence advances the generation past the recorded deferral, the
-    proposition re-enters ordinary review."""
+    """A defer hides the proposition from ordinary lane counts (revisit
+    through the deferred view only); when materially new evidence
+    advances the generation past the recorded deferral, the proposition
+    re-enters ordinary review."""
     from media_catalog.discovery.review import MatchReviewService
 
     catalog = _catalog(tmp_path)
@@ -1360,17 +1358,17 @@ def test_deferred_leaves_lane_counts_until_new_generation_arrives(tmp_path: Path
         assert queue["propositions"][0]["deferred"] is False
 
 
-# ── unresolved-claim acquisition diagnosis (operator follow-up) ────────
+# ── unresolved-claim acquisition diagnosis ────────────────────────────
 
 
 def test_unresolved_claim_carries_its_acquisition_probe_status(tmp_path: Path) -> None:
     """The operator must never discover by hand that an "unresolvable"
     claim was simply never probed: every x-handle claim carries its
     acquisition history — never queried, resolved, transport failure,
-    unverified not-found, and (bead data-processing-fjf) the two-source
-    verdicts: live lookup miss (the oEmbed oracle confirms the account)
-    and confirmed unavailable (BOTH sources not-found) — and non-x
-    platforms carry none (no acquisition channel exists for them)."""
+    unverified not-found, and the two-source verdicts: live lookup miss
+    (the oEmbed oracle confirms the account) and confirmed unavailable
+    (BOTH sources not-found) — and non-x platforms carry none (no
+    acquisition channel exists for them)."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1473,9 +1471,8 @@ def test_acquisition_status_is_live_across_rebuilds(tmp_path: Path) -> None:
         acquisition = state.current()["target"]["acquisition"]
         assert acquisition["status"] == "unavailable_unverified"
         assert acquisition["finished_at"]
-        # The second-source existence check lands between builds too
-        # (bead data-processing-fjf): the verdict upgrades to a live
-        # lookup miss on the next refresh.
+        # The second-source existence check lands between builds too:
+        # the verdict upgrades to a live lookup miss on the next refresh.
         _seed_fetch_account_run(
             connection,
             "late_handle",

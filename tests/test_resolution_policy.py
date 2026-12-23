@@ -341,11 +341,11 @@ def test_same_platform_competition_blocks_r1(tmp_path: Path) -> None:
 
 
 def test_same_identity_claimants_are_not_competition(tmp_path: Path) -> None:
-    """Operator feedback 2026-12-15: the competition gate compared raw
+    """The competition gate compares identity components rather than raw
     entity ids, so two provider representations of ONE artist (operator-
-    merged into a confirmed identity) blocked each other forever.  Two
-    same-identity claimants are one artist, not a contested target: R1
-    resolves the well-supported claim while the weak sibling simply
+    merged into a confirmed identity) do not block each other forever.
+    Two same-identity claimants are one artist, not a contested target:
+    R1 resolves the well-supported claim while the weak sibling simply
     abstains on its own evidence."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
@@ -887,8 +887,8 @@ def test_r5_verified_asset_md5s_count_as_portfolio_overlap(tmp_path: Path) -> No
 
 
 def test_r8_declared_link_plus_verified_work_overlap_confirms(tmp_path: Path) -> None:
-    """The operator's follow-up shape: the provider-declared link corroborated
-    by VERIFIED WORK OVERLAP instead of name matching.  The account's handle
+    """The provider-declared link corroborated by VERIFIED WORK OVERLAP
+    instead of name matching.  The account's handle
     and display match nothing (R1 abstains), no reciprocal exists (R2
     abstains), but three attributed works share file-verified md5s with the
     account's posts — R8 confirms where no other rule can."""
@@ -1123,11 +1123,12 @@ def test_r8_requires_three_shared_works(tmp_path: Path) -> None:
 
 
 def test_r8_multi_page_work_counts_as_one_component(tmp_path: Path) -> None:
-    """Operator feedback 2026-12-15: R8 counted distinct md5s, so ONE work
-    with 3 pages — mirrored page-per-post on the booru side, 3 page
-    occurrences on the account side — satisfied the 3-work threshold from
-    a single work.  Components through the work-equivalence machinery
-    bind the pages into ONE work; the threshold demands 3 distinct WORKS."""
+    """R8 counts distinct work components, not raw md5s: ONE work with
+    3 pages — mirrored page-per-post on the booru side, 3 page
+    occurrences on the account side — must not satisfy the 3-work
+    threshold from a single work.  Components through the
+    work-equivalence machinery bind the pages into ONE work; the
+    threshold demands 3 distinct WORKS."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection
@@ -1225,13 +1226,13 @@ def test_r8_multi_page_work_counts_as_one_component(tmp_path: Path) -> None:
 
 
 def test_r8_declared_only_components_do_not_confirm(tmp_path: Path) -> None:
-    """Operator feedback 2026-12-17: the component-counting refactor must
-    not relax the account-side verification requirement.  Three works share
-    md5 values between the entity's attributed posts and the account's
-    posts, but BOTH sides only declare the values — the acquisition
-    channel never verified bytes anywhere.  The shared components exist
-    (md5-bound), yet none is file-verified on the account side: R8
-    abstains and the candidate stays pending."""
+    """The component-counting refactor must not relax the account-side
+    verification requirement.  Three works share md5 values between the
+    entity's attributed posts and the account's posts, but BOTH sides
+    only declare the values — the acquisition channel never verified
+    bytes anywhere.  The shared components exist (md5-bound), yet none
+    is file-verified on the account side: R8 abstains and the candidate
+    stays pending."""
     catalog = _catalog(tmp_path)
     with CatalogDatabase(catalog) as database:
         connection = database.connection

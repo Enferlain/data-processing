@@ -1,5 +1,4 @@
-"""Calibrated candidate-scoring policy (bead ``data-processing-vo8``,
-change ``add-calibrated-scoring-policy``).
+"""Calibrated candidate-scoring policy.
 
 One deterministic recompute shared by every candidate score writer:
 each evidence family's weight is its base strength scaled by a calibration

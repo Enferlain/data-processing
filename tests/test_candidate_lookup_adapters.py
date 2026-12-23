@@ -63,9 +63,9 @@ def test_capabilities_are_instance_specific() -> None:
 
 
 def test_lookup_plan_context_is_provider_neutral_and_preserves_identity() -> None:
-    # OpenSpec task 5.1: the neutral planning context removes the hardcoded
-    # Danbooru identity from the planner while reproducing the exact identity the
-    # planner previously hardcoded, so existing DANBOORU/AIBOORU plan digests,
+    # The neutral planning context removes the hardcoded Danbooru identity
+    # from the planner while reproducing the exact identity the planner
+    # previously hardcoded, so existing DANBOORU/AIBOORU plan digests,
     # exclusions, and rendered requests are unchanged.
     cases = (
         (DANBOORU, "danbooru", "danbooru-json-v1"),

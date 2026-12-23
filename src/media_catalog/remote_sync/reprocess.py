@@ -1,6 +1,6 @@
 """Offline reprocessing: replay retained raw through the current normalizer.
 
-The reprocessing contract (OpenSpec ``add-reprocessing-contract``): a
+The reprocessing contract: a
 normalization attempt is identified by (source payload, adapter version,
 schema version); replaying a retained raw never contacts the provider, never
 mutates the retained payload or prior interpretations, lands new facts as

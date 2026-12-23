@@ -1,4 +1,4 @@
-"""Work and relationship model tests (OpenSpec add-work-relationship-model).
+"""Work and relationship model tests.
 
 Works are minimal deterministic anchors; relationships are typed, epistemic,
 canonically oriented conclusions; evidence rides the shared ledger; review is

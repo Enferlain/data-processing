@@ -1,4 +1,4 @@
-"""Pixiv profile acquisition for stable-id accounts (bead ``data-processing-ryw``).
+"""Pixiv profile acquisition for stable-id accounts.
 
 The reciprocal completion for X profile-lookup misses: the x-identity
 claims channel resolves claimed handles through FxTwitter, but that

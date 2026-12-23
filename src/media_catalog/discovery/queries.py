@@ -87,8 +87,8 @@ class DiscoveryQueries:
                 item = dict(row)
                 decided_generation = item.pop("latest_decision_generation")
                 # Decided candidates whose evidence grew after the decision
-                # are flagged for reconsideration (finding 6e); the state
-                # itself never changes without review.
+                # are flagged for reconsideration; the state itself never
+                # changes without review.
                 item["new_evidence_since_decision"] = decided_generation is not None and int(
                     decided_generation
                 ) < int(item["evidence_generation"])
@@ -142,11 +142,10 @@ class DiscoveryQueries:
         current_generation: int,
         history: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Whether evidence arrived after the latest decision (review round
-        3, finding 6e): the decisions ledger snapshots the evidence
-        generation at decision time, so growth past the latest decision's
-        snapshot is new evidence.  Informational only — nothing reopens
-        without an operator decision."""
+        """Whether evidence arrived after the latest decision: the decisions
+        ledger snapshots the evidence generation at decision time, so growth
+        past the latest decision's snapshot is new evidence.  Informational
+        only — nothing reopens without an operator decision."""
         if not history:
             return {
                 "decided": False,
@@ -168,7 +167,7 @@ class DiscoveryQueries:
     def _attribution_identity(self, attribution_entity_id: int) -> dict[str, Any] | None:
         """The identity holding an attribution entity, with its members —
         confirmed attribution candidates join entities and accounts into one
-        identity (bead data-processing-nw9)."""
+        identity."""
         row = self.connection.execute(
             """SELECT identity_id FROM identity_attribution_entities
                WHERE attribution_entity_id = ?""",

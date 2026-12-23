@@ -1,4 +1,4 @@
-"""Attribution-disagreement projection tests (OpenSpec attribution-disagreement-report).
+"""Attribution-disagreement projection tests.
 
 One row per linked post pair whose artist attributions no confirmed identity
 joins; participants and tag-implied attribution entities both count; a
@@ -292,7 +292,7 @@ def _seed_works(catalog: Path, ids: dict[str, int]) -> tuple[int, int, int]:
 
     Work B (origin post 5002) also represents the aibooru member post via its
     occurrence, so aggregation must merge evidence across member posts while
-    keeping per-entry provenance and platform namespaces (r8b).
+    keeping per-entry provenance and platform namespaces.
     """
     with CatalogDatabase(catalog) as database:
         c = database.connection
@@ -360,7 +360,7 @@ def _seed_works(catalog: Path, ids: dict[str, int]) -> tuple[int, int, int]:
 def test_work_level_pair_resolves_member_post_evidence(tmp_path: Path) -> None:
     """Materialized candidates produce WORK-level relationships; the
     projection resolves each end to member-post attribution with per-entry
-    provenance (source_post_id) and intact platform namespaces (r8b)."""
+    provenance (source_post_id) and intact platform namespaces."""
     catalog = tmp_path / "catalog.sqlite3"
     ids = _seed(catalog)
     work_a, work_b, member_post = _seed_works(catalog, ids)
@@ -459,9 +459,9 @@ def test_unsupported_endpoint_kinds_report_as_exclusions(tmp_path: Path) -> None
 
 
 def test_entity_membership_excludes_the_pair(tmp_path: Path) -> None:
-    """Bead data-processing-3ig: a tag-implied attribution entity on one end
-    sharing a confirmed identity with the other end's participant account
-    (or entity) excludes the pair — membership joins span member types."""
+    """A tag-implied attribution entity on one end sharing a confirmed
+    identity with the other end's participant account (or entity) excludes
+    the pair — membership joins span member types."""
     # Mixed: the repost end's tag-implied entity + the original end's
     # participant account in one identity.
     catalog = tmp_path / "mixed.sqlite3"

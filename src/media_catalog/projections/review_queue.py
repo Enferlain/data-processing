@@ -118,9 +118,9 @@ def build_review_queue(
     propositions.sort(key=_ordering_key)
     artists = _artist_groups(propositions)
 
-    # Flagged counts read flag VALUES (operator follow-up finding 6): a
-    # proposition with every flag false is not flagged, and the old
-    # nonempty-dict truthiness counted every proposition as flagged.
+    # Flagged counts read flag VALUES: a proposition with every flag false is
+    # not flagged, and the old nonempty-dict truthiness counted every
+    # proposition as flagged.
     def _flagged(proposition: dict[str, Any]) -> bool:
         return any(proposition["flags"].values())
 
@@ -133,12 +133,11 @@ def build_review_queue(
             "artists": len(artists),
             "deferred": sum(1 for p in propositions if p["deferred"]),
             "flagged": sum(1 for p in propositions if _flagged(p)),
-            # Lane counts cover ACTIVE review only (operator follow-up
-            # round 3, finding 4): a deferred proposition leaves the
-            # ordinary flow until the deferred view or materially new
-            # evidence (its generation advanced past the deferral) brings
-            # it back, so it must not sit in a lane count the operator
-            # works through.
+            # Lane counts cover ACTIVE review only: a deferred proposition
+            # leaves the ordinary flow until the deferred view or materially
+            # new evidence (its generation advanced past the deferral) brings
+            # it back, so it must not sit in a lane count the operator works
+            # through.
             "by_lane": {
                 lane: sum(1 for p in propositions if p["lane"] == lane and not p["deferred"])
                 for lane in sorted(_LANE_ORDER)
@@ -286,20 +285,18 @@ def _confirmable(target: dict[str, Any]) -> bool:
 def _claim_acquisition(
     connection: sqlite3.Connection, platform: str | None, handle: str | None
 ) -> dict[str, Any] | None:
-    """The x-identity acquisition probe history for a claimed handle
-    (operator follow-up, unresolved-claim diagnosis): whether the claim
-    was ever submitted to the profile lookup, and what the probes found —
-    so the operator never has to discover by hand that an "unresolvable"
-    claim was simply never probed.
+    """The x-identity acquisition probe history for a claimed handle:
+    whether the claim was ever submitted to the profile lookup, and what
+    the probes found — so the operator never has to discover by hand that
+    an "unresolvable" claim was simply never probed.
 
     Reads the remote-sync ledger — the wire history, not a
     reinterpretation: the latest ``fetch_account`` profile probe
     (FxTwitter), and, when that probe returned not-found, the latest
-    ``check_existence`` second-source probe (X's own anonymous oEmbed,
-    bead data-processing-fjf — measured live, 20 of 30 sampled
-    profile-lookup misses were live accounts).  Returns ``None`` for
-    non-X platforms (no acquisition channel exists for them), and a
-    status dict otherwise:
+    ``check_existence`` second-source probe (X's own anonymous oEmbed —
+    measured live, 20 of 30 sampled profile-lookup misses were live
+    accounts).  Returns ``None`` for non-X platforms (no acquisition
+    channel exists for them), and a status dict otherwise:
 
     - ``never_queried``: no probe ever targeted the handle.
     - ``resolved``: the latest profile probe returned a profile.
@@ -363,8 +360,8 @@ def _reference_declarations(
     connection: sqlite3.Connection, reference_id: int
 ) -> list[dict[str, Any]]:
     """Catalog accounts whose retained profile links declare this account
-    reference (reciprocal evidence, bead ``data-processing-ryw``): a
-    link observation with an account subject attached to the reference —
+    reference (reciprocal evidence): a link observation with an account
+    subject attached to the reference —
     e.g. a fetched pixiv profile whose ``twitter_url`` names this x
     handle.  Raw retained facts (account, platform, context, when) for
     the operator's bind/confirm judgment — never a window classification
@@ -459,9 +456,9 @@ def _build_proposition(
         if target_account_id is not None
         else set()
     )
-    # Merge conflict (operator follow-up finding 4): the subject entity and
-    # the target — ENTITY or resolved ACCOUNT — already belong to different
-    # confirmed identities (account membership lives in identity_accounts).
+    # Merge conflict: the subject entity and the target — ENTITY or resolved
+    # ACCOUNT — already belong to different confirmed identities (account
+    # membership lives in identity_accounts).
     merge_conflict = bool(
         subject_identities
         and (
@@ -470,17 +467,16 @@ def _build_proposition(
         )
     )
 
-    # Representative artworks (operator follow-up round 3, circularity):
-    # the dossier's own attribution traversal per side, split by
-    # provenance.  CONFIRMED attribution — artist tag links, accounts of
-    # confirmed candidates, confirmed identity members — is independent
-    # evidence.  INFERRED attribution — accounts resolved from claimed
-    # references through reviewed handle bindings, identity membership NOT
-    # confirmed — is reported separately and never feeds the comparison
-    # metrics.  The proposed target account is excluded from the subject
-    # side entirely: its artwork is the TARGET side of this very
+    # Representative artworks: the dossier's own attribution traversal per
+    # side, split by provenance.  CONFIRMED attribution — artist tag links,
+    # accounts of confirmed candidates, confirmed identity members — is
+    # independent evidence.  INFERRED attribution — accounts resolved from
+    # claimed references through reviewed handle bindings, identity
+    # membership NOT confirmed — is reported separately and never feeds the
+    # comparison metrics.  The proposed target account is excluded from the
+    # subject side entirely: its artwork is the TARGET side of this very
     # proposition, and letting it back would make the proposal its own
-    # evidence (finding 1).
+    # evidence.
     subject_entities = _identity_entities(connection, entity_index, subject_id)
     proposed_account_id = int(target["account_id"]) if target["kind"] == "account" else None
     subject_split = _subject_accounts(
@@ -591,10 +587,9 @@ def _build_proposition(
         "portfolio_overlap": "artist_pair_lineage" in evidence_kinds,
         # Distinct shared WORKS from the work-graph lineage evidence —
         # its own complete per-artist-pair measurement — not the number
-        # of lineage evidence rows (operator follow-up round 3, finding
-        # 3).  Several pairs may claim overlapping works; the strongest
-        # single pair count is the honest aggregate without double
-        # counting.
+        # of lineage evidence rows.  Several pairs may claim overlapping
+        # works; the strongest single pair count is the honest aggregate
+        # without double counting.
         "portfolio_overlap_count": max(
             (
                 int(row.get("distinct_works") or 0)
@@ -682,8 +677,7 @@ def _proposition_evidence(
             if entry["evidence_kind"] == "artist_pair_lineage":
                 # The work-graph lineage measurement carries its own
                 # distinct-work count; surface it so the queue reports
-                # DISTINCT SHARED WORKS, never the count of evidence rows
-                # (operator follow-up round 3, finding 3).
+                # DISTINCT SHARED WORKS, never the count of evidence rows.
                 try:
                     components = json.loads(row["components_json"] or "{}")
                 except (TypeError, ValueError):
@@ -755,9 +749,9 @@ def _target_presentation(
         }
         if corroboration.get("identifier_kind") == "stable_id":
             # The stable native id pins one account; a profile acquisition
-            # may have materialized it already (bead data-processing-ryw):
-            # show the operator WHO the confirm joins — handle, display
-            # name, observation date — instead of a bare number.
+            # may have materialized it already: show the operator WHO the
+            # confirm joins — handle, display name, observation date —
+            # instead of a bare number.
             row = connection.execute(
                 """SELECT a.account_id, s.handle, s.display_name, s.observed_at
                      FROM accounts a
@@ -836,7 +830,7 @@ def _subject_accounts(
     exclude_account_id: int | None = None,
 ) -> dict[str, list[int]]:
     """Accounts attributed to the subject entity, split by attribution
-    provenance (operator follow-up round 3, circularity):
+    provenance:
 
     - ``confirmed``: accounts of CONFIRMED candidates and confirmed
       identity ACCOUNT members (identity_accounts) — independent of any
@@ -974,7 +968,7 @@ def _shared_works(
     scanned attributed-post windows, and a bounded representative sample
     for display.  The sample is never presented as the complete overlap;
     the work-graph lineage evidence carries the pipeline's own complete
-    per-pair measurement (operator follow-up round 3, finding 3).
+    per-pair measurement.
     """
     if not subject_posts or not target_posts:
         return 0, []
@@ -1024,8 +1018,7 @@ def _deferred(connection: sqlite3.Connection, candidates: list[dict[str, Any]]) 
     the row's current generation.  A defer is a revisit-later, never a
     discard — the deferred view keeps the proposition; but once the
     pipeline advances the evidence generation, the deferral is stale and
-    the proposition re-enters ordinary review (operator follow-up round
-    3, finding 4)."""
+    the proposition re-enters ordinary review."""
     for candidate in candidates:
         row = connection.execute(
             """SELECT evidence_generation FROM attribution_candidate_decisions
@@ -1042,13 +1035,13 @@ def _deferred(connection: sqlite3.Connection, candidates: list[dict[str, Any]]) 
 
 
 def _lane(proposition: dict[str, Any]) -> str:
-    """The proposition's review lane (operator follow-up finding 7):
-    confirmable (an immediate reviewed decision can land), needs_binding
-    (a handle an unambiguous account demonstrably holds — the in-review
-    bind unblocks confirmation), conflict (identity merge conflicts,
-    same-platform competition, ambiguous handles), unresolved (a claim on
-    a handle no catalog account was ever observed holding — unresolvable
-    today, kept out of the operator's way until evidence appears)."""
+    """The proposition's review lane: confirmable (an immediate reviewed
+    decision can land), needs_binding (a handle an unambiguous account
+    demonstrably holds — the in-review bind unblocks confirmation),
+    conflict (identity merge conflicts, same-platform competition,
+    ambiguous handles), unresolved (a claim on a handle no catalog account
+    was ever observed holding — unresolvable today, kept out of the
+    operator's way until evidence appears)."""
     flags = proposition["flags"]
     target = proposition["target"]
     if flags["merge_conflict"] or flags["same_platform_competition"] or target.get("ambiguous"):
@@ -1062,12 +1055,12 @@ def _lane(proposition: dict[str, Any]) -> str:
 
 def _flag_competition_and_bridges(propositions: list[dict[str, Any]]) -> None:
     """Flag propositions by what else claims their target, reading actual
-    identity membership (operator follow-up finding 5): claims from members
-    of ONE confirmed identity are the same artist corroborating itself
-    across its own representations — neither conflict nor bridge.  Only
-    claims from artists NOT confirmed to be one identity compete: across
-    platforms that is the reviewable cross-platform bridge (the identity-1
-    pattern), on one platform it is genuine same-platform competition."""
+    identity membership: claims from members of ONE confirmed identity are
+    the same artist corroborating itself across its own representations —
+    neither conflict nor bridge.  Only claims from artists NOT confirmed to
+    be one identity compete: across platforms that is the reviewable
+    cross-platform bridge (the identity-1 pattern), on one platform it is
+    genuine same-platform competition."""
     by_target: dict[tuple, list[dict[str, Any]]] = {}
     for proposition in propositions:
         target = proposition["target"]
@@ -1100,9 +1093,8 @@ def _flag_competition_and_bridges(propositions: list[dict[str, Any]]) -> None:
 
 
 def _annotate_bind_impact(propositions: list[dict[str, Any]]) -> None:
-    """Pre-bind disclosure (operator follow-up round 3, finding 2): a
-    handle binding retargets EVERY pending claim on the reference — the
-    reviewed decision is reference-wide, not proposition-local.  Each
+    """Pre-bind disclosure: a handle binding retargets EVERY pending claim
+    on the reference — the reviewed decision is reference-wide, not proposition-local.  Each
     handle proposition lists the other propositions its bind would
     retarget (subject label and lane), so the operator approves with the
     full impact in view."""
@@ -1169,10 +1161,9 @@ _LANE_ORDER = {"confirmable": 0, "needs_binding": 1, "conflict": 2, "unresolved"
 
 
 def _ordering_key(proposition: dict[str, Any]) -> tuple[int, int, int, int, int, int]:
-    """Actionable first (operator follow-up finding 7): confirmable
-    propositions lead, then bindable ones, then conflicts, then unresolved
-    claims last so unresolvable historical handles never crowd out useful
-    candidates.  Within a lane: independent claim directions, name
+    """Actionable first: confirmable propositions lead, then bindable ones,
+    then conflicts, then unresolved claims last so unresolvable historical
+    handles never crowd out useful candidates.  Within a lane: independent claim directions, name
     agreement, evidence breadth, then score."""
     return (
         _LANE_ORDER[proposition["lane"]],
@@ -1185,9 +1176,9 @@ def _ordering_key(proposition: dict[str, Any]) -> tuple[int, int, int, int, int,
 
 
 def _artist_groups(propositions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Groups keyed on the confirmed identity when the subject is a member
-    (design D2), else the subject entity — in first-appearance order of the
-    ordered proposition list."""
+    """Groups keyed on the confirmed identity when the subject is a member,
+    else the subject entity — in first-appearance order of the ordered
+    proposition list."""
 
     def new_group(
         key: tuple, label: str, identity_ids: list[int], entity_id: int

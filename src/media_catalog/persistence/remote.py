@@ -109,8 +109,7 @@ class RemoteWrites:
                 (import_run_id, record.object_kind, record.native_id, payload_id),
             ).fetchone()
         else:
-            # Anchorless identity is content addressing scoped to the source
-            # (spike F4, Bead data-processing-40x and data-processing-7o0):
+            # Anchorless identity is content addressing scoped to the source:
             # platform, object kind, native id when present, and payload
             # bytes, enforced by the 0019 partial unique indexes.  Identical
             # bytes from the SAME source resolve to one observation shared by

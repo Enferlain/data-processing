@@ -1,10 +1,9 @@
 """Discovery search policy: freshness, deferral, dry-run, runs, inspection.
 
-Stage 1 of the discovery/search roadmap (change add-discovery-search-policy,
-bead data-processing-19p).  These tests pin the operator-visible contracts:
-recheck modes, per-(target, method, evidence) independence, zero-result
-scope retention, deferral instead of fake failures, dry-run planning,
-multi-subject runs under one budget, and durable search-state inspection.
+These tests pin the operator-visible contracts: recheck modes,
+per-(target, method, evidence) independence, zero-result scope retention,
+deferral instead of fake failures, dry-run planning, multi-subject runs
+under one budget, and durable search-state inspection.
 """
 
 from __future__ import annotations

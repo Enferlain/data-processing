@@ -1,4 +1,4 @@
-"""The danbooru artists dump importer (bead data-processing-bsf).
+"""The danbooru artists dump importer.
 
 The identifier-resolution index existed only for e621; danbooru is the
 corpus's dominant matcher.  The dump importer builds the SAME lookup-v1

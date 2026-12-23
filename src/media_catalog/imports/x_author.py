@@ -1,7 +1,7 @@
 """X author objects: the shared field mapping over retained payload shapes.
 
-Three retained payload shapes carry X author data (the audit's a24 finding:
-the live snapshots dropped them, the raws kept them):
+Three retained payload shapes carry X author data (the live snapshots
+dropped them, while the raws kept them):
 
 - x-likes-db account raws store the FxTwitter author object verbatim
   (``raw=author`` in the vendored provider's account normalization).

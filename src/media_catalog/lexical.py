@@ -1,4 +1,4 @@
-"""The artist-name normalization ladder (bead data-processing-vqv).
+"""The artist-name normalization ladder.
 
 Four rungs, each strictly derived from the raw spelling and never
 replacing it:

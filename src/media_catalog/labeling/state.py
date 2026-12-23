@@ -1,4 +1,4 @@
-"""Labeling session state (bead data-processing-cne).
+"""Labeling session state.
 
 Owns the candidate queue, the managed-root match, the review cursor, and
 verdict application (``pair_labels`` upsert plus the append-only

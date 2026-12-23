@@ -1,4 +1,4 @@
-"""Regression tests for zero-copy read-only catalog access (audit Phase 1).
+"""Regression tests for zero-copy read-only catalog access.
 
 Ensures ordinary inspection, planning, and export paths never fall back to
 full-database in-memory deserialization or ``snapshot_connection`` copies,

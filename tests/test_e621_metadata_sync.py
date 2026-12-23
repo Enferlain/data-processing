@@ -1,14 +1,13 @@
 """End-to-end e621 metadata synchronization through the shared remote-sync stack.
 
-These tests cover OpenSpec task 4.1 for change ``add-e621-metadata-adapter``: the
-already-created :class:`E621Adapter` is driven through
-:class:`MetadataSyncService` / :class:`BoundedRemoteExecutor` /
-:class:`NormalizedPageWriter` so an explicit e621 synchronization retains the raw
-response before normalization, persists normalized facts and counters, commits a
-compatible target-scoped ``b<ID>`` continuation/checkpoint atomically, and keeps
-the >=1s provider pacing floor regardless of the service caller.  The adapter is
-exercised with an injected transport so the default suite never contacts e621 or
-any media host and never requests media bytes.
+The :class:`E621Adapter` is driven through :class:`MetadataSyncService` /
+:class:`BoundedRemoteExecutor` / :class:`NormalizedPageWriter` so an
+explicit e621 synchronization retains the raw response before normalization,
+persists normalized facts and counters, commits a compatible target-scoped
+``b<ID>`` continuation/checkpoint atomically, and keeps the >=1s provider
+pacing floor regardless of the service caller.  The adapter is exercised
+with an injected transport so the default suite never contacts e621 or any
+media host and never requests media bytes.
 """
 
 from __future__ import annotations
@@ -118,7 +117,7 @@ def _listing_handler() -> Callable[[httpx.Request], httpx.Response]:
 
 
 # ---------------------------------------------------------------------------
-# Explicit post fetch: raw retention, normalized facts, and counters (task 4.1)
+# Explicit post fetch: raw retention, normalized facts, and counters
 # ---------------------------------------------------------------------------
 
 
@@ -193,9 +192,9 @@ def test_sync_fetch_post_retains_raw_then_persists_normalized_facts(
 
 
 def test_sync_persists_description_duration_and_alternates(tmp_path: Path) -> None:
-    # OpenSpec extend-e621-post-content-facts: description content lands in
-    # posts.text_content, the seconds float lands as duration_ms on the
-    # occurrence, and sample alternates enrich variants_json.
+    # Description content lands in posts.text_content, the seconds float lands
+    # as duration_ms on the occurrence, and sample alternates enrich
+    # variants_json.
     bodies = {"5001": _body("normal_post"), "5004": _body("video_post")}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -432,7 +431,7 @@ def test_sync_metadata_never_requests_returned_media_hosts(
 
 
 # ---------------------------------------------------------------------------
-# Bounded listing: atomic page+checkpoint commit and compatible resume (task 4.1)
+# Bounded listing: atomic page+checkpoint commit and compatible resume
 # ---------------------------------------------------------------------------
 
 

@@ -1,4 +1,4 @@
-"""HTML rendering for the labeling UI (bead data-processing-cne).
+"""HTML rendering for the labeling UI.
 
 The pair page template, per-post media view rendering, and the queue-empty
 page. Pure string generation: no database or filesystem access.

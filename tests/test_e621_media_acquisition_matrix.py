@@ -1,4 +1,4 @@
-"""Focused OpenSpec 7.3 matrix for explicit e621 media acquisition.
+"""Focused matrix for explicit e621 media acquisition.
 
 All transfers use real catalog/storage services with injected ``httpx`` transports.  The
 returned e621 URLs are never contacted by metadata synchronization or library expansion until

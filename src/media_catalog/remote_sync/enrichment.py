@@ -1,4 +1,4 @@
-"""Opt-in post-text enrichment: artist commentary and overlay notes (Bead data-processing-vus).
+"""Opt-in post-text enrichment: artist commentary and overlay notes.
 
 Never part of default sync: an operator enriches one already-retained post
 at a time.  The run contract is the pool-fetch shape -- the run row commits
@@ -346,8 +346,8 @@ def _parse_document(payload: bytes) -> list[Any] | None:
 def _parse_xml_notes(payload: bytes) -> list[dict[str, Any]] | None:
     """Gelbooru dapi serves the note index as XML regardless of json=1.
 
-    Verified by credentialed live capture 2026-10-28 (Bead data-processing-r4y,
-    fixture gelbooru_notes_15172350.xml).  Attributes are typed strictly and
+    Verified by credentialed live capture 2026-10-28 (fixture
+    gelbooru_notes_15172350.xml).  Attributes are typed strictly and
     any violation rejects the whole document, matching the JSON paths.
     """
 

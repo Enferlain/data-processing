@@ -149,10 +149,10 @@ def test_listing_uses_opaque_keyset_continuation_and_validates_its_version() -> 
 
 
 def test_artist_fetch_selects_fields_the_default_response_omits() -> None:
-    """Review round 3 (bead data-processing-gcz): the current danbooru API
-    omits ``urls`` from the default artist response, so an unparameterized
-    fetch parses every artist as "artist URLs are malformed".  The artist
-    fetch must select its fields explicitly, including ``urls``."""
+    """The current danbooru API omits ``urls`` from the default artist
+    response, so an unparameterized fetch parses every artist as "artist
+    URLs are malformed".  The artist fetch must select its fields
+    explicitly, including ``urls``."""
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -316,11 +316,10 @@ def test_malformed_engagement_and_asset_fields_fail_closed(field: str, value: ob
 
 
 def test_danbooru_post_and_artist_facts_persist_idempotently(tmp_path: Path) -> None:
-    # OpenSpec extend-danbooru-post-artist-facts: engagement facts land as post
-    # metadata observations, status flags as flag observations, media-asset
-    # dimensions enrich the occurrence variants, and artist group/ban state
-    # persists on the attribution snapshot -- and unchanged re-observation does
-    # not duplicate rows.
+    # Engagement facts land as post metadata observations, status flags as flag
+    # observations, media-asset dimensions enrich the occurrence variants, and
+    # artist group/ban state persists on the attribution snapshot -- and
+    # unchanged re-observation does not duplicate rows.
     post_case = _case("danbooru.json", "post_with_attribution")
     post_body = json.loads(post_case.response.payload)
     artist_case = _case("danbooru.json", "artist_record")

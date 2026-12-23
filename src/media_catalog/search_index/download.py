@@ -1,4 +1,4 @@
-"""Explicit provider-artifact download for index imports (bead an1).
+"""Explicit provider-artifact download for index imports.
 
 `catalog index import --download` fetches the e621 daily DB export itself:
 one request to the public listing endpoint, one streamed artifact download,

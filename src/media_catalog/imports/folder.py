@@ -6,8 +6,8 @@ idempotent bare-file seeds under one batch session.  No posts, no platform
 identities, no catalog facts: the seeds are discovery subjects like any other
 bare file, so existing offline index lookups, cross-check, and labeling treat
 them uniformly.  Grabber ``<image>.txt`` sidecars are parsed and retained as
-operator-supplied declared evidence on their file seed (bead
-``data-processing-h6d``); sidecars without a media twin are counted only.
+operator-supplied declared evidence on their file seed; sidecars without a
+media twin are counted only.
 """
 
 from __future__ import annotations

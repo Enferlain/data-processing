@@ -352,7 +352,7 @@ class CandidateLookupService:
 
     def _retain_response(self, run_id: int, attempt: int, response: ResponseEnvelope) -> int:
         # Anchorless retention is content addressing scoped to this adapter's
-        # source (Bead data-processing-7o0): a retry returning byte-identical
+        # source: a retry returning byte-identical
         # bytes resolves to the SAME observation, shared with the earlier
         # request.  Sharing is intended -- each request below keeps its own
         # outcome, status, and timestamps; the observation is the payload

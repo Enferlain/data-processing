@@ -119,8 +119,8 @@ def test_plan_is_read_only_redacted_and_bounded(tmp_path: Path) -> None:
 
 
 def test_unsupported_strategy_is_excluded_through_neutral_context(tmp_path: Path) -> None:
-    # OpenSpec task 5.1: unsupported-strategy exclusions now consult the neutral
-    # planning context's capabilities rather than a provider-specific instance.
+    # Unsupported-strategy exclusions consult the neutral planning context's
+    # capabilities rather than a provider-specific instance.
     # AIBooru does not support artist_text, so it is excluded without a request.
     path = tmp_path / "catalog.sqlite3"
     with CatalogDatabase(path) as database, database.transaction():

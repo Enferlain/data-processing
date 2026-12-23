@@ -1,6 +1,6 @@
 """Recover X account identity observations from retained raw payloads.
 
-The artist-identity audit (a24) measured the live catalog's X account
+The artist-identity audit measured the live catalog's X account
 snapshots at zero handles: the x-likes importer read only the legacy
 database's optional structured columns (empty in the live database), while
 the author objects survive in the retained raws.  This backfill walks the
@@ -8,7 +8,7 @@ retained X raws in observation order and recovers each author's profile
 states into ``account_snapshots`` as temporal observations at each payload's
 original observation time.
 
-Semantics (change ``backfill-x-handle-history``, design D1/D2):
+Semantics:
 
 - the numeric author id is the account's only stable anchor; handle and
   profile URLs are mutable labels recorded as observed;

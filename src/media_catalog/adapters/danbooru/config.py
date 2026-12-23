@@ -122,8 +122,8 @@ AIBOORU = DanbooruInstance(
 )
 
 
-# Operator-provided personal Danbooru-software booru (bead
-# data-processing-9ds): ~185 posts of rehosted X/Discord content with
+# Operator-provided personal Danbooru-software booru: ~185 posts of rehosted
+# X/Discord content with
 # artist tags; a discovery source, never danbooru failover.  The artists
 # endpoint returns zero entries, so artist strategies and attribution
 # enumeration stay unregistered until that changes.  Anonymous requests

@@ -1,4 +1,4 @@
-"""Export projection contract tests (OpenSpec add-export-projections).
+"""Export projection contract tests.
 
 Projections are bounded, reproducible, and auditable: a complete manifest
 recipe with deterministic digests, privacy-safe output, offline read-only

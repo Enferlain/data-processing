@@ -1,5 +1,4 @@
-"""Operator labels: free-form local facts on catalog subjects (bead
-``data-processing-j7l``, change ``add-operator-labels``).
+"""Operator labels: free-form local facts on catalog subjects.
 
 Labels are operator-invented names ("ai-generated", "needs-review", a batch
 name) that double as groupings.  They are never provider tags: applications are

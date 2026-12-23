@@ -153,7 +153,6 @@ def test_e621_service_persists_post_and_alias_evidence_with_raw_provenance(
         alias_result = service.execute(alias_plan)[0]
         # two bounded pages: the alias page resolves the tag alias, the
         # artist-record continuation retains the provider's artist record
-        # (r8b)
         assert alias_result.status == "complete"
         assert alias_result.result_count == 2
 
@@ -190,8 +189,8 @@ def test_e621_service_persists_post_and_alias_evidence_with_raw_provenance(
         assert [row["result_kind"] for row in alias_rows] == ["weak_lead", "weak_lead"]
         assert all(row["account_candidate_id"] is None for row in alias_rows)
         # the record page's result is a weak lead too: name-retrieved record
-        # URLs never promote into account-identity candidates (r8b
-        # weak-retrieval guarantee)
+        # URLs never promote into account-identity candidates (weak-retrieval
+        # guarantee)
         assert (
             database.connection.execute("SELECT COUNT(*) FROM account_match_candidates").fetchone()[
                 0

@@ -66,9 +66,9 @@ _CAPABILITIES = {
         DANBOORU_ADAPTER_VERSION,
         AIBOORU.schema_version,
     ),
-    # e621 attribution enumeration resolves a single stable retained artist tag
-    # (task 6.1).  The exact canonical artist tag is rendered privately by the
-    # service; no count probe is declared (retained-count estimation is task 6.2).
+    # e621 attribution enumeration resolves a single stable retained artist tag.
+    # The exact canonical artist tag is rendered privately by the service; no
+    # count probe is declared.
     (E621_PROVIDER_KEY, ExpansionTargetKind.ATTRIBUTION): ExpansionCapability(
         "e621-attribution-posts",
         CAPABILITY_VERSION,
@@ -270,7 +270,7 @@ def _linked_e621_tag_provider_id(connection: sqlite3.Connection, attribution_ent
     linked to the entity: a plain-numeric e621 artist record resolves
     through its retained canonical tag link (attribution_tag_links, any
     basis).  Zero links, several distinct tags, or a linked tag without a
-    provider id fail closed (operator review finding 4b)."""
+    provider id fail closed."""
     rows = connection.execute(
         """SELECT DISTINCT tag.provider_tag_id
              FROM attribution_tag_links atl
@@ -305,10 +305,10 @@ def _e621_attribution_target(
         if not provider_attribution_id.isdecimal():
             raise
         # A plain-numeric artist record (a promoted lead or an early fetch)
-        # resolves through its retained canonical tag link (operator
-        # review finding 4b); zero or ambiguous links fail closed.  The
-        # resolved enumeration identity is the TAG, so estimates and the
-        # render path see the same stable tag:<ID> form as direct targets.
+        # resolves through its retained canonical tag link; zero or
+        # ambiguous links fail closed.  The resolved enumeration identity
+        # is the TAG, so estimates and the render path see the same stable
+        # tag:<ID> form as direct targets.
         tag_provider_id = _linked_e621_tag_provider_id(
             connection, int(row["attribution_entity_id"])
         )
@@ -588,8 +588,8 @@ def _identity_account_members(
     candidate, else the CONNECTING attribution candidate/decision — a
     confirmed candidate whose target is this account and whose subject
     entity belongs to the same identity (memberships created by attribution
-    confirmations carry NULL account provenance; operator review round 2,
-    finding 3 — an unrelated identity decision is never cited)."""
+    confirmations carry NULL account provenance; an unrelated identity
+    decision is never cited)."""
     if not identity_ids:
         return []
     placeholders = ",".join("?" * len(identity_ids))
@@ -738,7 +738,7 @@ def _candidate_choices(
         for row in _identity_entity_members(connection, identity_ids):
             # "Everything confirmed to be artist X" spans accounts AND
             # attribution entities: confirmed entity members are expansion
-            # targets under the same CONFIRMED authority (bead 3ig).
+            # targets under the same CONFIRMED authority.
             reference = _entity_member_reference(row)
             try:
                 target = _attribution_target(connection, int(row["attribution_entity_id"]))
@@ -760,9 +760,8 @@ def _candidate_choices(
             )
     elif seed_kind == "attribution":
         # An entity seed anchors the same "everything confirmed to be
-        # artist X" composition (operator review finding 4a): the seed
-        # resolves as an explicit target and its confirmed identity's
-        # members enumerate under CONFIRMED authority.
+        # artist X" composition: the seed resolves as an explicit target and
+        # its confirmed identity's members enumerate under CONFIRMED authority.
         try:
             choices.append(
                 _choice(
@@ -902,10 +901,10 @@ def _candidate_choices(
                 )
             )
 
-        # Resolved artist membership (operator review finding 4d): a
-        # participant account's confirmed identity's attribution-entity
-        # members join the expansion candidates — the artist resolved
-        # through identity membership, not only through observed references.
+        # Resolved artist membership: a participant account's confirmed
+        # identity's attribution-entity members join the expansion candidates —
+        # the artist resolved through identity membership, not only through
+        # observed references.
         seen_membership_entities: set[int] = set()
         for participant in connection.execute(
             """SELECT DISTINCT account_id FROM post_participants
@@ -935,8 +934,7 @@ def _candidate_choices(
                     )
                 )
 
-        # Tag-implied attribution (operator review round 2, finding 4): the
-        # post's artist tags resolve through retained tag links to
+        # Tag-implied attribution: the post's artist tags resolve through retained tag links to
         # attribution entities — the entity surfaces as an observed
         # attribution, and its confirmed identity's members join the
         # candidates, like the participant path above.

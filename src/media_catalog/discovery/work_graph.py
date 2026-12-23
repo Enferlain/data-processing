@@ -1,5 +1,5 @@
 """Offline work-graph pass: shared-work portfolio overlap as artist-identity
-evidence (jmo, corrected in review round 3).
+evidence.
 
 One pass over the catalog's retained work-identity facts:
 
@@ -12,20 +12,20 @@ One pass over the catalog's retained work-identity facts:
 - **Candidates**: a lineage whose sides resolve to retained attribution
   entities creates or corroborates ``same_identity`` attribution candidates
   through the existing candidate/evidence/review contracts — convergence is
-  on the identity PROPOSITION, never the detector (review round 3, finding
-  1).  ``artist_pair_lineage`` evidence names the distinct-work count and
-  both raw tag spellings, rung-independent.  Resolution ambiguity blocks
-  creation, never corroboration; nothing auto-confirms.
+  on the identity PROPOSITION, never the detector.  ``artist_pair_lineage``
+  evidence names the distinct-work count and both raw tag spellings,
+  rung-independent.  Resolution ambiguity blocks creation, never
+  corroboration; nothing auto-confirms.
 - **Scoping**: side resolution uses two recorded channels — retained tag
   links, and name agreement with entities of the SAME platform as the
-  side's tag (finding 2: cross-provider name agreement restates the lexical
-  signal and never resolves a side).
+  side's tag (cross-provider name agreement restates the lexical signal and
+  never resolves a side).
 - **Queue**: name-disagreement lineages that resolve to no entities surface
   in the report as the alias-evidence queue — the complete eligible total
   with bounded shown examples, never a truncated count posing as one.
 - **Measurement**: components, lineages, resolution outcomes, channels, and
   examples accompany every run regardless of creation budgets: limits gate
-  creation only, never measurement (finding 4).
+  creation only, never measurement.
 
 Artist identity and work identity stay separate decisions: the pass reads
 work-identity facts without writing any, and artist verdicts record only

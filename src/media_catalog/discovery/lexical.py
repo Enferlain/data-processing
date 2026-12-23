@@ -1,4 +1,4 @@
-"""Offline lexical retrieval over the catalog's artist identifiers (vqv).
+"""Offline lexical retrieval over the catalog's artist identifiers.
 
 One pass, three outputs, existing contracts only:
 
@@ -94,9 +94,8 @@ class PoolItem:
     def entity_id(self) -> int | None:
         """The retained entity this identifier stands for, if any —
         entity names stand for their entity; a linked tag stands for
-        EVERY entity its tag links resolve to (the vnq bridge); a tag
-        linked to several entities stands for all of them, never an
-        arbitrarily picked one (review round 3, finding 6a)."""
+        EVERY entity its tag links resolve to; a tag linked to several
+        entities stands for all of them, never an arbitrarily picked one."""
         if self.kind == "entity_name":
             return self.source_id
         if self.kind == "tag":
@@ -250,13 +249,12 @@ class LexicalPass:
                     if row["is_primary"]:
                         if entry["primary"] is None:
                             entry["primary"] = name
-                        # The artist RECORD's status — never the alias row's
-                        # (review round 3, finding 6c): an inactive artist
-                        # matched through an alias keeps its status.
+                        # The artist RECORD's status — never the alias row's:
+                        # an inactive artist matched through an alias keeps
+                        # its status.
                         entry["record_is_active"] = int(row["is_active"])
                     # Every matching pool item at the matched rung is a
-                    # supporting match — bucket[0] discarded the rest
-                    # (finding 3).
+                    # supporting match — bucket[0] discarded the rest.
                     for item in bucket:
                         entry["hit_items"].append((item, matched_rung, name, name_kind))
                 for artist_id, entry in hits.items():
@@ -484,9 +482,8 @@ class LexicalPass:
         with EVERY distinct supporting match recorded as an origin row:
         the originating pool identifier's kind and stable reference, its
         raw spelling, the matched index name, the matched rung, and
-        primary-vs-alias (review round 3, finding 3).  The artist-page URL
-        is composed from the index hit, never observed: recorded as
-        generated."""
+        primary-vs-alias.  The artist-page URL is composed from the index
+        hit, never observed: recorded as generated."""
         # Refresh-repeatable idempotence: one live lead row per
         # (provider, artist, snapshot revision).  Re-running the pass adds
         # missing origins, never a duplicate lead.
@@ -546,12 +543,11 @@ class LexicalPass:
         report: dict[str, Any],
     ) -> str | None:
         """Candidates from lexical agreement: a retained entity's name vs
-        another entity (direct pair, bead eiw) or an account identifier —
-        through the existing candidate and evidence contracts, weak and
-        pending, never confirmed.  A tag linked to several entities stands
-        for all of them (finding 6a); the candidate budget gates CREATION
-        only — measurement counts the full population either way
-        (finding 4)."""
+        another entity (direct pair) or an account identifier — through the
+        existing candidate and evidence contracts, weak and pending, never
+        confirmed.  A tag linked to several entities stands for all of them;
+        the candidate budget gates CREATION only — measurement counts the
+        full population either way."""
         inserted = {"entity_entity": 0, "entity_account": 0}
         existing = {"entity_entity": 0, "entity_account": 0}
         too_ambiguous = 0
@@ -650,11 +646,11 @@ class LexicalPass:
         target: PoolItem,
         rung: str,
     ) -> str:
-        """Converge on the identity PROPOSITION, never the detector (review
-        round 3, finding 1): an existing ``same_identity`` candidate for
-        this proposition — either orientation for pairs — receives the
-        lexical evidence; only a proposition with no candidate creates a
-        row, under the canonical proposition key.  The evidence digest
+        """Converge on the identity PROPOSITION, never the detector: an
+        existing ``same_identity`` candidate for this proposition — either
+        orientation for pairs — receives the lexical evidence; only a
+        proposition with no candidate creates a row, under the canonical
+        proposition key.  The evidence digest
         keys on the candidate's own key, so attaching to an existing row
         keeps its digest history stable — no duplicate evidence lands
         through convergence."""

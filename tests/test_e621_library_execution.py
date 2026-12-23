@@ -1,4 +1,4 @@
-"""Task 6.3: e621 artist-library expansion execution and resume contracts."""
+"""e621 artist-library expansion execution and resume contracts."""
 
 from __future__ import annotations
 
