@@ -59,6 +59,9 @@ _COVERAGE_SOURCES = [
     "discovery_artist_leads",
     "discovery_lead_promotions",
     "discovery_search_attempts",
+    "location_checks",
+    "post_revisions",
+    "media_occurrence_revisions",
 ]
 
 
@@ -1234,10 +1237,74 @@ def _coverage_section(
     }
     unprobed_accounts = [aid for aid in account_ids if aid not in attempted_accounts]
     unretained_entities = [eid for eid in entity_ids if eid not in promoted_entities]
+    # Drive from the small TEMP tables with CROSS JOIN so SQLite uses indexes
+    # instead of scanning location_checks / *_revisions at live catalog scale.
+    total_loc_checks = int(
+        connection.execute(
+            """SELECT COUNT(*) FROM _dossier_occurrences do
+               CROSS JOIN location_checks lc ON lc.media_occurrence_id = do.media_occurrence_id"""
+        ).fetchone()[0]
+    )
+    latest_pickup = connection.execute(
+        """WITH ranked AS (
+               SELECT lc.status,
+                      ROW_NUMBER() OVER (
+                          PARTITION BY lc.media_occurrence_id, lc.locator
+                          ORDER BY lc.checked_at DESC, lc.location_check_id DESC
+                      ) AS rn
+                 FROM _dossier_occurrences do
+                 CROSS JOIN location_checks lc
+                   ON lc.media_occurrence_id = do.media_occurrence_id
+                WHERE lc.location_kind = 'local_pickup'
+           )
+           SELECT SUM(CASE WHEN status = 'present' THEN 1 ELSE 0 END) AS local_present,
+                  SUM(CASE WHEN status = 'missing' THEN 1 ELSE 0 END) AS local_missing,
+                  SUM(CASE WHEN status = 'hash_mismatch' THEN 1 ELSE 0 END) AS local_mismatch
+             FROM ranked
+            WHERE rn = 1"""
+    ).fetchone()
+    post_rev_count = int(
+        connection.execute(
+            """SELECT COUNT(*) FROM _dossier_posts dp
+               CROSS JOIN post_revisions pr ON pr.post_id = dp.post_id"""
+        ).fetchone()[0]
+    )
+    occ_rev_count = int(
+        connection.execute(
+            """SELECT COUNT(*) FROM _dossier_occurrences do
+               CROSS JOIN media_occurrence_revisions mor
+                 ON mor.media_occurrence_id = do.media_occurrence_id"""
+        ).fetchone()[0]
+    )
+    hash_changed_occs = int(
+        connection.execute(
+            """SELECT COUNT(*) FROM (
+                   SELECT mor.media_occurrence_id
+                     FROM _dossier_occurrences do
+                     CROSS JOIN media_occurrence_revisions mor
+                       ON mor.media_occurrence_id = do.media_occurrence_id
+                    WHERE mor.declared_md5 IS NOT NULL OR mor.declared_sha256 IS NOT NULL
+                    GROUP BY mor.media_occurrence_id
+                   HAVING COUNT(DISTINCT CASE WHEN mor.declared_md5 IS NOT NULL
+                                              THEN LOWER(mor.declared_md5) END) > 1
+                       OR COUNT(DISTINCT CASE WHEN mor.declared_sha256 IS NOT NULL
+                                              THEN LOWER(mor.declared_sha256) END) > 1
+               )"""
+        ).fetchone()[0]
+    )
     return {
         "artist_leads": _bounded(leads, limit),
         "search_attempts": _bounded(attempts, limit),
         "unprobed_accounts": _bounded(unprobed_accounts, limit),
         "unretained_entities": _bounded(unretained_entities, limit),
+        "locations_and_revisions": {
+            "location_checks": total_loc_checks,
+            "local_pickup_present": int(latest_pickup["local_present"] or 0),
+            "local_pickup_missing": int(latest_pickup["local_missing"] or 0),
+            "local_pickup_hash_mismatch": int(latest_pickup["local_mismatch"] or 0),
+            "post_revisions": post_rev_count,
+            "media_occurrence_revisions": occ_rev_count,
+            "declared_hash_changed_occurrences": hash_changed_occs,
+        },
         "sources": _COVERAGE_SOURCES,
     }

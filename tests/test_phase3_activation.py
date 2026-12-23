@@ -197,14 +197,42 @@ def test_r10_account_resolution_and_identity_split_undo(
                 (xp, NOW, NOW),
             ).lastrowid
         )
+        run_id = int(
+            conn.execute(
+                """INSERT INTO discovery_runs (
+                       extractor_version, canonicalizer_version, recognizer_version,
+                       scoring_version, started_at, status
+                   ) VALUES ('e1', 'c1', 'r1', 's1', ?, 'complete')""",
+                (NOW,),
+            ).lastrowid
+        )
+        link_id = int(
+            conn.execute(
+                """INSERT INTO external_links (
+                       canonical_url, canonicalization_version, resolution_state
+                   ) VALUES ('https://x.com/artist2', 'c1', 'recognized')"""
+            ).lastrowid
+        )
+        lo_id = int(
+            conn.execute(
+                """INSERT INTO link_observations (
+                       external_link_id, discovery_run_id, subject_kind, subject_account_id,
+                       source_context, original_url, observed_at, extractor_version,
+                       occurrence_digest
+                   ) VALUES (?, ?, 'account', ?, 'account.website',
+                             'https://x.com/artist2', ?, 'e1', ?)""",
+                (link_id, run_id, a1, NOW, "2" * 64),
+            ).lastrowid
+        )
         ev_id = int(
             conn.execute(
                 """INSERT INTO match_evidence (
                        evidence_digest, evidence_kind, stance, direction, strength,
-                       detector, detector_version, explanation, components_json, observed_at
+                       detector, detector_version, link_observation_id,
+                       explanation, components_json, observed_at
                    ) VALUES (?, 'official_link', 'supports', 'subject_to_target', 'strong',
-                             'link-discovery', 'v1', 'official', '{}', ?)""",
-                ("d" * 64, NOW),
+                             'link-discovery', 'v1', ?, 'official', '{}', ?)""",
+                ("d" * 64, lo_id, NOW),
             ).lastrowid
         )
         cand_id = int(

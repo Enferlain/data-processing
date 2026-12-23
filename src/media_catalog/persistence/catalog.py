@@ -5,7 +5,14 @@ import json
 from dataclasses import asdict
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.persistence.support import WriteResult, caller_connection, platform_id
+from media_catalog.persistence.support import (
+    WriteResult,
+    caller_connection,
+    platform_id,
+    stable_digest,
+    strip_volatile_url_params,
+    strip_volatile_variants_json,
+)
 from media_catalog.records import (
     AccountRecord,
     AssetRecord,
@@ -189,6 +196,119 @@ class CatalogWrites:
                 "SELECT post_id FROM posts WHERE platform_id = ? AND native_post_id = ?",
                 (record_platform_id, record.native_id),
             ).fetchone()[0]
+        )
+        # Note: PostRecord currently treats ``None`` as omitted/preserve
+        # existing (COALESCE); explicit field-clearing requires a future
+        # sentinel/mask outside the pinned ``records`` dataclass surface.
+        # For recency-ordered updates, coalesce ``None`` against ``prior`` so
+        # partial updates do not generate spurious NULL-field revisions.
+        coalesce_post = prior is not None and record.observed_at >= prior["last_seen_at"]
+        rev_canonical_url = strip_volatile_url_params(
+            (record.canonical_url or prior["canonical_url"])
+            if coalesce_post and prior is not None
+            else record.canonical_url,
+            platform=record.platform,
+        )
+        rev_text = (
+            (record.text if record.text is not None else prior["text_content"])
+            if coalesce_post and prior is not None
+            else record.text
+        )
+        rev_language = (
+            (record.language if record.language is not None else prior["language"])
+            if coalesce_post and prior is not None
+            else record.language
+        )
+        rev_created_at = (
+            prior["created_at"]
+            if prior is not None and prior["created_at"] is not None
+            else record.created_at
+        )
+        rev_updated_at = (
+            (record.updated_at if record.updated_at is not None else prior["updated_at"])
+            if coalesce_post and prior is not None
+            else record.updated_at
+        )
+        rev_rating = (
+            (record.rating if record.rating is not None else prior["rating"])
+            if coalesce_post and prior is not None
+            else record.rating
+        )
+        rev_status = (
+            (record.status if record.status is not None else prior["status"])
+            if coalesce_post and prior is not None
+            else record.status
+        )
+        rev_title = (
+            (record.title if record.title is not None else prior["title"])
+            if coalesce_post and prior is not None
+            else record.title
+        )
+        rev_post_type = (
+            (
+                record.provider_post_type
+                if record.provider_post_type is not None
+                else prior["provider_post_type"]
+            )
+            if coalesce_post and prior is not None
+            else record.provider_post_type
+        )
+        post_rev_digest = stable_digest(
+            "post",
+            rev_canonical_url,
+            rev_text,
+            rev_language,
+            rev_created_at,
+            rev_updated_at,
+            rev_rating,
+            record.availability,
+            rev_status,
+            rev_title,
+            rev_post_type,
+        )
+        post_rev_cur = self.connection.execute(
+            """INSERT INTO post_revisions (
+                   post_id, canonical_url, text_content, language, created_at, updated_at,
+                   rating, availability, status, title, provider_post_type,
+                   observed_at, raw_observation_id, revision_digest
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(post_id, revision_digest) DO NOTHING""",
+            (
+                post_id,
+                rev_canonical_url,
+                rev_text,
+                rev_language,
+                rev_created_at,
+                rev_updated_at,
+                rev_rating,
+                record.availability,
+                rev_status,
+                rev_title,
+                rev_post_type,
+                record.observed_at,
+                raw_observation_id,
+                post_rev_digest,
+            ),
+        )
+        if post_rev_cur.rowcount == 1 and post_rev_cur.lastrowid is not None:
+            post_revision_id = int(post_rev_cur.lastrowid)
+        else:
+            post_revision_id = int(
+                self.connection.execute(
+                    """SELECT post_revision_id FROM post_revisions
+                       WHERE post_id = ? AND revision_digest = ?""",
+                    (post_id, post_rev_digest),
+                ).fetchone()[0]
+            )
+        post_obs_digest = stable_digest(
+            "post_obs", post_revision_id, record.observed_at, raw_observation_id
+        )
+        self.connection.execute(
+            """INSERT INTO post_revision_observations (
+                   post_id, post_revision_id, observed_at, raw_observation_id, event_digest
+               ) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(post_id, event_digest) DO NOTHING""",
+            (post_id, post_revision_id, record.observed_at, raw_observation_id, post_obs_digest),
         )
         if prior is None:
             return WriteResult(post_id, "inserted")
@@ -406,6 +526,157 @@ class CatalogWrites:
                    WHERE post_id = ? AND source_key = ?""",
                 (post_id, record.source_key),
             ).fetchone()[0]
+        )
+        coalesce_media = prior is not None and record.observed_at >= prior["observed_at"]
+        raw_remote = (
+            (record.remote_url or prior["remote_url"])
+            if coalesce_media and prior is not None
+            else record.remote_url
+        )
+        raw_preview = (
+            (record.preview_url or prior["preview_url"])
+            if coalesce_media and prior is not None
+            else record.preview_url
+        )
+        raw_variants = (
+            (record.variants_json or prior["variants_json"])
+            if coalesce_media and prior is not None
+            else record.variants_json
+        )
+        norm_remote_url = strip_volatile_url_params(raw_remote)
+        norm_preview_url = strip_volatile_url_params(raw_preview)
+        norm_variants_json = strip_volatile_variants_json(raw_variants)
+        rev_role = (
+            (record.role if record.role is not None else prior["role"])
+            if coalesce_media and prior is not None
+            else record.role
+        )
+        rev_mime = (
+            (record.mime_type if record.mime_type is not None else prior["mime_type"])
+            if coalesce_media and prior is not None
+            else record.mime_type
+        )
+        rev_width = (
+            (record.width if record.width is not None else prior["width"])
+            if coalesce_media and prior is not None
+            else record.width
+        )
+        rev_height = (
+            (record.height if record.height is not None else prior["height"])
+            if coalesce_media and prior is not None
+            else record.height
+        )
+        rev_duration = (
+            (record.duration_ms if record.duration_ms is not None else prior["duration_ms"])
+            if coalesce_media and prior is not None
+            else record.duration_ms
+        )
+        rev_alt = (
+            (record.alt_text if record.alt_text is not None else prior["alt_text"])
+            if coalesce_media and prior is not None
+            else record.alt_text
+        )
+        rev_size = (
+            (
+                record.declared_file_size
+                if record.declared_file_size is not None
+                else prior["declared_file_size"]
+            )
+            if coalesce_media and prior is not None
+            else record.declared_file_size
+        )
+        rev_md5 = (
+            record.declared_md5.lower()
+            if record.declared_md5 is not None
+            else (
+                str(prior["declared_md5"]).lower()
+                if coalesce_media and prior is not None and prior["declared_md5"] is not None
+                else None
+            )
+        )
+        rev_sha256 = (
+            record.declared_sha256.lower()
+            if record.declared_sha256 is not None
+            else (
+                str(prior["declared_sha256"]).lower()
+                if coalesce_media and prior is not None and prior["declared_sha256"] is not None
+                else None
+            )
+        )
+        media_rev_digest = stable_digest(
+            "media_occurrence",
+            record.index,
+            record.media_type,
+            rev_role,
+            norm_remote_url,
+            norm_preview_url,
+            rev_mime,
+            rev_width,
+            rev_height,
+            rev_duration,
+            norm_variants_json,
+            rev_alt,
+            record.availability,
+            rev_md5,
+            rev_sha256,
+            rev_size,
+        )
+        media_rev_cur = self.connection.execute(
+            """INSERT INTO media_occurrence_revisions (
+                   media_occurrence_id, media_index, media_type, role, remote_url, preview_url,
+                   mime_type, width, height, duration_ms, variants_json, alt_text, availability,
+                   declared_md5, declared_sha256, declared_file_size,
+                   observed_at, raw_observation_id, revision_digest
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(media_occurrence_id, revision_digest) DO NOTHING""",
+            (
+                occurrence_id,
+                record.index,
+                record.media_type,
+                rev_role,
+                norm_remote_url,
+                norm_preview_url,
+                rev_mime,
+                rev_width,
+                rev_height,
+                rev_duration,
+                norm_variants_json,
+                rev_alt,
+                record.availability,
+                rev_md5,
+                rev_sha256,
+                rev_size,
+                record.observed_at,
+                raw_observation_id,
+                media_rev_digest,
+            ),
+        )
+        if media_rev_cur.rowcount == 1 and media_rev_cur.lastrowid is not None:
+            media_revision_id = int(media_rev_cur.lastrowid)
+        else:
+            media_revision_id = int(
+                self.connection.execute(
+                    """SELECT media_occurrence_revision_id FROM media_occurrence_revisions
+                       WHERE media_occurrence_id = ? AND revision_digest = ?""",
+                    (occurrence_id, media_rev_digest),
+                ).fetchone()[0]
+            )
+        media_obs_digest = stable_digest(
+            "media_obs", media_revision_id, record.observed_at, raw_observation_id
+        )
+        self.connection.execute(
+            """INSERT INTO media_occurrence_revision_observations (
+                   media_occurrence_id, media_occurrence_revision_id,
+                   observed_at, raw_observation_id, event_digest
+               ) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(media_occurrence_id, event_digest) DO NOTHING""",
+            (
+                occurrence_id,
+                media_revision_id,
+                record.observed_at,
+                raw_observation_id,
+                media_obs_digest,
+            ),
         )
         if prior is None:
             self._ensure_work_anchor(post_id, occurrence_id, record.observed_at)

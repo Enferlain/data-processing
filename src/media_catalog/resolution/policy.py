@@ -195,6 +195,13 @@ def evaluate_r10_account(connection: sqlite3.Connection, candidate_id: int) -> R
         )
     subject_id = int(row["subject_account_id"])
     target_id = int(row["target_account_id"])
+    if subject_id == target_id:
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK,
+            candidate_id,
+            False,
+            "self-link cannot confirm identity",
+        )
 
     # Check prior rejections on this candidate, the reversed pair, and across
     # either account's current identity peer set.
@@ -272,22 +279,60 @@ def evaluate_r10_account(connection: sqlite3.Connection, candidate_id: int) -> R
             "contradicting evidence blocks auto-confirm",
         )
 
+    # Fail closed if ANY supporting official_link row is not an account-profile
+    # link owned by the candidate's own subject_account_id.
+    bad_official = connection.execute(
+        """SELECT 1
+             FROM account_candidate_evidence ace
+             JOIN match_evidence e ON e.evidence_id = ace.evidence_id
+             LEFT JOIN link_observations lo ON lo.link_observation_id = e.link_observation_id
+            WHERE ace.account_candidate_id = ?
+              AND e.evidence_kind = 'official_link'
+              AND e.stance = 'supports'
+              AND (
+                  lo.link_observation_id IS NULL
+                  OR lo.subject_kind != 'account'
+                  OR lo.subject_account_id IS NOT ?
+                  OR lo.source_context NOT IN (
+                      'account.website', 'account.bio', 'account.profile', 'account.social'
+                  )
+              )
+            LIMIT 1""",
+        (candidate_id, subject_id),
+    ).fetchone()
+    if bad_official is not None:
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK,
+            candidate_id,
+            False,
+            "non-profile or mismatched-subject official_link evidence blocks auto-confirm",
+        )
+
     evidence = [
         int(ev[0])
         for ev in connection.execute(
             """SELECT e.evidence_id
                  FROM account_candidate_evidence ace
                  JOIN match_evidence e ON e.evidence_id = ace.evidence_id
+                 JOIN link_observations lo ON lo.link_observation_id = e.link_observation_id
                 WHERE ace.account_candidate_id = ?
                   AND e.evidence_kind = 'official_link'
                   AND e.stance = 'supports'
+                  AND lo.subject_kind = 'account'
+                  AND lo.subject_account_id = ?
+                  AND lo.source_context IN (
+                      'account.website', 'account.bio', 'account.profile', 'account.social'
+                  )
                 ORDER BY e.evidence_id""",
-            (candidate_id,),
+            (candidate_id, subject_id),
         )
     ]
     if not evidence:
         return RuleOutcome(
-            R10_OFFICIAL_ACCOUNT_LINK, candidate_id, False, "no supporting official_link evidence"
+            R10_OFFICIAL_ACCOUNT_LINK,
+            candidate_id,
+            False,
+            "no supporting account-profile official_link evidence",
         )
 
     return RuleOutcome(

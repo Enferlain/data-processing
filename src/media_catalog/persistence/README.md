@@ -24,7 +24,7 @@ transaction boundaries, connection lifecycle, and injected time.
   component and are exposed through the facade.
 - `support.py` — `now()` (the shared UTC timestamp string), `stable_digest()`,
   `inserted_id()`, `WriteResult`, `caller_connection()`, `platform_id()`,
-  `IMAGE_MEDIA_SQL`.
+  `IMAGE_MEDIA_SQL`, `strip_volatile_url_params()`, `strip_volatile_variants_json()`.
 - `reads.py` — the shared read-side open rule: `read_connection()` (live catalog →
   borrowed connection with `query_only=ON` restored on exit, zero copy; path →
   `CatalogDatabase.open_read_only_query`, zero copy, deferred read transaction) and

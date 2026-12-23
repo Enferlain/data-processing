@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.persistence.support import caller_connection, inserted_id, now
+from media_catalog.persistence.support import caller_connection, inserted_id, now, stable_digest
 from media_catalog.records import (
     AdoptionAttemptRecord,
     AdoptionItemRecord,
@@ -97,7 +97,7 @@ class StorageWrites:
                 record.recorded_at,
             ),
         )
-        return int(
+        source_id = int(
             self.connection.execute(
                 """SELECT occurrence_source_id FROM occurrence_sources
                    WHERE media_occurrence_id = ? AND managed_root_id IS ?
@@ -110,6 +110,30 @@ class StorageWrites:
                 ),
             ).fetchone()[0]
         )
+        source_rev_digest = stable_digest("occurrence_source", record.source_identity)
+        self.connection.execute(
+            """INSERT INTO occurrence_source_revisions (
+                   occurrence_source_id, source_identity, recorded_at, revision_digest
+               ) VALUES (?, ?, ?, ?)
+               ON CONFLICT(occurrence_source_id, revision_digest) DO NOTHING""",
+            (source_id, record.source_identity, record.recorded_at, source_rev_digest),
+        )
+        source_revision_id = int(
+            self.connection.execute(
+                """SELECT occurrence_source_revision_id FROM occurrence_source_revisions
+                   WHERE occurrence_source_id = ? AND revision_digest = ?""",
+                (source_id, source_rev_digest),
+            ).fetchone()[0]
+        )
+        source_obs_digest = stable_digest("source_obs", source_revision_id, record.recorded_at)
+        self.connection.execute(
+            """INSERT INTO occurrence_source_revision_observations (
+                   occurrence_source_id, occurrence_source_revision_id, recorded_at, event_digest
+               ) VALUES (?, ?, ?, ?)
+               ON CONFLICT(occurrence_source_id, event_digest) DO NOTHING""",
+            (source_id, source_revision_id, record.recorded_at, source_obs_digest),
+        )
+        return source_id
 
     def add_asset_fingerprint(self, record: AssetFingerprintRecord) -> int:
         self.connection.execute(

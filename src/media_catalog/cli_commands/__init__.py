@@ -18,6 +18,7 @@ from media_catalog.cli_commands import (
     ingest,
     inspect,
     library,
+    locations,
     lookup,
     maintenance,
     media,
@@ -50,6 +51,7 @@ FAMILIES = (
     maintenance,
     inspect,
     library,
+    locations,
 )
 
 __all__ = [
@@ -64,6 +66,7 @@ __all__ = [
     "ingest",
     "inspect",
     "library",
+    "locations",
     "lookup",
     "maintenance",
     "media",
