@@ -75,6 +75,11 @@ def register(commands: argparse._SubParsersAction) -> None:
         default=500,
         help="bound on confirmations per apply run (default 500)",
     )
+    run.add_argument(
+        "--identity-id",
+        type=int,
+        help="scope evaluation and decisions to pending candidates touching this identity",
+    )
     add_json(run)
     report = resolve_commands.add_parser(
         "report",
@@ -100,11 +105,21 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
     if arguments.resolve_command != "run":
         raise ValueError(f"unsupported resolve command: {arguments.resolve_command}")
     with CatalogDatabase(arguments.catalog) as database:
-        result = run_resolution(
-            database,
-            apply=bool(arguments.apply or arguments.auto),
-            acknowledge_dry_run=arguments.acknowledge_dry_run,
-            max_candidates=arguments.max_candidates,
-            auto_apply=bool(arguments.auto),
-        )
+        if arguments.identity_id is not None:
+            result = run_resolution(
+                database,
+                apply=bool(arguments.apply or arguments.auto),
+                acknowledge_dry_run=arguments.acknowledge_dry_run,
+                max_candidates=arguments.max_candidates,
+                auto_apply=bool(arguments.auto),
+                identity_id=arguments.identity_id,
+            )
+        else:
+            result = run_resolution(
+                database,
+                apply=bool(arguments.apply or arguments.auto),
+                acknowledge_dry_run=arguments.acknowledge_dry_run,
+                max_candidates=arguments.max_candidates,
+                auto_apply=bool(arguments.auto),
+            )
     return {"catalog": public_path(arguments.catalog), **result}

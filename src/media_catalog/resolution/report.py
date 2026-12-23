@@ -53,14 +53,70 @@ from media_catalog.work_graph import WorkComponentIndex
 MAX_EXAMPLES_PER_RULE = 5
 
 
-def _pending_candidates(connection: sqlite3.Connection) -> list[int]:
+def _pending_candidates(
+    connection: sqlite3.Connection, *, identity_id: int | None = None
+) -> list[int]:
+    if identity_id is None:
+        return [
+            int(row[0])
+            for row in connection.execute(
+                """SELECT attribution_candidate_id
+                     FROM attribution_match_candidates
+                    WHERE current_state = 'pending'
+                    ORDER BY attribution_candidate_id"""
+            )
+        ]
     return [
         int(row[0])
         for row in connection.execute(
-            """SELECT attribution_candidate_id
-                 FROM attribution_match_candidates
-                WHERE current_state = 'pending'
-                ORDER BY attribution_candidate_id"""
+            """SELECT c.attribution_candidate_id
+                 FROM attribution_match_candidates c
+                WHERE c.current_state = 'pending'
+                  AND (c.subject_attribution_id IN (
+                           SELECT attribution_entity_id
+                             FROM identity_attribution_entities
+                            WHERE identity_id = ?
+                       )
+                       OR c.target_attribution_id IN (
+                           SELECT attribution_entity_id
+                             FROM identity_attribution_entities
+                            WHERE identity_id = ?
+                       )
+                       OR c.target_account_id IN (
+                           SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                       ))
+                ORDER BY c.attribution_candidate_id""",
+            (identity_id, identity_id, identity_id),
+        )
+    ]
+
+
+def _pending_account_candidates(
+    connection: sqlite3.Connection, *, identity_id: int | None = None
+) -> list[int]:
+    if identity_id is None:
+        return [
+            int(row[0])
+            for row in connection.execute(
+                """SELECT account_candidate_id FROM account_match_candidates
+                    WHERE current_state = 'pending'
+                    ORDER BY account_candidate_id"""
+            )
+        ]
+    return [
+        int(row[0])
+        for row in connection.execute(
+            """SELECT c.account_candidate_id
+                 FROM account_match_candidates c
+                WHERE c.current_state = 'pending'
+                  AND (c.subject_account_id IN (
+                           SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                       )
+                       OR c.target_account_id IN (
+                           SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                       ))
+                ORDER BY c.account_candidate_id""",
+            (identity_id, identity_id),
         )
     ]
 
@@ -112,8 +168,9 @@ def run_resolution(
     acknowledge_dry_run: str | None = None,
     max_candidates: int = 500,
     auto_apply: bool = False,
+    identity_id: int | None = None,
 ) -> dict[str, Any]:
-    """Run the resolution policy over the pending population.
+    """Run the resolution policy over pending candidates (optionally identity-scoped).
 
     Dry-run (``apply=False``): the only writes are the policy's evidence
     materialization (the simulation must evaluate the evidence apply
@@ -131,13 +188,15 @@ def run_resolution(
     the policy, not each batch; the report is still produced, decisions
     still carry provenance, and reversal stays one operator decision).
     """
+    if identity_id is not None and identity_id <= 0:
+        raise ValueError("identity_id must be positive")
     connection = caller_connection(database)
     service = MatchReviewService(database)
-    # R8 counts distinct WORK COMPONENTS through the work-equivalence
-    # machinery; one read-only index per run (posts/media never change
-    # mid-run, and rebuilding per candidate would be quadratic).
-    work_components = WorkComponentIndex(connection)
-    pending = _pending_candidates(connection)
+    pending = _pending_candidates(connection, identity_id=identity_id)
+    # R8/R9 count distinct WORK COMPONENTS through the work-equivalence
+    # machinery; build lazily only when there are attribution candidates so
+    # account-only scoped runs skip the catalog-wide work-graph scan.
+    work_components = WorkComponentIndex(connection) if pending else None
 
     # Phase 1: evidence materialization (identical in dry-run and apply —
     # the simulation must evaluate what apply would see; idempotent).
@@ -241,14 +300,7 @@ def run_resolution(
 
     # Evaluate R10 account candidates against the same pre-apply state so
     # dry-run reports and acknowledged digests cover every confirm apply writes.
-    account_pending = [
-        int(row[0])
-        for row in connection.execute(
-            """SELECT account_candidate_id FROM account_match_candidates
-                WHERE current_state = 'pending'
-                ORDER BY account_candidate_id"""
-        )
-    ]
+    account_pending = _pending_account_candidates(connection, identity_id=identity_id)
     account_accepted: list[dict[str, Any]] = []
     account_abstained: dict[str, int] = {}
     for acct_cid in account_pending:
@@ -277,24 +329,61 @@ def run_resolution(
         apply=False,
         pending_total=len(pending),
         max_candidates=max_candidates,
+        scope=f"identity:{identity_id}" if identity_id is not None else None,
     )
     if account_pending:
         report["account_candidates"] = {
             "rule_id": R10_OFFICIAL_ACCOUNT_LINK,
             "pending_total": len(account_pending),
             "would_confirm": len(account_accepted),
-            "abstained": account_abstained,
+            "abstained": dict(account_abstained),
             "applied_confirms": 0,
             "applied": [],
+            "apply_failures": [],
         }
         report["report_digest"] = _report_digest(report)
 
     applied_binds: list[dict[str, Any]] = []
     applied_confirms: list[dict[str, Any]] = []
     applied_account_confirms: list[dict[str, Any]] = []
+    account_apply_failures: list[dict[str, Any]] = []
     if apply:
         if not auto_apply:
             verify_acknowledgement(report, acknowledge_dry_run)
+        # Strict identity scoping: never bind a handle reference to an account
+        # owned by another identity or retarget pending candidates outside scope.
+        if identity_id is not None:
+            for entry in bind_would:
+                if not entry["accepted"]:
+                    continue
+                b_inputs = entry["inputs"]
+                other_owner = connection.execute(
+                    """SELECT 1 FROM identity_accounts
+                        WHERE account_id = ? AND identity_id != ?
+                        LIMIT 1""",
+                    (int(b_inputs["account_id"]), identity_id),
+                ).fetchone()
+                if other_owner is not None:
+                    entry["accepted"] = False
+                    entry["reason"] = (
+                        "bind skipped in identity-scoped run: target account belongs "
+                        "to another identity"
+                    )
+                    continue
+                shared_outside = connection.execute(
+                    """SELECT 1 FROM attribution_match_candidates c
+                        WHERE c.target_reference_id = ?
+                          AND c.current_state = 'pending'
+                          AND c.attribution_candidate_id NOT IN ({marks})
+                        LIMIT 1""".format(marks=", ".join("?" for _ in pending)),
+                    (int(b_inputs["platform_reference_id"]), *pending),
+                ).fetchone()
+                if shared_outside is not None:
+                    entry["accepted"] = False
+                    entry["reason"] = (
+                        "bind skipped in identity-scoped run: reference is shared "
+                        "with candidates outside identity scope"
+                    )
         # Binds first: each bind resolves the reference and retargets its
         # pending candidates (they re-evaluate next run).
         for entry in bind_would:
@@ -363,8 +452,12 @@ def run_resolution(
                     }
                 )
             except (ValueError, sqlite3.Error) as error:
-                reason = f"confirm failed: {error}"
-                account_abstained[reason] = account_abstained.get(reason, 0) + 1
+                account_apply_failures.append(
+                    {
+                        "account_candidate_id": entry["account_candidate_id"],
+                        "reason": f"confirm failed: {error}",
+                    }
+                )
         report["mode"] = "apply"
         report["applied_binds"] = applied_binds
         report["applied_confirms"] = applied_confirms
@@ -372,6 +465,7 @@ def run_resolution(
         if account_pending:
             report["account_candidates"]["applied_confirms"] = len(applied_account_confirms)
             report["account_candidates"]["applied"] = applied_account_confirms
+            report["account_candidates"]["apply_failures"] = account_apply_failures
 
     connection.commit()
     return report
@@ -389,6 +483,7 @@ def _build_report(
     apply: bool,
     pending_total: int,
     max_candidates: int,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     """The auditable simulation/apply report with a stratified sample."""
     by_rule: dict[str, dict[str, Any]] = {
@@ -474,6 +569,8 @@ def _build_report(
         "applied_binds": applied_binds,
         "applied_confirms": applied_confirms,
     }
+    if scope is not None:
+        report["scope"] = scope
     report["report_digest"] = _report_digest(report)
     return report
 
@@ -496,6 +593,8 @@ def _report_digest(report: dict[str, Any]) -> str:
             for rule, data in report["rules"].items()
         },
     }
+    if "scope" in report:
+        digest_body["scope"] = report["scope"]
     if "account_candidates" in report:
         ac = report["account_candidates"]
         digest_body["account_candidates"] = {

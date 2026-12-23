@@ -17,6 +17,7 @@ from typing import Any
 from media_catalog.database import CatalogDatabase
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import RelationshipRecord
+from media_catalog.work_graph import current_verified_occurrence_assets
 
 SEEDER_VERSION = "relationship-seeder-v1"
 
@@ -79,20 +80,20 @@ def _add_same_bytes_pair(
 
 def _seed_same_bytes(database: CatalogDatabase, writer: CatalogWriter, now: str) -> dict[str, int]:
     materialized = existing = 0
-    rows = database.connection.execute(
-        """SELECT oa1.media_occurrence_id AS first_id, oa2.media_occurrence_id AS second_id,
-                  lower(a.verified_sha256) AS sha256
-             FROM occurrence_assets oa1
-             JOIN occurrence_assets oa2
-               ON oa1.asset_id = oa2.asset_id
-              AND oa1.media_occurrence_id < oa2.media_occurrence_id
-             JOIN assets a ON a.asset_id = oa1.asset_id
-         ORDER BY oa1.media_occurrence_id, oa2.media_occurrence_id"""
-    ).fetchall()
-    for row in rows:
-        outcome = _add_same_bytes_pair(
-            writer, int(row["first_id"]), int(row["second_id"]), str(row["sha256"]), now
-        )
+    by_asset: dict[int, dict[int, str]] = {}
+    for link in current_verified_occurrence_assets(database.connection):
+        if not link.verified_sha256:
+            continue
+        by_asset.setdefault(link.asset_id, {})[link.media_occurrence_id] = link.verified_sha256
+    pairs: list[tuple[int, int, str]] = []
+    for occ_map in by_asset.values():
+        ordered = sorted(occ_map)
+        for index, first_id in enumerate(ordered):
+            sha256 = occ_map[first_id]
+            for second_id in ordered[index + 1 :]:
+                pairs.append((first_id, second_id, sha256))
+    for first_id, second_id, sha256 in sorted(set(pairs)):
+        outcome = _add_same_bytes_pair(writer, first_id, second_id, sha256, now)
         materialized += outcome == "inserted"
         existing += outcome == "existing"
     return {"materialized": materialized, "existing": existing}
@@ -274,43 +275,34 @@ def sync_same_bytes_for_asset(
 ) -> int:
     """Incrementally materialize ``same_bytes`` edges for one verified asset.
 
-    Uses the exact same evidence shape as ``_seed_same_bytes``.  When
-    ``occurrence_id`` is supplied, only pairs involving that occurrence are
-    examined (O(k) instead of O(k^2)).
+    Uses the exact same revision-aware contract as ``_seed_same_bytes``:
+    derivative, ``hash_mismatch``, and superseded revision links never emit
+    ``same_bytes`` edges.  When ``occurrence_id`` is supplied, only pairs
+    involving that occurrence are examined (O(k) instead of O(k^2)).
     """
+    valid_by_occ: dict[int, str] = {}
+    for link in current_verified_occurrence_assets(connection, asset_id=asset_id):
+        if link.verified_sha256:
+            valid_by_occ[link.media_occurrence_id] = link.verified_sha256
     if occurrence_id is not None:
-        rows = connection.execute(
-            """SELECT CASE WHEN oa.media_occurrence_id < ? THEN oa.media_occurrence_id
-                           ELSE ? END AS left_id,
-                      CASE WHEN oa.media_occurrence_id < ? THEN ?
-                           ELSE oa.media_occurrence_id END AS right_id,
-                      lower(a.verified_sha256) AS sha256
-                 FROM occurrence_assets oa
-                 JOIN assets a ON a.asset_id = oa.asset_id
-                WHERE oa.asset_id = ?
-                  AND oa.media_occurrence_id != ?
-                ORDER BY left_id, right_id""",
-            (occurrence_id, occurrence_id, occurrence_id, occurrence_id, asset_id, occurrence_id),
-        ).fetchall()
-    else:
-        rows = connection.execute(
-            """SELECT oa1.media_occurrence_id AS left_id,
-                      oa2.media_occurrence_id AS right_id,
-                      lower(a.verified_sha256) AS sha256
-                 FROM occurrence_assets oa1
-                 JOIN occurrence_assets oa2
-                   ON oa1.asset_id = oa2.asset_id
-                  AND oa1.media_occurrence_id < oa2.media_occurrence_id
-                 JOIN assets a ON a.asset_id = oa1.asset_id
-                WHERE oa1.asset_id = ?
-                ORDER BY oa1.media_occurrence_id, oa2.media_occurrence_id""",
-            (asset_id,),
-        ).fetchall()
-    inserted = 0
-    for row in rows:
-        outcome = _add_same_bytes_pair(
-            writer, int(row["left_id"]), int(row["right_id"]), str(row["sha256"]), now
+        if occurrence_id not in valid_by_occ:
+            return 0
+        sha256 = valid_by_occ[occurrence_id]
+        pairs = sorted(
+            (min(occurrence_id, other_id), max(occurrence_id, other_id), sha256)
+            for other_id in valid_by_occ
+            if other_id != occurrence_id
         )
+    else:
+        ordered = sorted(valid_by_occ)
+        pairs = [
+            (first_id, second_id, valid_by_occ[first_id])
+            for index, first_id in enumerate(ordered)
+            for second_id in ordered[index + 1 :]
+        ]
+    inserted = 0
+    for left_id, right_id, sha256 in pairs:
+        outcome = _add_same_bytes_pair(writer, left_id, right_id, sha256, now)
         if outcome == "inserted":
             inserted += 1
     return inserted

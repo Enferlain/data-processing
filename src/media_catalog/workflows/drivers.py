@@ -867,64 +867,58 @@ def run_subject_workflow(
                     "review or confirm an initial identity edge before scoped resolution",
                 ),
             )
-        from media_catalog.discovery.review import MatchReviewService
-        from media_catalog.resolution.policy import POLICY_VERSION, evaluate_r10_account
-
-        pending_cids = [
-            int(r[0])
-            for r in database.connection.execute(
-                """SELECT c.account_candidate_id
-                     FROM account_match_candidates c
-                    WHERE c.current_state = 'pending'
-                      AND (c.subject_account_id IN (
-                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
-                           )
-                           OR c.target_account_id IN (
-                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
-                           ))
-                    ORDER BY c.account_candidate_id
-                    LIMIT ?""",
-                (subject_identity_id, subject_identity_id, limits.max_candidates),
-            )
-        ]
-        reviewer = MatchReviewService(database)
-        applied_ids: list[int] = []
-        abstained = 0
-        for cid in pending_cids:
-            outcome = evaluate_r10_account(database.connection, cid)
-            if not outcome.accepted:
-                abstained += 1
-                continue
-            reviewer.review(
-                f"account:{cid}",
-                "confirmed",
-                decision_author="policy",
-                policy_version=POLICY_VERSION,
-                rule_id=outcome.rule_id,
-                inputs=outcome.inputs,
-            )
-            applied_ids.append(cid)
+        res = run_resolution(
+            database,
+            apply=True,
+            acknowledge_dry_run=acknowledge_dry_run,
+            auto_apply=auto_apply,
+            max_candidates=limits.max_candidates,
+            identity_id=subject_identity_id,
+        )
+        acct_res = res.get("account_candidates") or {}
+        applied_binds = res.get("applied_binds", ())
+        applied_confirms = res.get("applied_confirms", ())
+        applied_account_confirms = acct_res.get("applied", ())
+        abstained_account = sum((acct_res.get("abstained") or {}).values())
+        apply_failures_account = acct_res.get("apply_failures", ())
         steps.append(
             WorkflowStepResult(
                 "resolve_apply",
                 "applied",
                 counts={
-                    "evaluated_account_candidates": len(pending_cids),
-                    "applied_account_confirms": len(applied_ids),
-                    "abstained": abstained,
+                    "evaluated_attribution_candidates": int(res.get("pending_total", 0)),
+                    "evaluated_account_candidates": int(acct_res.get("pending_total", 0)),
+                    "applied_binds": len(applied_binds),
+                    "applied_confirms": len(applied_confirms),
+                    "applied_account_confirms": len(applied_account_confirms),
+                    "abstained_attribution": int(res.get("abstained_total", 0)),
+                    "abstained_account": abstained_account,
+                    "apply_failures_account": len(apply_failures_account),
                 },
                 refs={
                     "scope": f"identity:{subject_identity_id}",
-                    "applied_candidate_ids": applied_ids,
+                    "report_digest": res.get("report_digest"),
+                    "applied_attribution_candidate_ids": [
+                        int(item["candidate_id"]) for item in applied_confirms
+                    ],
+                    "applied_candidate_ids": [
+                        int(item["account_candidate_id"]) for item in applied_account_confirms
+                    ],
                 },
             )
         )
     else:
-        next_actions.append(
+        hint = (
             "review candidates in `catalog review queue`, inspect expansion via "
-            f"`catalog workflow expand <catalog> {entry}`, or pass --apply-resolve / --auto "
-            "for identity-scoped R10 account resolution"
+            f"`catalog workflow expand <catalog> {entry}`, or pass --auto "
+            "(or `catalog resolve run --dry-run --identity-id "
+            f"{subject_identity_id}` then --apply-resolve --acknowledge-dry-run <digest>) "
+            "for identity-scoped full-policy resolution"
+            if subject_identity_id is not None
+            else "review candidates in `catalog review queue` or inspect expansion via "
+            f"`catalog workflow expand <catalog> {entry}`"
         )
+        next_actions.append(hint)
     return WorkflowSummary(
         workflow="subject",
         input_ref=entry,

@@ -105,13 +105,16 @@ def autoconfirm_identical_md5_pairs(connection: sqlite3.Connection) -> int:
         """SELECT DISTINCT m1.post_id, m2.post_id
              FROM media_occurrences m1
              JOIN media_occurrences m2
-               ON m1.declared_md5 = m2.declared_md5
-              AND m1.media_occurrence_id < m2.media_occurrence_id
+               ON LOWER(m1.declared_md5) = LOWER(m2.declared_md5)
+              AND m1.post_id < m2.post_id
              JOIN posts p1 ON p1.post_id = m1.post_id
              JOIN posts p2 ON p2.post_id = m2.post_id
              JOIN platforms x1 ON x1.platform_id = p1.platform_id
              JOIN platforms x2 ON x2.platform_id = p2.platform_id
-            WHERE m1.declared_md5 IS NOT NULL
+            WHERE m1.declared_md5 IS NOT NULL AND m1.declared_md5 != ''
+              AND m2.declared_md5 IS NOT NULL AND m2.declared_md5 != ''
+              AND m1.availability = 'available'
+              AND m2.availability = 'available'
               AND x1.platform_key != x2.platform_key
               AND p1.availability = 'available'
               AND p2.availability = 'available'
@@ -210,13 +213,16 @@ def build_queue(
             """SELECT DISTINCT m1.post_id, m2.post_id
                  FROM media_occurrences m1
                  JOIN media_occurrences m2
-                   ON m1.declared_md5 = m2.declared_md5
-                  AND m1.media_occurrence_id < m2.media_occurrence_id
+                   ON LOWER(m1.declared_md5) = LOWER(m2.declared_md5)
+                  AND m1.post_id < m2.post_id
                  JOIN posts p1 ON p1.post_id = m1.post_id
                  JOIN posts p2 ON p2.post_id = m2.post_id
                  JOIN platforms x1 ON x1.platform_id = p1.platform_id
                  JOIN platforms x2 ON x2.platform_id = p2.platform_id
-                WHERE m1.declared_md5 IS NOT NULL
+                WHERE m1.declared_md5 IS NOT NULL AND m1.declared_md5 != ''
+                  AND m2.declared_md5 IS NOT NULL AND m2.declared_md5 != ''
+                  AND m1.availability = 'available'
+                  AND m2.availability = 'available'
                   AND x1.platform_key != x2.platform_key
                   AND p1.availability = 'available'
                   AND p2.availability = 'available'""",

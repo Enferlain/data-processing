@@ -38,6 +38,10 @@ from media_catalog.lexical import strongest_rung
 #: derived_from, ...) are deliberately absent: a variant is a different work.
 WORK_EQUIVALENCE_KINDS = frozenset({"same_bytes", "same_work"})
 
+#: Relationships on occurrence_assets representing derivatives rather than the
+#: occurrence's canonical bytes.
+DERIVATIVE_RELATIONSHIPS = frozenset({"sample", "preview", "thumbnail", "derivative"})
+
 #: File-verified byte identity: the acquisition channel's verified md5s
 #: bind works exactly like provider-declared ones (operator feedback
 #: 2026-12-15: account-side posts whose hashes are only verified, never
@@ -102,6 +106,171 @@ class _Components:
         return frozenset(self._bindings.get(self.find(node), set()))
 
 
+@dataclass(frozen=True, slots=True)
+class CurrentVerifiedLink:
+    """One occurrence-asset link currently valid for exact byte identity."""
+
+    post_id: int
+    media_occurrence_id: int
+    asset_id: int
+    relationship: str
+    verified_md5: str | None
+    verified_sha256: str | None
+
+
+def current_verified_occurrence_assets(
+    connection: sqlite3.Connection,
+    *,
+    asset_id: int | None = None,
+) -> list[CurrentVerifiedLink]:
+    """Return occurrence-asset links valid for the occurrence's current revision.
+
+    Shared authoritative contract for both ``work_graph`` and
+    ``relationships.seed``:
+    - Excludes explicit derivative relationships (sample/preview/thumbnail/derivative).
+    - When ``occurrence_asset_revisions`` rows exist for a link, accepts it only
+      when the occurrence's latest revision matches with ``matches_declared`` or
+      ``no_declared_hash`` (or a metadata-only revision bump after a prior
+      ``matches_declared`` where the current declared hash still agrees and does
+      not conflict). Never accepts ``hash_mismatch``, ``derivative``, or
+      superseded revisions.
+    - For legacy links with NO ``occurrence_asset_revisions`` rows, does not
+      invent history; skips only if the link conflicts with the occurrence's
+      current declared hash.
+    """
+    if asset_id is not None:
+        asset_int_param = int(asset_id)
+        latest_sql = """
+            SELECT oa.media_occurrence_id,
+                   (SELECT o.media_occurrence_revision_id
+                      FROM media_occurrence_revision_observations o
+                     WHERE o.media_occurrence_id = oa.media_occurrence_id
+                     ORDER BY o.observed_at DESC,
+                              o.media_occurrence_revision_observation_id DESC
+                     LIMIT 1)
+              FROM (SELECT DISTINCT media_occurrence_id
+                      FROM occurrence_assets
+                     WHERE asset_id = ?) oa"""
+        latest_params: tuple[int, ...] = (asset_int_param,)
+        revs_sql = """
+            SELECT r.media_occurrence_id, r.asset_id, r.relationship,
+                   r.media_occurrence_revision_id, r.match_status
+              FROM occurrence_asset_revisions r
+             WHERE r.media_occurrence_id IN (
+                       SELECT oa.media_occurrence_id FROM occurrence_assets oa
+                        WHERE oa.asset_id = ?
+                   )
+               AND r.asset_id = ?"""
+        revs_params: tuple[int, ...] = (asset_int_param, asset_int_param)
+        links_sql = """
+            SELECT mo.post_id, mo.media_occurrence_id, oa.asset_id, oa.relationship,
+                   LOWER(mo.declared_md5), LOWER(mo.declared_sha256),
+                   LOWER(a.verified_md5), LOWER(a.verified_sha256),
+                   LOWER(COALESCE(mo.role, ''))
+              FROM media_occurrences mo
+              JOIN occurrence_assets oa ON oa.media_occurrence_id = mo.media_occurrence_id
+              JOIN assets a ON a.asset_id = oa.asset_id
+             WHERE oa.asset_id = ?
+               AND ((a.verified_md5 IS NOT NULL AND a.verified_md5 != '')
+                    OR (a.verified_sha256 IS NOT NULL AND a.verified_sha256 != ''))"""
+        links_params: tuple[int, ...] = (asset_int_param,)
+    else:
+        latest_sql = """
+            SELECT media_occurrence_id, media_occurrence_revision_id
+              FROM media_occurrence_revision_observations
+             ORDER BY media_occurrence_id, observed_at DESC,
+                      media_occurrence_revision_observation_id DESC"""
+        latest_params = ()
+        revs_sql = """
+            SELECT media_occurrence_id, asset_id, relationship,
+                   media_occurrence_revision_id, match_status
+              FROM occurrence_asset_revisions"""
+        revs_params = ()
+        links_sql = """
+            SELECT mo.post_id, mo.media_occurrence_id, oa.asset_id, oa.relationship,
+                   LOWER(mo.declared_md5), LOWER(mo.declared_sha256),
+                   LOWER(a.verified_md5), LOWER(a.verified_sha256),
+                   LOWER(COALESCE(mo.role, ''))
+              FROM media_occurrences mo
+              JOIN occurrence_assets oa ON oa.media_occurrence_id = mo.media_occurrence_id
+              JOIN assets a ON a.asset_id = oa.asset_id
+             WHERE (a.verified_md5 IS NOT NULL AND a.verified_md5 != '')
+                OR (a.verified_sha256 IS NOT NULL AND a.verified_sha256 != '')"""
+        links_params = ()
+
+    latest_rev_by_occ: dict[int, int] = {}
+    for occ_id, rev_id in connection.execute(latest_sql, latest_params):
+        if rev_id is not None:
+            latest_rev_by_occ.setdefault(int(occ_id), int(rev_id))
+    rev_status_by_link: dict[tuple[int, int, str], dict[int, str]] = {}
+    for occ_id, row_asset_id, rel, rev_id, match_status in connection.execute(
+        revs_sql, revs_params
+    ):
+        rev_status_by_link.setdefault((int(occ_id), int(row_asset_id), str(rel)), {})[
+            int(rev_id)
+        ] = str(match_status)
+
+    valid: list[CurrentVerifiedLink] = []
+    for (
+        post_id,
+        occ_id,
+        row_asset_id,
+        rel,
+        dec_md5,
+        dec_sha,
+        ver_md5,
+        ver_sha,
+        occ_role,
+    ) in connection.execute(links_sql, links_params):
+        rel_str = str(rel)
+        if rel_str.lower() in DERIVATIVE_RELATIONSHIPS:
+            continue
+        occ_int = int(occ_id)
+        asset_int = int(row_asset_id)
+        ver_md5_str = str(ver_md5) if ver_md5 else None
+        ver_sha_str = str(ver_sha) if ver_sha else None
+        dec_md5_str = str(dec_md5) if dec_md5 else None
+        dec_sha_str = str(dec_sha) if dec_sha else None
+        link_revs = rev_status_by_link.get((occ_int, asset_int, rel_str))
+        if link_revs is not None:
+            current_rev_id = latest_rev_by_occ.get(occ_int)
+            status = link_revs.get(current_rev_id) if current_rev_id is not None else None
+            if status in {"hash_mismatch", "derivative"}:
+                continue
+            if status is None:
+                if str(occ_role) in DERIVATIVE_RELATIONSHIPS:
+                    continue
+                # Allow metadata-only revision bumps (e.g. alt_text / URL rotation)
+                # when a prior revision was verified as 'matches_declared' AND the
+                # current revision's declared hash still agrees (never on mismatch
+                # or hashless revision).
+                has_match = "matches_declared" in link_revs.values()
+                current_agrees = (
+                    bool(dec_md5_str) and bool(ver_md5_str) and dec_md5_str == ver_md5_str
+                ) or (bool(dec_sha_str) and bool(ver_sha_str) and dec_sha_str == ver_sha_str)
+                current_conflicts = (
+                    bool(dec_md5_str) and bool(ver_md5_str) and dec_md5_str != ver_md5_str
+                ) or (bool(dec_sha_str) and bool(ver_sha_str) and dec_sha_str != ver_sha_str)
+                if not (has_match and current_agrees and not current_conflicts):
+                    continue
+        else:
+            if dec_md5_str and ver_md5_str and dec_md5_str != ver_md5_str:
+                continue
+            if dec_sha_str and ver_sha_str and dec_sha_str != ver_sha_str:
+                continue
+        valid.append(
+            CurrentVerifiedLink(
+                post_id=int(post_id),
+                media_occurrence_id=occ_int,
+                asset_id=asset_int,
+                relationship=rel_str,
+                verified_md5=ver_md5_str,
+                verified_sha256=ver_sha_str,
+            )
+        )
+    return valid
+
+
 def _build_components(connection: sqlite3.Connection) -> _Components:
     components = _Components()
     for (post_id,) in connection.execute("SELECT post_id FROM posts"):
@@ -122,85 +291,25 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
     # the mirror side declares them, and separate registries would never
     # connect the two.  Binding kinds stay distinct in the measurement.
     value_post_kinds: dict[str, dict[int, set[str]]] = {}
+    current_md5s_by_post: dict[int, set[str]] = {}
     for post_id, declared_md5 in connection.execute(
         """SELECT DISTINCT mo.post_id, mo.declared_md5
              FROM media_occurrences mo
             WHERE mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''"""
     ):
-        value_post_kinds.setdefault(str(declared_md5).lower(), {}).setdefault(
-            int(post_id), set()
-        ).add(MD5_BINDING)
-    # Revision-aware verified-byte associations:
-    # - Exclude explicit derivative relationships.
-    # - When occurrence_asset_revisions rows exist for a link, accept it as
-    #   CURRENT byte identity only if the occurrence's latest revision matches
-    #   with status 'matches_declared' or 'no_declared_hash' (never an obsolete
-    #   superseded revision or a 'hash_mismatch').
-    # - For legacy links with NO occurrence_asset_revisions rows, do not invent
-    #   history; skip only if the link conflicts with the occurrence's current
-    #   declared hash.
-    latest_rev_by_occ: dict[int, int] = {}
-    for occ_id, rev_id in connection.execute(
-        """SELECT o.media_occurrence_id, o.media_occurrence_revision_id
-             FROM media_occurrence_revision_observations o
-            WHERE o.media_occurrence_revision_observation_id = (
-                SELECT o2.media_occurrence_revision_observation_id
-                  FROM media_occurrence_revision_observations o2
-                 WHERE o2.media_occurrence_id = o.media_occurrence_id
-                 ORDER BY o2.observed_at DESC, o2.media_occurrence_revision_observation_id DESC
-                 LIMIT 1
-            )"""
-    ):
-        latest_rev_by_occ[int(occ_id)] = int(rev_id)
-    rev_status_by_link: dict[tuple[int, int, str], dict[int, str]] = {}
-    for occ_id, asset_id, rel, rev_id, match_status in connection.execute(
-        """SELECT media_occurrence_id, asset_id, relationship,
-                  media_occurrence_revision_id, match_status
-             FROM occurrence_asset_revisions"""
-    ):
-        rev_status_by_link.setdefault((int(occ_id), int(asset_id), str(rel)), {})[int(rev_id)] = (
-            str(match_status)
-        )
-    for post_id, occ_id, asset_id, rel, dec_md5, dec_sha, ver_md5, ver_sha in connection.execute(
-        """SELECT mo.post_id, mo.media_occurrence_id, oa.asset_id, oa.relationship,
-                  LOWER(mo.declared_md5), LOWER(mo.declared_sha256),
-                  LOWER(a.verified_md5), LOWER(a.verified_sha256)
-             FROM media_occurrences mo
-             JOIN occurrence_assets oa ON oa.media_occurrence_id = mo.media_occurrence_id
-             JOIN assets a ON a.asset_id = oa.asset_id
-            WHERE a.verified_md5 IS NOT NULL AND a.verified_md5 != ''"""
-    ):
-        rel_str = str(rel)
-        if rel_str.lower() in {"sample", "preview", "thumbnail", "derivative"}:
-            continue
-        link_revs = rev_status_by_link.get((int(occ_id), int(asset_id), rel_str))
-        if link_revs is not None:
-            current_rev_id = latest_rev_by_occ.get(int(occ_id))
-            status = link_revs.get(current_rev_id) if current_rev_id is not None else None
-            if status in {"hash_mismatch", "derivative"}:
-                continue
-            if status is None:
-                # Allow metadata-only revision bumps (e.g. alt_text / URL rotation)
-                # when a prior revision was verified as 'matches_declared' AND the
-                # current revision's declared hash still agrees (never on mismatch
-                # or hashless revision).
-                has_match = "matches_declared" in link_revs.values()
-                current_agrees = (
-                    bool(dec_md5) and bool(ver_md5) and str(dec_md5) == str(ver_md5)
-                ) or (bool(dec_sha) and bool(ver_sha) and str(dec_sha) == str(ver_sha))
-                current_conflicts = (
-                    bool(dec_md5) and bool(ver_md5) and str(dec_md5) != str(ver_md5)
-                ) or (bool(dec_sha) and bool(ver_sha) and str(dec_sha) != str(ver_sha))
-                if not (has_match and current_agrees and not current_conflicts):
-                    continue
-        else:
-            if dec_md5 and ver_md5 and str(dec_md5) != str(ver_md5):
-                continue
-            if dec_sha and ver_sha and str(dec_sha) != str(ver_sha):
-                continue
-        value_post_kinds.setdefault(str(ver_md5), {}).setdefault(int(post_id), set()).add(
-            VERIFIED_BINDING
-        )
+        md5_lower = str(declared_md5).lower()
+        post_int = int(post_id)
+        value_post_kinds.setdefault(md5_lower, {}).setdefault(post_int, set()).add(MD5_BINDING)
+        current_md5s_by_post.setdefault(post_int, set()).add(md5_lower)
+    # Revision-aware verified-byte associations (shared contract with
+    # relationships.seed so persisted same_bytes and read-time components agree).
+    valid_assets_by_occ: dict[int, set[int]] = {}
+    for link in current_verified_occurrence_assets(connection):
+        valid_assets_by_occ.setdefault(link.media_occurrence_id, set()).add(link.asset_id)
+        if link.verified_md5:
+            value_post_kinds.setdefault(link.verified_md5, {}).setdefault(link.post_id, set()).add(
+                VERIFIED_BINDING
+            )
     for posts in value_post_kinds.values():
         if len(posts) < 2:
             continue
@@ -210,29 +319,72 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
             for binding in sorted(kinds):
                 components.union(("post", ordered[0]), ("post", post_id), binding)
     # Equivalence relationships: reviewed work identity beyond bytes.
+    # For hash-seeded same_bytes rows (review_state != 'confirmed' or backed by
+    # asset-sha256 evidence), ignore edges whose endpoints no longer share a
+    # currently valid verified asset after a provider replacement.  Check
+    # evidence inline only for confirmed same_bytes rows to avoid scanning
+    # relationship_evidence/match_evidence across all relationships.
     kind_marks = ", ".join("?" for _ in WORK_EQUIVALENCE_KINDS)
     status_marks = ", ".join("?" for _ in CONCLUSION_STATUSES)
     for row in connection.execute(
-        f"""SELECT subject_kind, subject_id, target_kind, target_id
-              FROM relationships
-             WHERE relation_kind IN ({kind_marks})
-               AND epistemic_status IN ({status_marks})
-               AND review_state != 'rejected'
-             ORDER BY relationship_id""",
+        f"""SELECT r.subject_kind, r.subject_id, r.relation_kind,
+                   r.target_kind, r.target_id, r.review_state,
+                   CASE WHEN r.relation_kind = 'same_bytes'
+                             AND r.review_state = 'confirmed'
+                        THEN EXISTS (
+                            SELECT 1
+                              FROM relationship_evidence re
+                              JOIN match_evidence me ON me.evidence_id = re.evidence_id
+                             WHERE re.relationship_id = r.relationship_id
+                               AND me.detector = 'asset-sha256'
+                        )
+                        ELSE 0
+                   END AS is_seeded_sha256
+              FROM relationships r
+             WHERE r.relation_kind IN ({kind_marks})
+               AND r.epistemic_status IN ({status_marks})
+               AND r.review_state != 'rejected'
+             ORDER BY r.relationship_id""",
         (*WORK_EQUIVALENCE_KINDS, *CONCLUSION_STATUSES),
     ):
-        components.union(
-            (str(row[0]), int(row[1])),
-            (str(row[2]), int(row[3])),
-            RELATIONSHIP_BINDING,
-        )
+        subj_kind, subj_id = str(row[0]), int(row[1])
+        rel_kind = str(row[2])
+        tgt_kind, tgt_id = str(row[3]), int(row[4])
+        review_state = str(row[5])
+        is_seeded_sha256 = bool(row[6])
+        if (
+            rel_kind == "same_bytes"
+            and subj_kind == "media_occurrence"
+            and tgt_kind == "media_occurrence"
+            and (review_state != "confirmed" or is_seeded_sha256)
+        ):
+            subj_assets = valid_assets_by_occ.get(subj_id)
+            tgt_assets = valid_assets_by_occ.get(tgt_id)
+            if not subj_assets or not tgt_assets or not (subj_assets & tgt_assets):
+                continue
+        components.union((subj_kind, subj_id), (tgt_kind, tgt_id), RELATIONSHIP_BINDING)
     # Reviewed operator ``same`` labels: the operator decided the pair is one
-    # work.  Auto rows restate byte identity and land in the same components.
-    for post_a, post_b in connection.execute(
-        """SELECT post_a_id, post_b_id FROM pair_labels
-            WHERE verdict = 'same' ORDER BY pair_label_id"""
+    # work.  Auto-confirmed identical_md5 rows only reflect byte identity at
+    # labeling time, so they bind only while both posts still share a current
+    # declared_md5 (human verdicts stay unconditionally honored).
+    for post_a, post_b, queue_signal, relation_note in connection.execute(
+        """SELECT post_a_id, post_b_id, queue_signal, relation_note
+             FROM pair_labels
+            WHERE verdict = 'same'
+            ORDER BY pair_label_id"""
     ):
-        components.union(("post", int(post_a)), ("post", int(post_b)), LABEL_BINDING)
+        a_id, b_id = int(post_a), int(post_b)
+        is_auto_md5 = (
+            str(queue_signal) == "identical_md5"
+            and isinstance(relation_note, str)
+            and relation_note.startswith("auto:")
+        )
+        if is_auto_md5:
+            md5s_a = current_md5s_by_post.get(a_id)
+            md5s_b = current_md5s_by_post.get(b_id)
+            if not md5s_a or not md5s_b or not (md5s_a & md5s_b):
+                continue
+        components.union(("post", a_id), ("post", b_id), LABEL_BINDING)
     return components
 
 
