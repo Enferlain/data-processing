@@ -114,8 +114,8 @@ def test_parser_accepts_all_planned_commands(tmp_path: Path) -> None:
         ["doctor", str(catalog)],
         ["stats", str(catalog), "--json"],
         ["search", str(catalog), "artist", "--event", "bookmarked"],
-        ["ingest", "x-likes-db", str(source), "--catalog", str(catalog)],
-        ["ingest", "xarchive", str(source), "--catalog", str(catalog), "--json"],
+        ["ingest", "x-likes-db", str(catalog), str(source)],
+        ["ingest", "xarchive", str(catalog), str(source), "--json"],
         ["discover-links", str(catalog), "--json"],
         ["links", str(catalog), "--platform", "pixiv", "--subject-id", "1"],
         ["matches", str(catalog), "--kind", "post", "--state", "pending"],
@@ -563,7 +563,7 @@ def test_missing_private_source_path_is_redacted(tmp_path: Path) -> None:
     source = tmp_path / "private" / "missing.json"
     catalog = tmp_path / "catalog.sqlite3"
     with pytest.raises(SystemExit) as raised:
-        main(["ingest", "xarchive", str(source), "--catalog", str(catalog)])
+        main(["ingest", "xarchive", str(catalog), str(source)])
     assert source.name in str(raised.value)
     assert str(tmp_path) not in str(raised.value)
 
@@ -1167,7 +1167,7 @@ def test_both_ingest_commands_run_with_human_and_json_output(
         ),
         encoding="utf-8",
     )
-    main(["ingest", "xarchive", str(bookmarks), "--catalog", str(catalog), "--json"])
+    main(["ingest", "xarchive", str(catalog), str(bookmarks), "--json"])
     structured = json.loads(capsys.readouterr().out)
     assert structured["source_kind"] == "xarchive"
     assert structured["status"] == "complete"
@@ -1175,7 +1175,7 @@ def test_both_ingest_commands_run_with_human_and_json_output(
     likes = tmp_path / "likes.sqlite3"
     with sqlite3.connect(likes) as connection:
         connection.executescript(SCHEMA)
-    main(["ingest", "x-likes-db", str(likes), "--catalog", str(catalog)])
+    main(["ingest", "x-likes-db", str(catalog), str(likes)])
     human = capsys.readouterr().out
     assert "source_kind: x-likes-db" in human
     assert str(tmp_path) not in human

@@ -264,3 +264,192 @@ class RemoteQueryService:
 
     def post_flags(self, post_id: int) -> list[dict[str, Any]]:
         return list_post_flag_observations(self.database, post_id)
+
+
+MAX_RAW_LIST_LIMIT = 200
+DEFAULT_RAW_MAX_BYTES = 32_768
+MAX_RAW_MAX_BYTES = 512 * 1024
+
+
+def _redact_url_query(value: str, *, _secrets: frozenset[str]) -> str:
+    """Strip any secret-named query parameter and fragment from a URL."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    from media_catalog.adapters.gelbooru.redaction import REDACTED, sanitize_url
+
+    cleaned = sanitize_url(value)
+    parts = urlsplit(cleaned)
+    if not parts.query and not parts.fragment:
+        return cleaned
+    pairs = [
+        (key, REDACTED if key.lower() in _secrets else item)
+        for key, item in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))
+
+
+def _redact_payload_value(value: Any, *, _secrets: frozenset[str]) -> Any:
+    """Recursively redact secret keys, credential query params, and local paths."""
+    from media_catalog.adapters.gelbooru.redaction import REDACTED
+
+    if isinstance(value, dict):
+        redacted: dict[str, Any] = {}
+        for key, item in value.items():
+            key_text = str(key)
+            if key_text.lower() in _secrets:
+                redacted[key_text] = REDACTED
+            else:
+                redacted[key_text] = _redact_payload_value(item, _secrets=_secrets)
+        return redacted
+    if isinstance(value, list):
+        return [_redact_payload_value(item, _secrets=_secrets) for item in value]
+    if isinstance(value, str):
+        if value.startswith(("http://", "https://")):
+            return _redact_url_query(value, _secrets=_secrets)
+        if value.startswith(("/", "\\\\")) and len(value) > 1:
+            return "<redacted-path>"
+    return value
+
+
+def list_raw_observations(
+    database: CatalogDatabase | Path | str,
+    *,
+    platform: str | None = None,
+    object_kind: str | None = None,
+    remote_run_id: int | None = None,
+    status: str | None = None,
+    limit: int = 50,
+    after: int | None = None,
+) -> dict[str, Any]:
+    """Bounded, metadata-only listing of retained raw observations (no BLOBs)."""
+    if limit <= 0 or limit > MAX_RAW_LIST_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_RAW_LIST_LIMIT}")
+    if after is not None and after < 0:
+        raise ValueError("after must not be negative")
+
+    clauses = ["ro.raw_observation_id > ?"]
+    params: list[object] = [after or 0]
+    if platform is not None:
+        clauses.append("pl.platform_key = ?")
+        params.append(platform)
+    if object_kind is not None:
+        clauses.append("ro.object_kind = ?")
+        params.append(object_kind)
+    if remote_run_id is not None:
+        clauses.append("ro.remote_run_id = ?")
+        params.append(remote_run_id)
+    if status is not None:
+        clauses.append("ro.status = ?")
+        params.append(status)
+    params.append(limit + 1)
+
+    with _connection(database) as connection:
+        rows = connection.execute(
+            f"""SELECT ro.raw_observation_id, ro.raw_payload_id,
+                       pl.platform_key AS platform, ro.object_kind, ro.native_id,
+                       ro.media_type, ro.source_schema, ro.status, ro.observed_at,
+                       ro.import_run_id, ro.remote_run_id, ro.remote_request_id,
+                       ro.adapter_version, ro.schema_version,
+                       ro.transport_key, ro.transport_version,
+                       rp.sha256, rp.byte_size
+                  FROM raw_observations ro
+                  JOIN raw_payloads rp ON rp.raw_payload_id = ro.raw_payload_id
+             LEFT JOIN platforms pl ON pl.platform_id = ro.platform_id
+                 WHERE {" AND ".join(clauses)}
+                 ORDER BY ro.raw_observation_id
+                 LIMIT ?""",
+            params,
+        ).fetchall()
+
+    has_more = len(rows) > limit
+    visible = rows[:limit]
+    results = [dict(row) for row in visible]
+    return {
+        "filters": {
+            "platform": platform,
+            "object_kind": object_kind,
+            "remote_run_id": remote_run_id,
+            "status": status,
+        },
+        "limit": limit,
+        "after": after,
+        "continuation": int(visible[-1]["raw_observation_id"]) if has_more and visible else None,
+        "has_more": has_more,
+        "count": len(results),
+        "results": results,
+    }
+
+
+def get_raw_observation(
+    database: CatalogDatabase | Path | str,
+    raw_observation_id: int,
+    *,
+    max_bytes: int = DEFAULT_RAW_MAX_BYTES,
+) -> dict[str, Any] | None:
+    """Inspect one raw observation with redacted, size-bounded payload preview."""
+    import json
+
+    from media_catalog.adapters.gelbooru.redaction import CREDENTIAL_QUERY_PARAMS
+    from media_catalog.remote_sync.request_gate import SECRET_PARAMETER_NAMES
+
+    if raw_observation_id <= 0:
+        raise ValueError("raw observation id must be positive")
+    if max_bytes <= 0 or max_bytes > MAX_RAW_MAX_BYTES:
+        raise ValueError(f"max_bytes must be between 1 and {MAX_RAW_MAX_BYTES}")
+
+    with _connection(database) as connection:
+        row = connection.execute(
+            """SELECT ro.raw_observation_id, ro.raw_payload_id,
+                      pl.platform_key AS platform, ro.object_kind, ro.native_id,
+                      ro.media_type, ro.source_schema, ro.status, ro.observed_at,
+                      ro.import_run_id, ro.remote_run_id, ro.remote_request_id,
+                      ro.adapter_version, ro.schema_version,
+                      ro.transport_key, ro.transport_version,
+                      rp.sha256, rp.byte_size, rp.payload
+                 FROM raw_observations ro
+                 JOIN raw_payloads rp ON rp.raw_payload_id = ro.raw_payload_id
+            LEFT JOIN platforms pl ON pl.platform_id = ro.platform_id
+                WHERE ro.raw_observation_id = ?""",
+            (raw_observation_id,),
+        ).fetchone()
+    if row is None:
+        return None
+
+    secret_keys = frozenset(
+        k.lower() for k in (*SECRET_PARAMETER_NAMES, *CREDENTIAL_QUERY_PARAMS, "set-cookie")
+    )
+    raw_bytes = bytes(row["payload"])
+    media_type = str(row["media_type"])
+    result = {key: row[key] for key in row.keys() if key != "payload"}  # noqa: SIM118
+    byte_size = int(row["byte_size"])
+
+    if "json" in media_type.lower():
+        try:
+            decoded = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            sanitized = _redact_payload_value(decoded, _secrets=secret_keys)
+            rendered = json.dumps(sanitized, ensure_ascii=False, sort_keys=True, indent=2)
+            encoded = rendered.encode("utf-8")
+            truncated = len(encoded) > max_bytes
+            if truncated:
+                preview = encoded[:max_bytes].decode("utf-8", errors="ignore")
+                result["payload_preview"] = preview
+                result["payload_format"] = "json_truncated"
+            else:
+                result["payload_preview"] = sanitized
+                result["payload_format"] = "json"
+            result["truncated"] = truncated
+            return result
+        except (ValueError, TypeError):
+            pass
+
+    if media_type.lower().startswith("text/") or "xml" in media_type.lower():
+        sliced = raw_bytes[:max_bytes].decode("utf-8", errors="replace")
+        result["payload_preview"] = sliced
+        result["payload_format"] = "text"
+        result["truncated"] = byte_size > max_bytes
+        return result
+
+    result["payload_preview"] = None
+    result["payload_format"] = "binary"
+    result["truncated"] = byte_size > 0
+    return result

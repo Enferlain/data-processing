@@ -44,6 +44,12 @@ def register(commands: argparse._SubParsersAction) -> None:
     search.add_argument("catalog", type=Path)
     search.add_argument("query")
     search.add_argument("--event", choices=("liked", "bookmarked"))
+    search.add_argument("--limit", type=int, default=50)
+    search.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="explicitly rebuild FTS5 search indexes before searching (writes index tables)",
+    )
     add_json(search)
     backup = commands.add_parser(
         "backup",
@@ -112,6 +118,32 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 destination=arguments.dest,
                 keep=arguments.keep,
             ).as_dict(),
+        }
+    if arguments.command == "search":
+        from media_catalog.projections.search import search_catalog
+
+        if arguments.rebuild:
+            with CatalogDatabase(arguments.catalog) as database:
+                rebuilt = database.rebuild_search_index()
+                result = search_catalog(
+                    database,
+                    arguments.query,
+                    event_type=arguments.event,
+                    limit=arguments.limit,
+                )
+            return {
+                "catalog": public_path(arguments.catalog),
+                "rebuilt": rebuilt,
+                **result,
+            }
+        return {
+            "catalog": public_path(arguments.catalog),
+            **search_catalog(
+                arguments.catalog,
+                arguments.query,
+                event_type=arguments.event,
+                limit=arguments.limit,
+            ),
         }
     if arguments.command == "restore":
         return {

@@ -29,8 +29,8 @@ def register(commands: argparse._SubParsersAction) -> None:
     sources = ingest.add_subparsers(dest="source_kind", required=True)
     for source_kind in ("x-likes-db", "xarchive"):
         source = sources.add_parser(source_kind)
+        source.add_argument("catalog", type=Path)
         source.add_argument("source", type=Path)
-        source.add_argument("--catalog", type=Path, required=True)
         add_json(source)
     folder = sources.add_parser(
         "folder",
@@ -40,7 +40,7 @@ def register(commands: argparse._SubParsersAction) -> None:
             " bytes, filenames are never trusted; no posts or identities are created"
         ),
     )
-    folder.add_argument("--catalog", type=Path, required=True)
+    folder.add_argument("catalog", type=Path)
     folder.add_argument("source", type=Path, help="directory to scan non-recursively")
     folder.add_argument("--note")
     add_json(folder)

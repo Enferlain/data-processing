@@ -96,7 +96,7 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | 6.2 | Browsing/inspection surfaces execute on live 5.93 GiB catalog via zero-copy `open_read_only_query` / `read_connection` (`media`, `assets`, `lookup runs`, `metadata runs`, `export`, `library`, `download-plan`) — 0.45–0.62 s, 55–60 MiB peak RSS, zero sidecars on clean checkpoints | **Operational** |
 | 6.3 | Account-candidate review has no queue and has never fired | Implemented but disconnected |
 | 6.4 | Expansion plans not executable until estimates run; estimates never run | Partially implemented |
-| 6.5 | Search excludes attribution artists | Partially implemented | coverage stops at post text + author-role snapshots; attribution names/aliases and tags unsearched; per-query FTS rebuild; live index empty (never exercised) |
+| 6.5 | Name/alias/tag search coverage | **Operational** | FTS5 tables (`post_search`, `attribution_search`, `tag_search`) maintained by `rowid`-keyed incremental triggers; zero per-query rebuild; live `search butterchalk` runs read-only in 0.546 s / 57.7 MiB RSS finding attribution artists, tags, and linked posts |
 | 6.6 | Interruption recovery strong on bounded paths (checkpoints, budgets), weak on full scans (`discover-links` one transaction) | Operational with limitations |
 
 Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md).
@@ -105,12 +105,12 @@ Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md
 
 | # | capability | status | one-line assessment |
 | --- | --- | --- | --- |
-| 7.1 | Search by id/name/alias/tag/URL/hash | Partially implemented | URL resolve ✅; post-text + author-snapshot search implemented (fixture-proven); attribution names/aliases/tags not covered; hash search fails on live size |
-| 7.2 | Browse artists/accounts/posts/occurrences/works | Operational with limitations | dossier + portfolio + occurrence/asset/run browsing all execute live (0.47–0.62 s, 55–60 MiB RSS as of 2026-12-23); raw payload inspection CLI still missing |
-| 7.3 | Inspect provenance/evidence | Operational with limitations | match-show, as-of, timeline, dossier; raw payloads not CLI-inspectable |
+| 7.1 | Search by id/name/alias/tag/URL/hash | Operational with limitations | URL resolve ✅; posts, author snapshots, attribution names/aliases, and tags all searchable via incremental FTS5 (`0.47–0.55 s` live, read-only, zero sidecars); hash search works via `assets list --sha256` |
+| 7.2 | Browse artists/accounts/posts/occurrences/works | Operational | dossier, portfolio, occurrence/asset/run browsing, `observations` (0.515 s), and `raw list|show` (0.46–0.49 s, redacted/bounded) all execute live with zero sidecars |
+| 7.3 | Inspect provenance/evidence | Operational | `match-show`, `as-of`, `timeline`, `dossier`, `resolve report` (0.657 s live), and `raw list|show` (redacted, size-bounded) all execute read-only live |
 | 7.4 | View holdings & missing content | Partially implemented | per-identity portfolio coverage ✅; no catalog-wide holdings/missing report |
 | 7.5 | Select works/representations for acquisition | Operational with limitations | plan preview + scoping work; scoping needs internal identity IDs |
-| 7.6 | Organize personal collections/imported preferences | Partially implemented | likes/bookmarks retained as evidence with provenance; no collection browsing surface |
+| 7.6 | Organize personal collections/imported preferences | Operational with limitations | likes/bookmarks retained as evidence with provenance; `catalog observations` provides paginated collection browsing with provenance (0.515 s live) |
 | 7.7 | Review ambiguous cases & correct errors | Operational with limitations | queue + localhost UI work (76 s live); account queue missing; corrections append-only (22 reversals proven) |
 | 7.8 | Export useful structured datasets | Operational | `export plan` and `export run` execute live on 5.93 GiB catalog (0.45–0.54 s, 55–57 MiB RSS, zero sidecars as of 2026-12-23) with full spec/selection digests |
 | 7.9 | Surfaces | Partially implemented | CLI (45 commands) + localhost review UI; no general web UI (deferred by design) |

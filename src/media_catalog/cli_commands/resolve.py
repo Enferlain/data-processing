@@ -76,11 +76,27 @@ def register(commands: argparse._SubParsersAction) -> None:
         help="bound on confirmations per apply run (default 500)",
     )
     add_json(run)
+    report = resolve_commands.add_parser(
+        "report",
+        description=(
+            "Read-only summary of identities, candidate lanes, policy rule reach,"
+            " and retained match evidence"
+        ),
+    )
+    report.add_argument("catalog", type=Path)
+    add_json(report)
 
 
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
-    from media_catalog.resolution.report import run_resolution
+    from media_catalog.persistence.reads import read_connection
+    from media_catalog.resolution.report import resolution_state_report, run_resolution
 
+    if arguments.resolve_command == "report":
+        with read_connection(arguments.catalog) as connection:
+            return {
+                "catalog": public_path(arguments.catalog),
+                **resolution_state_report(connection),
+            }
     if arguments.resolve_command != "run":
         raise ValueError(f"unsupported resolve command: {arguments.resolve_command}")
     with CatalogDatabase(arguments.catalog) as database:

@@ -32,8 +32,8 @@ database for backup so its WAL sidecar is fully checkpointed.
 First create a legacy database with `x-likes`, then import it without modifying the source:
 
 ```bash
-uv run catalog ingest x-likes-db /private/x-likes/likes.sqlite3 \
-  --catalog catalog-output/catalog.sqlite3
+uv run catalog ingest x-likes-db catalog-output/catalog.sqlite3 \
+  /private/x-likes/likes.sqlite3
 ```
 
 Accounts, profile metadata, posts, unavailable/tombstone state, liked observations, media URLs,
@@ -43,8 +43,8 @@ paths are non-owning references; files are not copied. Missing referenced files 
 ## Import xarchive bookmarks
 
 ```bash
-uv run catalog ingest xarchive /private/bookmarks.json \
-  --catalog catalog-output/catalog.sqlite3
+uv run catalog ingest xarchive catalog-output/catalog.sqlite3 \
+  /private/bookmarks.json
 ```
 
 The importer retains raw bookmark objects and normalizes posts, real account fields, folders,

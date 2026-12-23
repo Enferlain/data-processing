@@ -453,3 +453,138 @@ def verify_acknowledgement(report: dict[str, Any], acknowledgement: str | None) 
             f" report digest {report.get('report_digest')!r} — re-run the dry-run"
             " and acknowledge the current report"
         )
+
+
+def resolution_state_report(connection: sqlite3.Connection) -> dict[str, Any]:
+    """Read-only summary of identities, candidate lanes, policy provenance, and evidence."""
+    identities_total = int(connection.execute("SELECT COUNT(*) FROM identities").fetchone()[0])
+    identity_accounts = int(
+        connection.execute("SELECT COUNT(*) FROM identity_accounts").fetchone()[0]
+    )
+    identity_entities = int(
+        connection.execute("SELECT COUNT(*) FROM identity_attribution_entities").fetchone()[0]
+    )
+    mix_row = connection.execute(
+        """SELECT
+               SUM(CASE WHEN has_acc AND has_ent THEN 1 ELSE 0 END) AS both_kinds,
+               SUM(CASE WHEN NOT has_acc AND has_ent THEN 1 ELSE 0 END) AS entity_only,
+               SUM(CASE WHEN has_acc AND NOT has_ent THEN 1 ELSE 0 END) AS account_only,
+               SUM(CASE WHEN NOT has_acc AND NOT has_ent THEN 1 ELSE 0 END) AS empty
+             FROM (
+                 SELECT i.identity_id,
+                        EXISTS (
+                            SELECT 1 FROM identity_accounts ia WHERE ia.identity_id = i.identity_id
+                        ) AS has_acc,
+                        EXISTS (
+                            SELECT 1 FROM identity_attribution_entities ie
+                             WHERE ie.identity_id = i.identity_id
+                        ) AS has_ent
+                   FROM identities i
+             )"""
+    ).fetchone()
+
+    def _lane_states(table: str) -> dict[str, int]:
+        rows = connection.execute(
+            f"SELECT current_state, COUNT(*) AS count FROM {table} GROUP BY current_state"
+        ).fetchall()
+        return {str(row["current_state"]): int(row["count"]) for row in rows}
+
+    confirmed_unmembered = int(
+        connection.execute(
+            """SELECT COUNT(*)
+                 FROM attribution_match_candidates c
+                WHERE c.current_state = 'confirmed'
+                  AND (
+                      NOT EXISTS (
+                          SELECT 1 FROM identity_attribution_entities ie
+                           WHERE ie.attribution_entity_id = c.subject_attribution_id
+                      )
+                      OR (
+                          c.target_account_id IS NOT NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM identity_accounts ia
+                               WHERE ia.account_id = c.target_account_id
+                          )
+                      )
+                      OR (
+                          c.target_attribution_id IS NOT NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM identity_attribution_entities ie
+                               WHERE ie.attribution_entity_id = c.target_attribution_id
+                          )
+                      )
+                      OR (c.target_account_id IS NULL AND c.target_attribution_id IS NULL)
+                  )"""
+        ).fetchone()[0]
+    )
+
+    decisions = {
+        table: int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+        for table in (
+            "attribution_candidate_decisions",
+            "account_candidate_decisions",
+            "post_candidate_decisions",
+            "handle_binding_decisions",
+        )
+    }
+
+    provenance_by_rule: dict[str, int] = {}
+    provenance_by_ledger_author: list[dict[str, Any]] = []
+    for row in connection.execute(
+        """SELECT ledger, decision_author, COALESCE(rule_id, '') AS rule_id, COUNT(*) AS count
+             FROM decision_provenance
+            GROUP BY ledger, decision_author, COALESCE(rule_id, '')
+            ORDER BY ledger, decision_author, rule_id"""
+    ):
+        count = int(row["count"])
+        rule_id = str(row["rule_id"])
+        if rule_id:
+            provenance_by_rule[rule_id] = provenance_by_rule.get(rule_id, 0) + count
+        provenance_by_ledger_author.append(
+            {
+                "ledger": str(row["ledger"]),
+                "decision_author": str(row["decision_author"]),
+                "rule_id": rule_id or None,
+                "count": count,
+            }
+        )
+
+    evidence_by_kind = {
+        str(row["evidence_kind"]): int(row["count"])
+        for row in connection.execute(
+            """SELECT evidence_kind, COUNT(*) AS count
+                 FROM match_evidence
+                GROUP BY evidence_kind
+                ORDER BY count DESC, evidence_kind"""
+        )
+    }
+
+    return {
+        "identities": {
+            "total": identities_total,
+            "identity_accounts": identity_accounts,
+            "identity_attribution_entities": identity_entities,
+            "membership_mix": {
+                "both": int(mix_row["both_kinds"] or 0),
+                "entity_only": int(mix_row["entity_only"] or 0),
+                "account_only": int(mix_row["account_only"] or 0),
+                "empty": int(mix_row["empty"] or 0),
+            },
+        },
+        "candidates": {
+            "attribution": _lane_states("attribution_match_candidates"),
+            "account": _lane_states("account_match_candidates"),
+            "post": _lane_states("post_match_candidates"),
+            "confirmed_attribution_unmembered": confirmed_unmembered,
+        },
+        "decisions": decisions,
+        "decision_provenance": {
+            "total": sum(item["count"] for item in provenance_by_ledger_author),
+            "by_rule": dict(sorted(provenance_by_rule.items())),
+            "breakdown": provenance_by_ledger_author,
+        },
+        "match_evidence": {
+            "total": sum(evidence_by_kind.values()),
+            "by_kind": evidence_by_kind,
+        },
+    }

@@ -15,6 +15,7 @@ from media_catalog.cli_commands import (
     dossier,
     export,
     ingest,
+    inspect,
     library,
     lookup,
     maintenance,
@@ -45,6 +46,7 @@ FAMILIES = (
     review,
     tags,
     maintenance,
+    inspect,
     library,
 )
 
@@ -57,6 +59,7 @@ __all__ = [
     "dossier",
     "export",
     "ingest",
+    "inspect",
     "library",
     "lookup",
     "maintenance",

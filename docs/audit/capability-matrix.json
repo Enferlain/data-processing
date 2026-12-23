@@ -576,13 +576,13 @@
         {
           "id": "6.5",
           "capability": "name search coverage",
-          "status": "Partially implemented",
+          "status": "Operational",
           "evidence": [
             "search covers post text + author-role snapshots only (database.py search)",
             "live FTS table 0 rows (never exercised)",
             "per-query FTS rebuild"
           ],
-          "notes": "attribution names/aliases and tags unsearched"
+          "notes": "Incremental trigger-maintained FTS5 across post_search, attribution_search, and tag_search (no per-query rebuild); live search butterchalk 0.546s / 57.7 MiB RSS"
         },
         {
           "id": "6.6",
@@ -603,32 +603,32 @@
         {
           "id": "7.1",
           "capability": "search by id/name/tag/URL/hash",
-          "status": "Partially implemented",
+          "status": "Operational with limitations",
           "evidence": [
             "URL resolve works",
             "post-text + author-snapshot search implemented (fixture-proven)",
             "attribution names/tags not covered",
             "hash search fails on live size"
           ],
-          "notes": ""
+          "notes": "URL resolve, assets --sha256, and incremental FTS5 across posts, author snapshots, attribution names/aliases, and tags (0.47-0.55s live, read-only)"
         },
         {
           "id": "7.2",
           "capability": "browsing",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
             "dossier+portfolio work; occurrence/asset browsing fails on live"
           ],
-          "notes": "dossier, portfolio, and occurrence/asset/run browsing all execute live (0.47-0.62s, 55-60 MiB RSS); raw payload inspection CLI still missing"
+          "notes": "dossier, portfolio, occurrence/asset/run browsing, catalog observations (0.515s), and catalog raw list|show (0.46-0.49s, redacted/bounded) all work live"
         },
         {
           "id": "7.3",
           "capability": "provenance inspection",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
             "match-show/as-of/timeline/dossier"
           ],
-          "notes": "raw not CLI-inspectable"
+          "notes": "match-show, as-of, timeline, dossier, resolve report (0.657s live), and raw list|show (redacted/bounded) all execute read-only live"
         },
         {
           "id": "7.4",
@@ -651,11 +651,11 @@
         {
           "id": "7.6",
           "capability": "collections & preferences",
-          "status": "Partially implemented",
+          "status": "Operational with limitations",
           "evidence": [
             "retained as evidence; no browsing surface"
           ],
-          "notes": ""
+          "notes": "catalog observations provides paginated collection browsing over retained likes/bookmarks with provenance (0.515s live)"
         },
         {
           "id": "7.7",
@@ -775,5 +775,5 @@
     }
   ],
   "updated_from": "2026-12-22",
-  "schema_version_live": 55
+  "schema_version_live": 56
 }

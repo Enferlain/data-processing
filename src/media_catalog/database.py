@@ -509,18 +509,166 @@ class CatalogDatabase:
                    post_id UNINDEXED, text_content, author_handle, author_name, author_bio
                )"""
         )
+        self.connection.execute(
+            """CREATE VIRTUAL TABLE IF NOT EXISTS attribution_search USING fts5(
+                   attribution_entity_id UNINDEXED, name, name_kind UNINDEXED
+               )"""
+        )
+        self.connection.execute(
+            """CREATE VIRTUAL TABLE IF NOT EXISTS tag_search USING fts5(
+                   tag_id UNINDEXED, name, category UNINDEXED
+               )"""
+        )
+        self._install_search_triggers()
         return "fts5"
 
-    def rebuild_search_index(self) -> None:
+    def _install_search_triggers(self) -> None:
+        # Maintain FTS5 tables incrementally on rowid so updates are O(log N)
+        # and ordinary searches never rebuild indexes.
+        def author_field(col: str) -> str:
+            return (
+                f"COALESCE((SELECT s.{col} FROM post_participants pp "
+                "JOIN account_snapshots s ON s.account_id = pp.account_id "
+                "WHERE pp.post_id = {pid} AND pp.role = 'author' "
+                "ORDER BY s.observed_at DESC, s.account_snapshot_id DESC LIMIT 1), '')"
+            )
+
+        refresh_post_sql = (
+            "DELETE FROM post_search WHERE rowid = {pid}; "
+            "INSERT INTO post_search (rowid, post_id, text_content, "
+            "author_handle, author_name, author_bio) "
+            "SELECT p.post_id, p.post_id, COALESCE(p.text_content, ''), "
+            + author_field("handle")
+            + ", "
+            + author_field("display_name")
+            + ", "
+            + author_field("bio")
+            + " FROM posts p WHERE p.post_id = {pid};"
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_ai AFTER INSERT ON posts
+                BEGIN
+                    {refresh_post_sql.format(pid="NEW.post_id")}
+                END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_au
+                AFTER UPDATE OF text_content ON posts
+                BEGIN
+                    {refresh_post_sql.format(pid="NEW.post_id")}
+                END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS post_search_ad AFTER DELETE ON posts
+               BEGIN
+                   DELETE FROM post_search WHERE rowid = OLD.post_id;
+               END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_pp_ai
+                AFTER INSERT ON post_participants
+                WHEN NEW.role = 'author'
+                BEGIN
+                    {refresh_post_sql.format(pid="NEW.post_id")}
+                END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_pp_au
+                AFTER UPDATE OF role, account_id ON post_participants
+                WHEN NEW.role = 'author' OR OLD.role = 'author'
+                BEGIN
+                    {refresh_post_sql.format(pid="NEW.post_id")}
+                END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_as_ai
+                AFTER INSERT ON account_snapshots
+                BEGIN
+                    DELETE FROM post_search WHERE rowid IN (
+                        SELECT post_id FROM post_participants
+                         WHERE account_id = NEW.account_id AND role = 'author'
+                    );
+                    INSERT INTO post_search (
+                        rowid, post_id, text_content, author_handle, author_name, author_bio
+                    )
+                    SELECT p.post_id, p.post_id, COALESCE(p.text_content, ''),
+                           {author_field("handle").format(pid="p.post_id")},
+                           {author_field("display_name").format(pid="p.post_id")},
+                           {author_field("bio").format(pid="p.post_id")}
+                      FROM posts p
+                     WHERE p.post_id IN (
+                         SELECT post_id FROM post_participants
+                          WHERE account_id = NEW.account_id AND role = 'author'
+                     );
+                END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS attribution_search_ai
+               AFTER INSERT ON attribution_names
+               BEGIN
+                   DELETE FROM attribution_search WHERE rowid = NEW.attribution_name_id;
+                   INSERT INTO attribution_search (rowid, attribution_entity_id, name, name_kind)
+                   VALUES (
+                       NEW.attribution_name_id, NEW.attribution_entity_id,
+                       NEW.name, NEW.name_kind
+                   );
+               END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS attribution_search_au
+               AFTER UPDATE OF name, name_kind ON attribution_names
+               BEGIN
+                   DELETE FROM attribution_search WHERE rowid = NEW.attribution_name_id;
+                   INSERT INTO attribution_search (rowid, attribution_entity_id, name, name_kind)
+                   VALUES (
+                       NEW.attribution_name_id, NEW.attribution_entity_id,
+                       NEW.name, NEW.name_kind
+                   );
+               END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS attribution_search_ad
+               AFTER DELETE ON attribution_names
+               BEGIN
+                   DELETE FROM attribution_search WHERE rowid = OLD.attribution_name_id;
+               END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS tag_search_ai
+               AFTER INSERT ON tags
+               BEGIN
+                   DELETE FROM tag_search WHERE rowid = NEW.tag_id;
+                   INSERT INTO tag_search (rowid, tag_id, name, category)
+                   VALUES (NEW.tag_id, NEW.tag_id, NEW.name, NEW.category);
+               END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS tag_search_au
+               AFTER UPDATE OF name, category ON tags
+               BEGIN
+                   DELETE FROM tag_search WHERE rowid = NEW.tag_id;
+                   INSERT INTO tag_search (rowid, tag_id, name, category)
+                   VALUES (NEW.tag_id, NEW.tag_id, NEW.name, NEW.category);
+               END"""
+        )
+        self.connection.execute(
+            """CREATE TRIGGER IF NOT EXISTS tag_search_ad
+               AFTER DELETE ON tags
+               BEGIN
+                   DELETE FROM tag_search WHERE rowid = OLD.tag_id;
+               END"""
+        )
+
+    def rebuild_search_index(self) -> dict[str, int]:
         if self.search_backend != "fts5":
-            return
+            return {"posts": 0, "attribution_names": 0, "tags": 0}
         with self.transaction():
             self.connection.execute("DELETE FROM post_search")
             self.connection.execute(
                 """INSERT INTO post_search (
-                       post_id, text_content, author_handle, author_name, author_bio
+                       rowid, post_id, text_content, author_handle, author_name, author_bio
                    )
-                   SELECT p.post_id, COALESCE(p.text_content, ''),
+                   SELECT p.post_id, p.post_id, COALESCE(p.text_content, ''),
                           COALESCE((
                               SELECT s.handle
                               FROM post_participants pp
@@ -544,6 +692,29 @@ class CatalogDatabase:
                           ), '')
                    FROM posts p"""
             )
+            self.connection.execute("DELETE FROM attribution_search")
+            self.connection.execute(
+                """INSERT INTO attribution_search (rowid, attribution_entity_id, name, name_kind)
+                   SELECT attribution_name_id, attribution_entity_id, name, name_kind
+                     FROM attribution_names"""
+            )
+            self.connection.execute("DELETE FROM tag_search")
+            self.connection.execute(
+                """INSERT INTO tag_search (rowid, tag_id, name, category)
+                   SELECT tag_id, tag_id, name, category FROM tags"""
+            )
+            counts = {
+                "posts": int(
+                    self.connection.execute("SELECT COUNT(*) FROM post_search").fetchone()[0]
+                ),
+                "attribution_names": int(
+                    self.connection.execute("SELECT COUNT(*) FROM attribution_search").fetchone()[0]
+                ),
+                "tags": int(
+                    self.connection.execute("SELECT COUNT(*) FROM tag_search").fetchone()[0]
+                ),
+            }
+        return counts
 
     def search(
         self, query: str, *, event_type: str | None = None, backend: str | None = None
@@ -553,6 +724,8 @@ class CatalogDatabase:
             raise ValueError(f"unsupported search backend: {selected_backend}")
         if selected_backend == "fts5" and self.search_backend != "fts5":
             selected_backend = "like"
+        # Never rebuild FTS indexes inside a query; triggers maintain them
+        # incrementally and explicit backfill runs via rebuild_search_index().
         parameters: list[object]
         event_clause = ""
         if event_type is not None:
@@ -562,11 +735,12 @@ class CatalogDatabase:
                 "AND o.event_type = ?)"
             )
         if selected_backend == "fts5":
-            self.rebuild_search_index()
             phrase = f'"{query.replace(chr(34), chr(34) * 2)}"'
             sql = (
-                "SELECT p.platform_id, p.native_post_id, p.text_content "
-                "FROM post_search s JOIN posts p ON p.post_id = s.post_id "
+                "SELECT pl.platform_key, p.native_post_id, p.text_content "
+                "FROM post_search s "
+                "JOIN posts p ON p.post_id = s.post_id "
+                "JOIN platforms pl ON pl.platform_id = p.platform_id "
                 "WHERE post_search MATCH ?" + event_clause + " ORDER BY p.post_id"
             )
             parameters = [phrase]
@@ -574,7 +748,9 @@ class CatalogDatabase:
             escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{escaped}%"
             sql = (
-                "SELECT p.platform_id, p.native_post_id, p.text_content FROM posts p "
+                "SELECT pl.platform_key, p.native_post_id, p.text_content "
+                "FROM posts p "
+                "JOIN platforms pl ON pl.platform_id = p.platform_id "
                 "WHERE (COALESCE(p.text_content, '') LIKE ? ESCAPE '\\' "
                 "OR EXISTS (SELECT 1 FROM post_participants pp "
                 "JOIN account_snapshots s ON s.account_id = pp.account_id "
@@ -588,15 +764,11 @@ class CatalogDatabase:
             parameters = [pattern, pattern, pattern, pattern]
         if event_type is not None:
             parameters.append(event_type)
-        rows = []
-        for row in self.connection.execute(sql, parameters):
-            platform_key = self.connection.execute(
-                "SELECT platform_key FROM platforms WHERE platform_id = ?", (row["platform_id"],)
-            ).fetchone()[0]
-            rows.append(
-                {
-                    "post": f"{platform_key}:{row['native_post_id']}",
-                    "text": row["text_content"],
-                }
-            )
+        rows = [
+            {
+                "post": f"{row['platform_key']}:{row['native_post_id']}",
+                "text": row["text_content"],
+            }
+            for row in self.connection.execute(sql, parameters)
+        ]
         return {"search_backend": selected_backend, "results": rows}
