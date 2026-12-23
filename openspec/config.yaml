@@ -1,5 +1,11 @@
 schema: spec-driven
 
+context: |
+  Do not put or leave bead IDs, OpenSpec/change names, task/phase/roadmap labels,
+  review-round/finding citations, or plan/decision doc references in source or test
+  docstrings and comments. Explain the technical contract or rationale directly; keep
+  tracking and history in Beads, OpenSpec, git history, and CHANGELOG.md.
+
 # Project context (optional)
 # This is shown to AI when creating artifacts.
 # Add your tech stack, conventions, style guides, domain knowledge, etc.

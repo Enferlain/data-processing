@@ -4,16 +4,12 @@ This file provides instructions and context for AI coding agents working on this
 
 ## Tools
 
-### Search
-
-Prefer rg instead of grep
-
 ### Subagents
 
 Sub agents are enabled by default for research and implementation in this repo, use them as per the instructions. If there are no instructions, ask the user.
 
 - When running model glm-5.3[1m], subagents should run under model glm-5.3-flash[1m].
-- When running a different model, assume that that same model should be reused for subagents.
+- When running Gemini, subagents should be flash (Helium High).
 
 <!-- codebase-memory-mcp:start -->
 ## Codebase Memory
@@ -72,6 +68,13 @@ uv run ty check src/media_catalog/cli.py
 ty targets Python 3.13 and excludes vendored xarchive code. The repository-wide command is a
 required quality gate. Do not add blanket ignores or lower rule severities to make a task appear
 green.
+
+## Docstrings and Comments
+
+Do not put or leave bead IDs (`data-processing-*` or short IDs), OpenSpec/change names, task/phase/roadmap
+labels, review-round/finding citations, or plan/decision doc references in source or test docstrings
+and comments. Explain the technical contract or rationale directly; keep tracking and history in
+Beads (`bd`), OpenSpec, git history, and `CHANGELOG.md`.
 
 ## Changelog
 
