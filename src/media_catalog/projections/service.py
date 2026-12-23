@@ -9,11 +9,12 @@ a network service.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.reads import read_connection
 from media_catalog.persistence.support import now as _utc_now
 from media_catalog.projections import (
     assets,
@@ -86,17 +87,20 @@ def _normalize_as_of(as_of: str | None) -> str:
     return parsed.isoformat().replace("+00:00", "Z")
 
 
-def _spec(database: CatalogDatabase, kind: str, platform: str | None, as_of: str) -> ProjectionSpec:
+def _spec(
+    connection: sqlite3.Connection, kind: str, platform: str | None, as_of: str
+) -> ProjectionSpec:
     module = _KINDS[kind]
     policies = dict(module.POLICIES)
     if platform is not None:
         policies["selection"] = f"{policies['selection']} (platform={platform})"
+    schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
     return ProjectionSpec(
         kind=kind,
         projection_schema_version=PROJECTION_SCHEMA_VERSION,
         policies=policies,
         tool_version=tool_version(),
-        source_schema_version=str(database.schema_version),
+        source_schema_version=str(schema_version),
         as_of=as_of,
     )
 
@@ -133,12 +137,10 @@ def plan_export(
 
     cutoff = _normalize_as_of(as_of)
     _validate(kind, limit, platform, FORMATS, cutoff)
-    with CatalogDatabase.open_read_only(catalog) as database:
+    with read_connection(catalog) as connection:
         module = _KINDS[kind]
-        spec = _spec(database, kind, platform, cutoff)
-        result = _build(
-            module, kind, database.connection, limit=limit, platform=platform, as_of=cutoff
-        )
+        spec = _spec(connection, kind, platform, cutoff)
+        result = _build(module, kind, connection, limit=limit, platform=platform, as_of=cutoff)
     return {
         "catalog": str(catalog),
         **spec.as_dict(),
@@ -164,12 +166,10 @@ def run_export(
 
     cutoff = _normalize_as_of(as_of)
     _validate(kind, limit, platform, formats, cutoff)
-    with CatalogDatabase.open_read_only(catalog) as database:
+    with read_connection(catalog) as connection:
         module = _KINDS[kind]
-        spec = _spec(database, kind, platform, cutoff)
-        result = _build(
-            module, kind, database.connection, limit=limit, platform=platform, as_of=cutoff
-        )
+        spec = _spec(connection, kind, platform, cutoff)
+        result = _build(module, kind, connection, limit=limit, platform=platform, as_of=cutoff)
     out_dir.mkdir(parents=True, exist_ok=True)
     writers = {"jsonl": output.write_jsonl, "csv": output.write_csv}
     files: list[dict[str, Any]] = []

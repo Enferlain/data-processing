@@ -9,7 +9,7 @@ from media_catalog.persistence.reads import (
     one as _one_on,
 )
 from media_catalog.persistence.reads import (
-    open_read_connection as _connection,
+    read_connection as _connection,
 )
 from media_catalog.persistence.reads import (
     rows as _rows_on,
@@ -24,8 +24,7 @@ def list_acquisition_plans(
 ) -> list[dict[str, Any]]:
     if limit <= 0:
         raise ValueError("limit must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         return _rows_on(
             connection,
             """SELECT acquisition_plan_id, plan_version, selection_digest,
@@ -35,8 +34,6 @@ def list_acquisition_plans(
                ORDER BY acquisition_plan_id DESC LIMIT ?""",
             (limit,),
         )
-    finally:
-        connection.close()
 
 
 def get_acquisition_plan(
@@ -45,8 +42,7 @@ def get_acquisition_plan(
 ) -> dict[str, Any] | None:
     if acquisition_plan_id <= 0:
         raise ValueError("acquisition plan id must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         plan = _one_on(
             connection,
             """SELECT acquisition_plan_id, plan_version, selection_digest,
@@ -77,8 +73,6 @@ def get_acquisition_plan(
             (acquisition_plan_id,),
         )
         return plan
-    finally:
-        connection.close()
 
 
 def list_acquisition_runs(
@@ -91,8 +85,7 @@ def list_acquisition_runs(
         raise ValueError("limit must be positive")
     if status is not None:
         validate_acquisition_run_status(status)
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         where = "WHERE ar.status = ?" if status is not None else ""
         parameters: tuple[object, ...] = (status, limit) if status is not None else (limit,)
         return _rows_on(
@@ -112,8 +105,6 @@ def list_acquisition_runs(
                 ORDER BY ar.acquisition_run_id DESC LIMIT ?""",
             parameters,
         )
-    finally:
-        connection.close()
 
 
 def get_acquisition_run(
@@ -122,8 +113,7 @@ def get_acquisition_run(
 ) -> dict[str, Any] | None:
     if acquisition_run_id <= 0:
         raise ValueError("acquisition run id must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         run = _one_on(
             connection,
             """SELECT ar.acquisition_run_id, ar.acquisition_plan_id,
@@ -197,8 +187,6 @@ def get_acquisition_run(
             )
         run["items"] = items
         return run
-    finally:
-        connection.close()
 
 
 def list_retryable_acquisition_items(
@@ -208,8 +196,7 @@ def list_retryable_acquisition_items(
 ) -> list[dict[str, Any]]:
     if acquisition_run_id is not None and acquisition_run_id <= 0:
         raise ValueError("acquisition run id must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         where = "AND ari.acquisition_run_id = ?" if acquisition_run_id is not None else ""
         parameters: tuple[object, ...] = (
             (acquisition_run_id,) if acquisition_run_id is not None else ()
@@ -228,8 +215,6 @@ def list_retryable_acquisition_items(
                 ORDER BY ari.acquisition_run_id, ari.acquisition_run_item_id""",
             parameters,
         )
-    finally:
-        connection.close()
 
 
 class AcquisitionQueryService:

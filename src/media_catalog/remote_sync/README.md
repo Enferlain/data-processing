@@ -44,9 +44,9 @@ retained run/request ledgers.
 
 ## Dependencies
 
-`adapters`, `database`, `records`, `writer`, `persistence/support`, `search_index`
-(index refresh), root `links`; `x_enrichment`/`x_timeline` import `x_likes.provider`
-types (the only media_catalog→x_likes edge).
+`adapters`, `database`, `discovery`, `records`, `writer`, `persistence/support`,
+`search_index` (index refresh), root `links`; `x_enrichment`/`x_timeline` import
+`x_likes.provider` types (the only media_catalog→x_likes edge).
 
 ## Associated tests
 

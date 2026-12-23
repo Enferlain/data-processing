@@ -30,6 +30,11 @@ _DIAGNOSTIC = (
     " locally (state older than {hours:g}h)"
 )
 
+_LOOKUP_DIAGNOSTIC = (
+    "reconciled: no finish was recorded — the lookup process was interrupted"
+    " locally (state older than {hours:g}h; requests={requests}, results={results})"
+)
+
 
 def _cutoff(now_iso: str, stale_hours: float) -> str:
     """The exclusive lower bound for 'recent': runs started after this
@@ -102,6 +107,70 @@ def reconcile_interrupted_runs(
         "reconciled": stale,
         "reconciled_count": len(stale),
         "skipped_running_recent": fresh,
+        "stale_hours": stale_hours,
+        "cutoff": cutoff,
+    }
+
+
+def reconcile_interrupted_lookup_runs(
+    database: CatalogDatabase,
+    *,
+    stale_hours: float = DEFAULT_STALE_HOURS,
+    now_fn: Any = None,
+) -> dict[str, Any]:
+    """Mark stale ``running`` candidate lookup runs as ``failed``/``local_persistence``.
+
+    The ``candidate_lookup_runs`` CHECK constraint admits ``local_persistence``
+    (not ``interrupted``) for local non-provider failures; the diagnostic names
+    the local interruption explicitly so operators never mistake it for a
+    storage fault or provider error.  Recorded requests and results stay
+    untouched.
+    """
+    finished_at = (now_fn or now)()
+    cutoff = _cutoff(finished_at, stale_hours)
+    connection = caller_connection(database)
+    stale: list[dict[str, Any]] = []
+    fresh = 0
+    for row in connection.execute(
+        """SELECT candidate_lookup_run_id, strategy, started_at,
+                  request_count, result_count
+             FROM candidate_lookup_runs
+            WHERE status = 'running'
+            ORDER BY candidate_lookup_run_id"""
+    ):
+        if str(row["started_at"]) >= cutoff:
+            fresh += 1
+            continue
+        stale.append(
+            {
+                "candidate_lookup_run_id": int(row["candidate_lookup_run_id"]),
+                "strategy": str(row["strategy"]),
+                "started_at": str(row["started_at"]),
+                "request_count": int(row["request_count"]),
+                "result_count": int(row["result_count"]),
+            }
+        )
+    with database.transaction():
+        for run in stale:
+            diagnostic = _LOOKUP_DIAGNOSTIC.format(
+                hours=stale_hours,
+                requests=run["request_count"],
+                results=run["result_count"],
+            )
+            connection.execute(
+                """UPDATE candidate_lookup_runs
+                      SET status = 'failed',
+                          termination_outcome = 'local_persistence',
+                          diagnostic_summary = ?,
+                          finished_at = ?
+                    WHERE candidate_lookup_run_id = ?
+                      AND status = 'running'""",
+                (diagnostic[:1000], finished_at, run["candidate_lookup_run_id"]),
+            )
+    return {
+        "lookup_reconciled": stale,
+        "lookup_reconciled_count": len(stale),
+        "lookup_skipped_running_recent": fresh,
         "stale_hours": stale_hours,
         "cutoff": cutoff,
     }

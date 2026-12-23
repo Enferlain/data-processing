@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.acquisition.policies import PolicyIdentity, policy_identity_for_platform
-from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.reads import read_connection
 from media_catalog.persistence.support import now as _now
 from media_catalog.records import (
     AcquisitionPlanItemRecord,
@@ -389,6 +390,7 @@ def plan_acquisition(
     selections: Iterable[AcquisitionSelection],
     *,
     max_items: int,
+    allow_wal: bool = True,
     clock: Callable[[], str] = _now,
     policy_resolver: Callable[[str], PolicyIdentity | None] = policy_identity_for_platform,
 ) -> AcquisitionPlanPreview:
@@ -408,20 +410,11 @@ def plan_acquisition(
         unique.append(selection)
     if not unique:
         raise ValueError("at least one acquisition selection is required")
-    if isinstance(database, CatalogDatabase):
-        connection = snapshot_connection(database)
-        close = connection.close
-    else:
-        catalog = CatalogDatabase.open_read_only(Path(database))
-        connection = catalog.connection
-        close = catalog.close
-    try:
+    with read_connection(database, allow_wal=allow_wal) as connection:
         items = tuple(
             evaluate_occurrence_variant(connection, selection, policy_resolver=policy_resolver)
             for selection in unique
         )
-    finally:
-        close()
     created_at = normalize_timestamp(clock())
     selection_digest = _digest(
         [[item.media_occurrence_id, item.variant_key, item.material_digest] for item in items]
@@ -483,6 +476,7 @@ def plan_expansion_acquisition(
     variant: str | None = None,
     availability: str = "available",
     max_items: int,
+    allow_wal: bool = True,
     clock: Callable[[], str] = _now,
     policy_resolver: Callable[[str], PolicyIdentity | None] = policy_identity_for_platform,
 ) -> ExpansionAcquisitionPreview:
@@ -503,14 +497,7 @@ def plan_expansion_acquisition(
         raise ValueError("library expansion plan id must be positive")
     if variant is not None and not variant.strip():
         raise ValueError("variant must not be empty")
-    if isinstance(database, CatalogDatabase):
-        connection = snapshot_connection(database)
-        close = connection.close
-    else:
-        catalog = CatalogDatabase.open_read_only(Path(database))
-        connection = catalog.connection
-        close = catalog.close
-    try:
+    with read_connection(database, allow_wal=allow_wal) as connection:
         plan_row = connection.execute(
             """SELECT library_expansion_plan_id FROM library_expansion_plans
                 WHERE library_expansion_plan_id = ?""",
@@ -554,8 +541,6 @@ def plan_expansion_acquisition(
             )
             for occurrence_id in capped
         )
-    finally:
-        close()
     preview = AcquisitionPlanPreview(
         PLAN_VERSION,
         _digest(

@@ -15,7 +15,7 @@ from media_catalog.persistence.reads import (
     DatabaseSource,
 )
 from media_catalog.persistence.reads import (
-    open_read_connection as _connection,
+    read_connection as _connection,
 )
 
 MAX_PAGE_SIZE = 200
@@ -199,8 +199,7 @@ def list_media_occurrences(
         values.append(expansion_plan_id)
     values.append(limit + 1)
 
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         rows = list(
             connection.execute(
                 _base_select()
@@ -230,8 +229,6 @@ def list_media_occurrences(
             "count": len(results),
             "results": results,
         }
-    finally:
-        connection.close()
 
 
 def _authors(connection: sqlite3.Connection, post_id: int) -> dict[str, Any]:
@@ -370,8 +367,7 @@ def get_media_occurrence(
 
     if media_occurrence_id <= 0:
         raise ValueError("media occurrence id must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         row = connection.execute(
             _base_select() + " WHERE mo.media_occurrence_id = ?",
             (media_occurrence_id,),
@@ -385,8 +381,6 @@ def get_media_occurrence(
             "assets": _assets(connection, media_occurrence_id),
             "sources": _sources(connection, media_occurrence_id),
         }
-    finally:
-        connection.close()
 
 
 class MediaQueryService:

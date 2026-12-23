@@ -1,10 +1,10 @@
-# Foundational capability audit — 2026-12-22
+# Foundational capability audit — 2026-12-22 (living baseline updated 2026-12-23)
 
 Audit of the entire repository and the live catalog (`catalog-output/catalog.sqlite3`,
-5.9 GB, schema 54) against the eight-area foundational capability brief. Scope was
-assessment only: no refactors, no remote acquisition, no model downloads; the live
-catalog was preserved (all queries read-only; the audit's CLI demonstrations ran
-against a throwaway fixture or as read-only derivations).
+5.93 GiB, schema 55 as of 2026-12-23; originally measured at schema 54) against the
+eight-area foundational capability brief. Scope of the initial audit was assessment
+only; Phases 0 and 1 landed on 2026-12-23 (backup, stale-run reconciliation, zero-copy
+read-only access, per-item snapshot elimination, query-plan-verified indexes).
 
 ## The fundamental question
 
@@ -12,37 +12,33 @@ against a throwaway fixture or as read-only derivations).
 > organizing, cross-referencing, verifying and utilizing data across heterogeneous
 > sources using conventional software alone?
 
-**Answer: the gather/organize/cross-reference/verify core is complete, reliable, and
-proven at real scale — roughly 80% of the foundational system exists. The utilize
-half is where it breaks: at the current 5.9 GB the system's own inspection, search,
-and export surfaces fail or crawl, two data-model layers were never activated, and
-every workflow is a hand-sequenced 10–14 command loop. The gaps are overwhelmingly
-integration and activation gaps in already-built machinery, not missing capability.**
+**Answer: the repository has substantial, proven acquisition, provenance, and
+identity-evidence infrastructure, while significant foundational functionality
+remains unfinished — especially search and browsing, activation and ongoing
+consistency of retained data and relationships, identity correction/undo/split,
+remaining retrieval/cross-referencing gaps, and end-to-end workflows across all
+seven input types.** (Per maintainer review on 2026-12-23, no approximate overall
+percentage estimate is used.)
 
-Concretely (all measured, [live-baseline.md](live-baseline.md)):
+Concretely (see [live-baseline.md](live-baseline.md) and the 2026-12-23 updates in
+[completion-plan.md](completion-plan.md)):
 
 - **Works**: 10,276 bounded provider runs across 9 live platforms with honest
   terminal outcomes; 201,710 posts / 196,408 occurrences / 26.3M rows organized;
   1,074 verified assets with total byte dedup; every decision provenance-recorded
   (1,513 policy decisions, zero manual bindings, 40 provider-claim mismatches caught
-  by verification).
-- **Reliability**: idempotent re-runs (a 217k-subject discovery pass yields 534 new
-  rows), resumable checkpoints (772), budget pauses that actually resume, honest
-  failure taxonomies. The identity chain (candidate → evidence → policy → review →
-  identity) is the strongest subsystem in the repository.
-- **Usability — where it fails**: `media`, `assets`, `lookup runs`, `metadata runs`
-  and `export` refuse the live catalog outright (a 512 MiB read-only cap built for a
-  280×-smaller database); `search` cannot find an artist by name (post-text only,
-  empty FTS); browsing requires SQL. Works anchoring sits at 22.7% and the typed
-  relationship graph holds 1 pilot row while read-time substitutes carry the load.
-  The newest backup predates five weeks of decisions.
-
-If P1–P2 of the [completion plan](completion-plan.md) land — re-point the inspection
-queries at live connections (the pattern three projections already use), one index,
-activate the dormant materializers, adopt the operator's 24,160 already-hashed local
-files — the system crosses from "reliable pipeline with an unusable read surface" to
-a genuinely usable local-first catalog. That is weeks of integration work, not new
-infrastructure.
+  by verification). Phases 0–1 (2026-12-23) restored all failing inspection,
+  planning, and export CLI surfaces on the 5.93 GiB catalog (0.45–0.62 s,
+  55–60 MiB peak RSS, zero sidecars on clean checkpoints), eliminated the 2×
+  per-item full-catalog snapshots in acquisition (0.94 ms/item), took a verified
+  backup (`20261223T085337Z.sqlite3`), reconciled both stale running lookup runs,
+  and added six query-plan-verified indexes (+9.18 MiB).
+- **Still unfinished**: search coverage excludes attribution artists and tags (and
+  FTS rebuilds per query); works anchoring sits at 22.7% and the typed relationship
+  graph holds 1 pilot row without ongoing consistency hooks; the 24,160 hashed
+  local files need investigation before any adoption decision; 552 account
+  candidates need automated evidence-based resolution; identity undo/split does
+  not exist yet; and end-to-end workflows are still hand-sequenced commands.
 
 ## Deliverables
 

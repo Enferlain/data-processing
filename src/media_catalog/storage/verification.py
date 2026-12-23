@@ -290,7 +290,7 @@ class AssetStorageVerifier:
         if isinstance(self.catalog, CatalogDatabase):
             return self.catalog, False
         try:
-            return CatalogDatabase.open_read_only(Path(self.catalog)), True
+            return CatalogDatabase.open_read_only_query(Path(self.catalog)), True
         except OSError as error:
             raise VerificationError("catalog could not be opened read-only") from error
 

@@ -8,6 +8,11 @@ from datetime import UTC, datetime
 
 from media_catalog.database import CatalogDatabase
 
+#: The shared image predicate: provider image/* mime spellings plus the X
+#: vocabulary (photo, animated_gif) — both are downloadable images under
+#: the media policies.
+IMAGE_MEDIA_SQL = "(mo.media_type LIKE 'image%' OR mo.media_type IN ('photo', 'animated_gif'))"
+
 
 def caller_connection(database: CatalogDatabase) -> sqlite3.Connection:
     return database.connection

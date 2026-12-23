@@ -1,6 +1,6 @@
 {
   "audit": "foundational capability audit",
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "method": "source-verified claims + read-only live-catalog measurements + offline CLI demonstrations on a throwaway fixture",
   "status_vocabulary": [
     "Complete",
@@ -97,7 +97,7 @@
             "namespaced checkpoints",
             "test_x_timeline_ingestion.py"
           ],
-          "notes": "2 stale running lookup runs need manual reconcile"
+          "notes": "2 stale running lookup runs reconciled 2026-12-23 via extended remote-reconcile (0 running across all ledgers)"
         },
         {
           "id": "1.9",
@@ -511,7 +511,7 @@
           "evidence": [
             "capability complete+tested"
           ],
-          "notes": "OPERATIONAL LAPSE: last backup 2026-11-14 (23MB) vs 5.9GB live"
+          "notes": "Verified backup 20261223T085337Z.sqlite3 (5.68 GiB, SHA-256 verified); restore_catalog zero-copy + shutil.copyfile; doctor reports non-failing lag warning; retention schedule still open"
         },
         {
           "id": "5.9",
@@ -549,11 +549,11 @@
         {
           "id": "6.2",
           "capability": "inspection surfaces on live catalog",
-          "status": "Implemented but disconnected",
+          "status": "Operational",
           "evidence": [
             "media/assets/lookup/metadata/export all fail on 5.9GB (512MiB cap)"
           ],
-          "notes": "top defect"
+          "notes": "All tested inspection/planning/export CLI commands succeed on live 5.93 GiB catalog via open_read_only_query/read_connection (0.45-0.62s, 55-60 MiB RSS, zero sidecars on clean checkpoints)"
         },
         {
           "id": "6.3",
@@ -615,11 +615,11 @@
         {
           "id": "7.2",
           "capability": "browsing",
-          "status": "Partially implemented",
+          "status": "Operational with limitations",
           "evidence": [
             "dossier+portfolio work; occurrence/asset browsing fails on live"
           ],
-          "notes": ""
+          "notes": "dossier, portfolio, and occurrence/asset/run browsing all execute live (0.47-0.62s, 55-60 MiB RSS); raw payload inspection CLI still missing"
         },
         {
           "id": "7.3",
@@ -669,11 +669,11 @@
         {
           "id": "7.8",
           "capability": "exports",
-          "status": "Implemented but disconnected",
+          "status": "Operational",
           "evidence": [
             "export plan fails on live catalog"
           ],
-          "notes": ""
+          "notes": "export plan and export run execute live on 5.93 GiB catalog (0.45-0.54s, 55-57 MiB RSS, zero sidecars)"
         },
         {
           "id": "7.9",
@@ -711,11 +711,11 @@
         {
           "id": "8.3",
           "capability": "residual duplication",
-          "status": "Partially implemented",
+          "status": "Complete",
           "evidence": [
             "3 read-open copies + _IMAGE_MEDIA_SQL x2"
           ],
-          "notes": ""
+          "notes": "Phase 1 residuals resolved: 3 duplicate open-rule copies removed, _IMAGE_MEDIA_SQL hoisted to persistence/support.py"
         },
         {
           "id": "8.4",
@@ -760,7 +760,7 @@
           "evidence": [
             "per-item snapshots; FTS rebuild-per-search; 512MiB cap; missing post_id index; 6GB backups"
           ],
-          "notes": "top defect cluster"
+          "notes": "Zero-copy read path, 0 per-item snapshots (0.94 ms/item live), migration 0055 (6 verified indexes, +9.18 MiB; media_occurrences(post_id) already autoindexed); remaining: FTS rebuild-per-search, discover-links single tx, backup retention schedule"
         },
         {
           "id": "8.9",
@@ -773,5 +773,7 @@
         }
       ]
     }
-  ]
+  ],
+  "updated_from": "2026-12-22",
+  "schema_version_live": 55
 }

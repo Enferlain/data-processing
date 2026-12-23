@@ -16,6 +16,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
+from media_catalog.persistence.support import IMAGE_MEDIA_SQL as _IMAGE_MEDIA_SQL
 from media_catalog.work_graph import WorkComponent, work_components
 
 COVERAGE_VERIFIED = "file_verified"
@@ -25,10 +26,6 @@ COVERAGE_LISTED = "listed_without_occurrence"
 #: Cap per component so a productive identity's report stays bounded; the
 #: remaining candidates are counted, never silently dropped.
 MAX_CANDIDATES_PER_COMPONENT = 4
-
-#: The image predicate shared with harvest selection: provider image/*
-#: mime spellings plus the X vocabulary (photo, animated_gif).
-_IMAGE_MEDIA_SQL = "(mo.media_type LIKE 'image%' OR mo.media_type IN ('photo', 'animated_gif'))"
 
 
 @dataclass(frozen=True, slots=True)

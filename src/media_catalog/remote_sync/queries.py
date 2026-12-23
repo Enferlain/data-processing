@@ -4,16 +4,13 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.persistence.reads import open_read_connection as _connection
+from media_catalog.persistence.reads import read_connection as _connection
 from media_catalog.persistence.reads import rows as _rows_on
 
 
 def _rows(database: CatalogDatabase | Path | str, sql: str, values: tuple = ()) -> list[dict]:
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         return _rows_on(connection, sql, values)
-    finally:
-        connection.close()
 
 
 def list_remote_runs(
@@ -42,8 +39,7 @@ def get_remote_run(
     database: CatalogDatabase | Path | str,
     remote_run_id: int,
 ) -> dict[str, Any] | None:
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         runs = _rows_on(
             connection,
             """SELECT rr.remote_run_id, p.platform_key AS platform, rr.instance_host,
@@ -78,8 +74,6 @@ def get_remote_run(
             (remote_run_id,),
         )
         return runs[0]
-    finally:
-        connection.close()
 
 
 def list_post_tags(

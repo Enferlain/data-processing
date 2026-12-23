@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
 import time as _time
 from dataclasses import dataclass
@@ -267,17 +268,14 @@ def restore_catalog(
         raise ValueError(f"restore target already exists: {public_path(to)}; use --force")
     sha256, manifest = _verify_backup_file(backup_path)
 
-    source = CatalogDatabase.open_read_only(backup_path)
-    try:
+    with CatalogDatabase.open_read_only_query(backup_path, allow_wal=False) as source:
         schema_version = source.schema_version
-    finally:
-        source.close()
 
     to.parent.mkdir(parents=True, exist_ok=True)
     temp_target = to.with_name(to.name + ".restore-tmp")
     if temp_target.exists():
         temp_target.unlink()
-    temp_target.write_bytes(backup_path.read_bytes())
+    shutil.copyfile(backup_path, temp_target)
     os_replace(temp_target, to)
 
     integrity: list[str] | None = None
@@ -343,8 +341,33 @@ def backup_doctor_section(catalog: Path) -> dict[str, Any]:
         backup_section["ok"] = False
         return section
     manifest = json.loads(latest_manifest.read_text(encoding="utf-8"))
-    section["backup"]["created_at"] = manifest.get("created_at")
+    created_at = manifest.get("created_at")
+    section["backup"]["created_at"] = created_at
     section["backup"]["schema_version"] = manifest.get("schema_version")
+    backup_size = latest_file.stat().st_size
+    section["backup"]["byte_size"] = backup_size
+    try:
+        catalog_size = Path(catalog).stat().st_size
+    except OSError:
+        catalog_size = None
+    if catalog_size is not None and catalog_size > 0:
+        section["backup"]["catalog_byte_size"] = catalog_size
+    if isinstance(created_at, str):
+        try:
+            created_dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            age_hours = max(0.0, (_now() - created_dt).total_seconds() / 3600.0)
+            section["backup"]["age_hours"] = round(age_hours, 2)
+        except ValueError:
+            age_hours = None
+    else:
+        age_hours = None
+    warnings: list[str] = []
+    if age_hours is not None and age_hours > 24.0 * 7:
+        warnings.append(f"latest backup is {age_hours / 24.0:.1f} days old")
+    if catalog_size is not None and catalog_size > 0 and backup_size < catalog_size * 0.5:
+        warnings.append("latest backup is less than 50% of the live catalog size")
+    if warnings:
+        section["backup"]["warning"] = "; ".join(warnings)
     actual = _sha256_file(latest_file)
     if actual != manifest.get("sha256"):
         backup_section["ok"] = False

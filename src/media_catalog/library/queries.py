@@ -11,7 +11,7 @@ from media_catalog.persistence.reads import (
     DatabaseSource,
 )
 from media_catalog.persistence.reads import (
-    open_read_connection as _connection,
+    read_connection as _connection,
 )
 
 MAX_PAGE_SIZE = 200
@@ -34,8 +34,7 @@ def list_library_expansions(
     """List executions in stable order without rendered provider request material."""
 
     limit, cursor = _page(limit, after)
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         rows = list(
             connection.execute(
                 """SELECT execution.library_expansion_execution_id,
@@ -75,8 +74,6 @@ def list_library_expansions(
             ),
             "results": results,
         }
-    finally:
-        connection.close()
 
 
 def _execution_projection(row: sqlite3.Row) -> dict[str, Any]:
@@ -113,8 +110,7 @@ def _execution_projection(row: sqlite3.Row) -> dict[str, Any]:
 def get_library_expansion(database: DatabaseSource, execution_id: int) -> dict[str, Any] | None:
     if execution_id <= 0:
         raise ValueError("library expansion execution id must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         row = connection.execute(
             """SELECT execution.library_expansion_execution_id,
                       execution.library_expansion_plan_id,
@@ -195,8 +191,6 @@ def get_library_expansion(database: DatabaseSource, execution_id: int) -> dict[s
             }
         )
         return result
-    finally:
-        connection.close()
 
 
 def list_expansion_posts(
@@ -209,8 +203,7 @@ def list_expansion_posts(
     if plan_id <= 0:
         raise ValueError("library expansion plan id must be positive")
     limit, cursor = _page(limit, after)
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         rows = list(
             connection.execute(
                 """SELECT p.post_id, platform.platform_key, p.native_post_id,
@@ -254,8 +247,6 @@ def list_expansion_posts(
             "media_filter": {"expansion_plan_id": plan_id},
             "results": results,
         }
-    finally:
-        connection.close()
 
 
 class LibraryExpansionQueryService:

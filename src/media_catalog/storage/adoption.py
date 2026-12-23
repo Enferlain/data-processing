@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
-from media_catalog.persistence.reads import open_read_connection as _connection
+from media_catalog.persistence.reads import read_connection as _connection
 from media_catalog.persistence.support import now as _now
 from media_catalog.persistence.writer import CatalogWriter
 from media_catalog.records import (
@@ -249,10 +249,11 @@ def plan_adoption(
 ) -> AdoptionPlan:
     """Create a no-write adoption plan.
 
-    The catalog is opened with ``mode=ro`` when a path is supplied (and the
-    caller's connection is only queried when a :class:`CatalogDatabase` is
-    supplied).  Root opening and ``fstat`` are the only filesystem operations;
-    no managed layout, journal, staging file, or CAS target is created.
+    The catalog is opened read-only without copying when a path is supplied
+    (and the caller's connection is queried directly with ``query_only``
+    when a :class:`CatalogDatabase` is supplied).  Root opening and ``fstat``
+    are the only filesystem operations; no managed layout, journal, staging
+    file, or CAS target is created.
     """
 
     source_path = _absolute_path(source_root)
@@ -262,8 +263,7 @@ def plan_adoption(
         raise ValueError("limit must not be negative")
     if max_bytes is not None and max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
-    connection = _connection(database)
-    try:
+    with _connection(database) as connection:
         items: list[AdoptionPlanItem] = []
         # initialize_layout=False is important: planning must not create storage
         # directories, even when the selected root is empty.
@@ -365,8 +365,6 @@ def plan_adoption(
             f"{storage.media.identity[0]}:{storage.media.identity[1]}",
             tuple(items),
         )
-    finally:
-        connection.close()
 
 
 def _error_outcome(error: BaseException) -> tuple[str, str]:

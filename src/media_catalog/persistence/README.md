@@ -23,10 +23,13 @@ transaction boundaries, connection lifecycle, and injected time.
   Every writer in the codebase goes through it; new write methods land on the relevant
   component and are exposed through the facade.
 - `support.py` — `now()` (the shared UTC timestamp string), `stable_digest()`,
-  `inserted_id()`, `WriteResult`, `caller_connection()`, `platform_id()`.
-- `reads.py` — the shared read-side open rule: `open_read_connection()` /
-  `read_connection()` (live catalog → in-memory snapshot; path → deserialized read-only
-  catalog), `DatabaseSource`, `rows()`, `one()`.
+  `inserted_id()`, `WriteResult`, `caller_connection()`, `platform_id()`,
+  `IMAGE_MEDIA_SQL`.
+- `reads.py` — the shared read-side open rule: `read_connection()` (live catalog →
+  borrowed connection with `query_only=ON` restored on exit, zero copy; path →
+  `CatalogDatabase.open_read_only_query`, zero copy, deferred read transaction) and
+  legacy `open_read_connection()` (owned connection), plus `DatabaseSource`, `rows()`,
+  `one()`.
 - `evidence.py` — the evidence-ledger mechanics shared by every candidate generator:
   `insert_evidence_row()` (idempotent on the digest) and `attach_and_rescore()` (join +
   rescore + candidate update). Digests and `components_json` are passed in already
@@ -52,11 +55,10 @@ re-exported through `records/common.py`. Nothing else outside the kernel layer.
 
 ## Known limitations
 
-- `reads.py` materializes a full in-memory copy on every open (a snapshot of a live
-  catalog, or a deserialized read-only file): O(database size) time and memory per
-  open, by design for isolation and sidecar safety. Fine for the current catalog scale
-  (~6 GB live); large-catalog workflows should be assessed during the capability audit
-  before any batching/streaming redesign.
+- `CatalogDatabase.open_read_only()` (and `open_read_connection()` when passed a live
+  `CatalogDatabase`) still materialize an in-memory copy for callers that require
+  strict snapshot-in-memory isolation. All ordinary inspection, planning, and export
+  paths now use `read_connection()` / `open_read_only_query()` directly on disk.
 
 ## Associated tests
 

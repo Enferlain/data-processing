@@ -222,6 +222,7 @@ def _execute_assets(arguments: argparse.Namespace) -> dict[str, object]:
                 variant=arguments.variant,
                 availability=arguments.availability or "available",
                 max_items=arguments.max_items,
+                allow_wal=False,
             )
         else:
             if arguments.availability is not None:
@@ -240,6 +241,7 @@ def _execute_assets(arguments: argparse.Namespace) -> dict[str, object]:
                 arguments.catalog,
                 selections,
                 max_items=arguments.max_items,
+                allow_wal=False,
             )
         return {"catalog": catalog_label, "status": "planned", **preview.as_dict()}
     if arguments.asset_command in {"download-runs", "download-run-show"}:

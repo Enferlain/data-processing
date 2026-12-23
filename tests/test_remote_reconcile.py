@@ -148,6 +148,80 @@ def test_reconcile_cli_dispatch(tmp_path: Path, capsys, monkeypatch) -> None:
     main(["remote-reconcile", str(catalog), "--stale-hours", "2", "--json"])
     payload = json.loads(capsys.readouterr().out)
     assert payload["reconciled_count"] == 0
+    assert payload["lookup_reconciled_count"] == 0
     assert calls == [{"stale_hours": 2.0}]
     # The default threshold is one hour: sync time budgets are minutes.
     assert DEFAULT_STALE_HOURS == 1.0
+
+
+def test_stale_running_lookup_runs_flip_to_local_persistence(tmp_path: Path) -> None:
+    from media_catalog.remote_sync.reconcile import reconcile_interrupted_lookup_runs
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        connection = database.connection
+        platform_id = int(
+            connection.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'danbooru'"
+            ).fetchone()[0]
+        )
+        post_id = int(
+            connection.execute(
+                """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+                   VALUES (?, 'lookup-reconcile-1', ?, ?)""",
+                (platform_id, OLD, OLD),
+            ).lastrowid
+        )
+        stale_id = int(
+            connection.execute(
+                """INSERT INTO candidate_lookup_runs (
+                       platform_id, strategy, strategy_version, adapter_version, schema_version,
+                       seed_post_id, seed_revision, plan_digest, query_kind, material_digest,
+                       private_query_json, status, request_limit, page_limit, result_limit,
+                       time_limit_seconds, started_at
+                   ) VALUES (
+                       ?, 'verified_md5', 'lookup-v1', 'a', 's',
+                       ?, 'rev', ?, 'verified_md5', ?, '{}', 'running', 3, 3, 100, 60, ?
+                   )""",
+                (platform_id, post_id, "a" * 64, "b" * 64, OLD),
+            ).lastrowid
+        )
+        fresh_id = int(
+            connection.execute(
+                """INSERT INTO candidate_lookup_runs (
+                       platform_id, strategy, strategy_version, adapter_version, schema_version,
+                       seed_post_id, seed_revision, plan_digest, query_kind, material_digest,
+                       private_query_json, status, request_limit, page_limit, result_limit,
+                       time_limit_seconds, started_at
+                   ) VALUES (
+                       ?, 'verified_md5', 'lookup-v1', 'a', 's',
+                       ?, 'rev', ?, 'verified_md5', ?, '{}', 'running', 3, 3, 100, 60, ?
+                   )""",
+                (platform_id, post_id, "c" * 64, "d" * 64, "2026-12-12T11:59:00Z"),
+            ).lastrowid
+        )
+        connection.commit()
+
+        report = reconcile_interrupted_lookup_runs(database, stale_hours=1.0, now_fn=lambda: NOW)
+        assert report["lookup_reconciled_count"] == 1
+        assert report["lookup_skipped_running_recent"] == 1
+        assert report["lookup_reconciled"][0]["candidate_lookup_run_id"] == stale_id
+
+        stale_row = connection.execute(
+            """SELECT status, termination_outcome, diagnostic_summary, finished_at
+                 FROM candidate_lookup_runs WHERE candidate_lookup_run_id = ?""",
+            (stale_id,),
+        ).fetchone()
+        assert stale_row["status"] == "failed"
+        assert stale_row["termination_outcome"] == "local_persistence"
+        assert "interrupted locally" in stale_row["diagnostic_summary"]
+        assert stale_row["finished_at"] == NOW
+
+        fresh_row = connection.execute(
+            "SELECT status FROM candidate_lookup_runs WHERE candidate_lookup_run_id = ?",
+            (fresh_id,),
+        ).fetchone()
+        assert fresh_row["status"] == "running"
+
+        again = reconcile_interrupted_lookup_runs(database, stale_hours=1.0, now_fn=lambda: NOW)
+        assert again["lookup_reconciled_count"] == 0

@@ -13,7 +13,7 @@ from media_catalog.adapters import (
     LookupQueryMaterial,
     LookupStrategy,
 )
-from media_catalog.persistence.reads import DatabaseSource, open_read_connection
+from media_catalog.persistence.reads import DatabaseSource, read_connection
 from media_catalog.persistence.support import stable_digest as _digest
 
 MAX_REQUESTS = 100
@@ -383,8 +383,7 @@ def plan_candidate_lookup(
         limits = LookupLimits()
     normalized = tuple(dict.fromkeys(LookupStrategy(strategy) for strategy in strategies))
     seed_kind, seed_id = _parse_seed(seed)
-    connection = open_read_connection(database)
-    try:
+    with read_connection(database) as connection:
         if seed_kind == "post":
             _, materials, revision = _post_materials(connection, seed_id)
         elif seed_kind == "file":
@@ -433,5 +432,3 @@ def plan_candidate_lookup(
             tuple(items),
             tuple(exclusions),
         )
-    finally:
-        connection.close()

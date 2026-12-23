@@ -1,18 +1,20 @@
 """Shared read-only database access for offline planning and inspection.
 
-Every read-side consumer opens either an in-memory snapshot of a live
-catalog or a deserialized read-only copy of a catalog file, always through
-the same two-line rule.  Owning that rule here keeps the snapshot-vs-file
-decision (and its sidecar-safety reasoning) in one place instead of one
-private helper per module.
+Every read-side consumer should use :func:`read_connection` so that:
 
-Callers keep their own resource-management style: ``open_read_connection``
-returns an unclosed connection for try/finally use, and ``read_connection``
-is the context-manager form.  Per-call opening and closing is the current
-contract everywhere — do not hold these connections across calls.  Every
-open materializes a full in-memory copy (snapshot or deserialized file):
-O(database size) per open; per-call opening preserves that isolation
-deliberately.
+- a live :class:`CatalogDatabase` is queried directly on its connection with
+  ``PRAGMA query_only = ON`` restored on exit (zero full-database copy, and
+  reads observe the caller's own transaction state consistently);
+- a path or string is opened directly on disk via
+  :meth:`CatalogDatabase.open_read_only_query` (no full-database copy, no
+  512 MiB cap, strict schema check, ``PRAGMA query_only = ON``, sidecar-safe
+  ``immutable=1`` when clean or ``mode=ro`` when active WAL frames exist)
+  inside a deferred read transaction for multi-statement snapshot consistency.
+
+``open_read_connection`` remains for callers that manage closing themselves
+(it uses ``open_read_only_query`` for paths and ``snapshot_connection`` for a
+live :class:`CatalogDatabase` so calling ``.close()`` cannot close a borrowed
+connection).  Prefer :func:`read_connection` everywhere inside the package.
 """
 
 from __future__ import annotations
@@ -23,31 +25,35 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.database import CatalogDatabase, read_only_connection, snapshot_connection
 
 DatabaseSource = CatalogDatabase | Path | str
 
 
-def open_read_connection(database: DatabaseSource) -> sqlite3.Connection:
-    """Open a query-only connection for offline planning or inspection.
+def open_read_connection(database: DatabaseSource, *, allow_wal: bool = True) -> sqlite3.Connection:
+    """Open a query-only connection owned by the caller.
 
-    A live catalog is snapshotted into memory (the snapshot helper commits
-    any pending writes first so the backup cannot deadlock); a path or
-    string is deserialized into a query-only in-memory catalog.
+    A path or string opens directly on disk without copying the database into
+    memory.  A live :class:`CatalogDatabase` falls back to an in-memory
+    snapshot solely because callers of this helper call ``.close()``; prefer
+    :func:`read_connection` to avoid copying a live catalog.
     """
     if isinstance(database, CatalogDatabase):
         return snapshot_connection(database)
-    return CatalogDatabase.open_read_only(Path(database)).connection
+    return CatalogDatabase.open_read_only_query(Path(database), allow_wal=allow_wal).connection
 
 
 @contextmanager
-def read_connection(database: DatabaseSource) -> Iterator[sqlite3.Connection]:
-    """``open_read_connection`` with deterministic closing."""
-    connection = open_read_connection(database)
-    try:
+def read_connection(
+    database: DatabaseSource, *, allow_wal: bool = True
+) -> Iterator[sqlite3.Connection]:
+    """Yield a query-only connection without copying the database.
+
+    Delegates transaction lifecycle to :func:`database.read_only_connection`
+    so ``persistence/`` never opens connections or manages transactions.
+    """
+    with read_only_connection(database, allow_wal=allow_wal) as connection:
         yield connection
-    finally:
-        connection.close()
 
 
 def rows(

@@ -13,6 +13,19 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-23]
+
+### Added
+
+- **Zero-copy read-only catalog access (`CatalogDatabase.open_read_only_query`) and Phase 1 regression tests (`tests/test_zero_copy_reads.py`)** — ordinary inspection, planning, and export paths open disk catalogs directly without full-database deserialization or the 512 MiB snapshot bound, enforcing regular/no-symlink probes, SQLite magic header and strict current-schema checks, `PRAGMA query_only = ON`, `foreign_keys = ON`, `busy_timeout = 5000`, sidecar-safe `mode=ro&immutable=1` on clean checkpoints (zero sidecars created, stability re-verified) and `mode=ro` on active WAL files inside a deferred read transaction for snapshot consistency. `CatalogDatabase.open_read_only()` stays intact for strict bounded in-memory snapshot tests.
+- **Query-plan-verified indexes (`migrations/0055_query_plan_indexes.sql`)** — six covering/partial indexes addressing live `SCAN` plans (`media_occurrences_declared_md5_idx`, `occurrence_assets_asset_idx`, `observations_subject_idx`, `post_participants_account_idx`, `work_representations_occurrence_idx`, `post_relations_target_idx`); live catalog grew +9.18 MiB (+0.15%) in 11.07 s. `media_occurrences(post_id)` was verified already covered by `sqlite_autoindex_media_occurrences_1(post_id, source_key)` and was not duplicated.
+- **Stale lookup-run reconciliation (`reconcile_interrupted_lookup_runs`)** — wired into `catalog remote-reconcile`, marking stale `running` `candidate_lookup_runs` as `failed`/`local_persistence` with an explicit local-interruption diagnostic while preserving requests and results. Reconciled the two stale 2026-11-15 lookup runs (`53889`, `76303`); zero `running` runs remain across all ledgers.
+
+### Changed
+
+- **Phases 0–1 live-catalog safety and read-path activation** — verified backup taken (`20261223T085337Z.sqlite3`, 6,094,835,712 bytes, SHA-256 verified), `catalog doctor` baseline green (58 s, `ok: true`, non-failing backup-lag metadata added to `backup_doctor_section`), and `restore_catalog` switched to `open_read_only_query(..., allow_wal=False)` plus `shutil.copyfile`. `persistence/reads.py:read_connection()` now borrows live `CatalogDatabase.connection` with `PRAGMA query_only = ON` restored on exit (zero `snapshot_connection` calls), eliminating the 2× per-item full-catalog copies in `acquisition/interleaved.py` and `acquisition/service.py` (10× plan+recheck ran in 9.35 ms total / 0.94 ms per item, 49.8 MiB RSS live). All 13 tested inspection, planning, and export CLI commands succeed on the 5.93 GiB catalog in 0.45–0.62 s and 55–60 MiB peak RSS with zero sidecars left behind.
+- **Phase 1 housekeeping and living audit baseline** — removed the three duplicate open-rule copies outside `reads.py` (`acquisition/planning.py` ×2, `library/planning.py`), hoisted `_IMAGE_MEDIA_SQL` to `persistence/support.py:IMAGE_MEDIA_SQL`, updated subsystem READMEs (`persistence`, `remote_sync`, `discovery`), replaced hardcoded schema `54` assertions in `tests/test_catalog_backup.py` with `current_schema_version()`, and updated `docs/audit/` (new priority order 0–6, removed approximate % estimate, added identity undo/split and local-file/account-candidate/provider/workflow corrections, updated capability matrix MD and JSON).
+
 ## [2026-12-22]
 
 ### Added

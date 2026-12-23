@@ -305,12 +305,22 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 ),
             }
     if arguments.command == "remote-reconcile":
-        from media_catalog.remote_sync.reconcile import reconcile_interrupted_runs
+        from media_catalog.remote_sync.reconcile import (
+            reconcile_interrupted_lookup_runs,
+            reconcile_interrupted_runs,
+        )
 
         with CatalogDatabase(arguments.catalog) as database:
+            remote_report = reconcile_interrupted_runs(database, stale_hours=arguments.stale_hours)
+            lookup_report = reconcile_interrupted_lookup_runs(
+                database, stale_hours=arguments.stale_hours
+            )
             return {
                 "catalog": catalog_label,
-                **reconcile_interrupted_runs(database, stale_hours=arguments.stale_hours),
+                **remote_report,
+                "lookup_reconciled": lookup_report["lookup_reconciled"],
+                "lookup_reconciled_count": lookup_report["lookup_reconciled_count"],
+                "lookup_skipped_running_recent": lookup_report["lookup_skipped_running_recent"],
             }
     if arguments.command == "backfill":
         from media_catalog.imports.backfill import backfill_x_account_profiles

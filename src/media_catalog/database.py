@@ -56,6 +56,53 @@ def snapshot_connection(database: CatalogDatabase) -> sqlite3.Connection:
     return snapshot
 
 
+@contextmanager
+def read_only_connection(
+    database: CatalogDatabase | Path | str, *, allow_wal: bool = True
+) -> Iterator[sqlite3.Connection]:
+    """Yield a query-only connection inside a deferred read transaction.
+
+    Owning the ``BEGIN``/``ROLLBACK`` boundary here keeps transaction
+    lifecycle strictly inside ``database.py`` while giving every read-side
+    consumer zero-copy access and multi-statement snapshot consistency:
+
+    - a live :class:`CatalogDatabase` is queried directly on its connection
+      with ``PRAGMA query_only = ON`` restored on exit (and its existing
+      transaction state left untouched when one is already active);
+    - a path or string is opened via :meth:`CatalogDatabase.open_read_only_query`
+      and closed on exit.
+    """
+    if isinstance(database, CatalogDatabase):
+        connection = database.connection
+        prior_query_only = int(connection.execute("PRAGMA query_only").fetchone()[0])
+        started_tx = not connection.in_transaction
+        if not prior_query_only:
+            connection.execute("PRAGMA query_only = ON")
+        if started_tx:
+            connection.execute("BEGIN")
+        try:
+            yield connection
+        finally:
+            if started_tx and connection.in_transaction:
+                with suppress(sqlite3.Error):
+                    connection.execute("ROLLBACK")
+            if not prior_query_only:
+                with suppress(sqlite3.Error):
+                    connection.execute("PRAGMA query_only = OFF")
+        return
+
+    catalog = CatalogDatabase.open_read_only_query(Path(database), allow_wal=allow_wal)
+    connection = catalog.connection
+    connection.execute("BEGIN")
+    try:
+        yield connection
+    finally:
+        if connection.in_transaction:
+            with suppress(sqlite3.Error):
+                connection.execute("ROLLBACK")
+        catalog.close()
+
+
 def current_schema_version() -> int:
     migrations = available_migrations()
     return migrations[-1][0] if migrations else 0
@@ -169,26 +216,127 @@ class CatalogDatabase:
             raise
         return database
 
+    @classmethod
+    def open_read_only_query(cls, path: Path, *, allow_wal: bool = True) -> CatalogDatabase:
+        """Open an existing current-schema catalog read-only without copying it.
+
+        This is the standard read-only access path for queries, inspection,
+        planning, and exports at any catalog size.  Unlike
+        :meth:`open_read_only`, it does not deserialize the entire database file
+        into memory or enforce ``READ_ONLY_SNAPSHOT_LIMIT``.
+
+        Safety guarantees:
+        - regular file, opened via ``O_NOFOLLOW`` probe; never creates files or
+          parent directories;
+        - verifies SQLite 3 magic header and exact current schema version
+          (never migrates, never creates ``post_search`` FTS tables, sets
+          ``search_backend = "like"``);
+        - sets ``PRAGMA query_only = ON``, ``PRAGMA foreign_keys = ON``, and
+          ``PRAGMA busy_timeout = 5000``;
+        - sidecar safety: unsafe (non-regular/symlink) ``-wal`` or ``-journal``
+          and any non-empty ``-journal`` fail closed.  When no active WAL
+          frames exist (absent or ``<= 32`` bytes), connects with
+          ``mode=ro&immutable=1`` so zero sidecars are created and re-verifies
+          file stability and absent sidecars after connecting.  When active WAL
+          frames exist and ``allow_wal`` is true, connects with ``mode=ro`` so
+          SQLite reads committed WAL frames directly with proper snapshot
+          consistency inside a read transaction.
+        """
+
+        path = Path(os.path.abspath(os.fspath(path)))
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(path, flags)
+        except OSError as error:
+            raise sqlite3.OperationalError("unable to open database file read-only") from error
+        try:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode):
+                raise sqlite3.OperationalError("catalog is not a regular file")
+            header = os.read(fd, 100)
+            if len(header) < 100 or header[:16] != b"SQLite format 3\x00":
+                raise sqlite3.DatabaseError("file is not a database")
+            cls._require_absent_rollback_journal(path)
+            has_active_wal = cls._has_active_wal(path)
+            if has_active_wal and not allow_wal:
+                raise SchemaVersionError(
+                    "catalog has WAL frames or an unsafe WAL sidecar; stop writers, create a "
+                    "backup, and complete the normal checkpoint workflow before read-only access"
+                )
+        finally:
+            os.close(fd)
+
+        use_immutable = not has_active_wal
+        mode = "mode=ro&immutable=1" if use_immutable else "mode=ro"
+        uri = f"{path.as_uri()}?{mode}"
+        try:
+            connection = sqlite3.connect(uri, uri=True, timeout=5.0)
+        except sqlite3.OperationalError as error:
+            raise sqlite3.OperationalError(
+                f"unable to open database file read-only ({mode}): {error}"
+            ) from error
+        database = cls.__new__(cls)
+        database.path = path
+        database.connection = connection
+        database._post_commit_callbacks = []
+        try:
+            # Verify the path was not replaced or mutated between probe and connect.
+            probe_fd = os.open(path, flags)
+            try:
+                after = os.fstat(probe_fd)
+            finally:
+                os.close(probe_fd)
+            if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+                raise SchemaVersionError(
+                    "catalog was replaced during read-only open; stop writers and retry"
+                )
+            if use_immutable:
+                cls._require_absent_wal(path)
+                cls._require_absent_rollback_journal(path)
+                unchanged = (
+                    before.st_size == after.st_size
+                    and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_ctime_ns == after.st_ctime_ns
+                )
+                if not unchanged:
+                    raise SchemaVersionError(
+                        "catalog changed during read-only open; stop writers and retry"
+                    )
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 5000")
+            database._check_current_version()
+            database.search_backend = "like"
+        except BaseException:
+            connection.close()
+            raise
+        return database
+
     @staticmethod
-    def _require_absent_wal(path: Path) -> None:
+    def _has_active_wal(path: Path) -> bool:
         try:
             wal_stat = Path(f"{path}-wal").lstat()
         except FileNotFoundError:
-            return
+            return False
         except OSError as error:
             raise sqlite3.OperationalError(
                 "cannot safely inspect the catalog WAL sidecar for read-only access"
             ) from error
-        if (
-            stat.S_ISREG(wal_stat.st_mode)
-            and not stat.S_ISLNK(wal_stat.st_mode)
-            and wal_stat.st_size <= 32
-        ):
-            return
+        if stat.S_ISREG(wal_stat.st_mode) and not stat.S_ISLNK(wal_stat.st_mode):
+            return wal_stat.st_size > 32
         raise SchemaVersionError(
             "catalog has WAL frames or an unsafe WAL sidecar; stop writers, create a backup, and "
             "complete the normal checkpoint workflow before read-only access"
         )
+
+    @staticmethod
+    def _require_absent_wal(path: Path) -> None:
+        if CatalogDatabase._has_active_wal(path):
+            raise SchemaVersionError(
+                "catalog has WAL frames or an unsafe WAL sidecar; stop writers, create a backup, "
+                "and complete the normal checkpoint workflow before read-only access"
+            )
 
     @staticmethod
     def _require_absent_rollback_journal(path: Path) -> None:

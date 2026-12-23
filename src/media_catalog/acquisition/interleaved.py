@@ -49,6 +49,7 @@ from typing import Any, Protocol
 from media_catalog.acquisition import AcquisitionSelection, plan_acquisition
 from media_catalog.acquisition.service import AcquisitionService
 from media_catalog.adapters import AdapterOperation
+from media_catalog.persistence.support import IMAGE_MEDIA_SQL as _IMAGE_MEDIA_SQL
 from media_catalog.records import AcquisitionLimits
 from media_catalog.remote_sync import SyncLimits
 from media_catalog.work_graph import (
@@ -74,12 +75,6 @@ _ITEM_REDIRECTS = 4
 #: the window advances instead of re-spending budgets on the same dead
 #: occurrence; a later run re-tests provider-side recovery.
 _DEAD_COOLDOWN_DAYS = 7
-
-#: The image predicate: provider image/* mime spellings plus the X
-#: vocabulary (photo, animated_gif) — the timeline and bookmark imports
-#: store provider-declared kinds, and both are downloadable images under
-#: the media policies.
-_IMAGE_MEDIA_SQL = "(mo.media_type LIKE 'image%' OR mo.media_type IN ('photo', 'animated_gif'))"
 
 _UNVERIFIED_IMAGE_OCCURRENCES = f"""SELECT mo.media_occurrence_id, mo.declared_md5,
        mo.variants_json

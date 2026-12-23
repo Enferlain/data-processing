@@ -18,7 +18,7 @@ from media_catalog.adapters.e621.config import (
     SCHEMA_VERSION as E621_SCHEMA_VERSION,
 )
 from media_catalog.adapters.pixiv.transport import PIXIV_ADAPTER_VERSION, PIXIV_SCHEMA_VERSION
-from media_catalog.database import CatalogDatabase, snapshot_connection
+from media_catalog.database import CatalogDatabase
 from media_catalog.library.contracts import (
     ExpansionAuthority,
     ExpansionAuthorityMode,
@@ -30,6 +30,7 @@ from media_catalog.library.contracts import (
     ExpansionTargetKind,
     LibraryExpansionPlan,
 )
+from media_catalog.persistence.reads import read_connection
 from media_catalog.persistence.support import stable_digest
 
 DatabaseSource = CatalogDatabase | Path | str
@@ -88,8 +89,7 @@ def expansion_capability(
 
 def target_capabilities(database: DatabaseSource, target: str) -> dict[str, object]:
     """Offline enumeration-capability view for one stable account or attribution target."""
-    connection, owns_connection = _connection(database)
-    try:
+    with read_connection(database) as connection:
         kind, database_id = _parse_reference(target, label="capabilities target")
         if kind == "post":
             raise ValueError("capabilities target must use account:ID or attribution:ID")
@@ -131,16 +131,6 @@ def target_capabilities(database: DatabaseSource, target: str) -> dict[str, obje
         else:
             view["capability"] = capability.as_dict()
         return view
-    finally:
-        if owns_connection:
-            connection.close()
-
-
-def _connection(database: DatabaseSource) -> tuple[sqlite3.Connection, bool]:
-    if isinstance(database, CatalogDatabase):
-        return snapshot_connection(database), True
-    opened = CatalogDatabase.open_read_only(Path(database))
-    return opened.connection, True
 
 
 def _parse_reference(value: str, *, label: str) -> tuple[str, int]:
@@ -1135,8 +1125,7 @@ def plan_library_expansion(
     if limits is None:
         limits = ExpansionLimits()
     seed_kind, seed_id = _parse_reference(seed, label="expansion seed")
-    connection, owned = _connection(database)
-    try:
+    with read_connection(database) as connection:
         seed_revision = _seed_revision(connection, seed_kind, seed_id)
         choices, exclusions = _candidate_choices(connection, seed_kind, seed_id)
         explicit = _explicit_choice(connection, target, selection_note) if target else None
@@ -1162,9 +1151,6 @@ def plan_library_expansion(
             bounded_exclusions,
             source_revision,
         )
-    finally:
-        if owned:
-            connection.close()
 
 
 def replan_library_execution(

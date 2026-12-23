@@ -17,7 +17,7 @@ cited by file. A machine-readable companion is [capability-matrix.json](capabili
 | 1.5 | Discover additional posts/refs/sources | Operational | 14 discovery passes (217k scanned), artist leads → 252 promotions, pool search, link discovery at 250k links |
 | 1.6 | Acquire original media + variants | Operational | 1,036 runs / 1,142 downloaded; role-named variants; claim verification caught 40 mime mismatches; byte dedup total |
 | 1.7 | Provider coverage & auth | Operational with limitations | 9 live providers + 4 registered-unused; x.com URLs unresolvable; sankaku lookup absent from CLI; auth options per [provider-matrix.md](provider-matrix.md) |
-| 1.8 | Pagination, continuation, retry, interruption | Operational | versioned continuations, provider-namespaced checkpoints, per-item containment, occurrence-level cooldowns, budget-pause/resume; enforced by tests |
+| 1.8 | Pagination, continuation, retry, interruption | Operational | versioned continuations, provider-namespaced checkpoints, per-item containment, occurrence-level cooldowns, budget-pause/resume; `remote-reconcile` covers both `remote_runs` and `candidate_lookup_runs` (2 stale runs reconciled 2026-12-23; 0 running) |
 | 1.9 | Bulk vs selective acquisition | Operational | crosscheck batches (7), `download-fresh` identity scoping, known-md5 skip, budgets |
 | 1.10 | Reuse retained data | Operational | re-runs idempotent (discovery run 14: 534 new of 217k), checkpoints resume, reprocess replay |
 | 1.11 | Detect incomplete/outdated metadata | **Missing** | no surface answers "what is missing/stale"; availability + per-identity coverage classes exist but no catalog-wide staleness report |
@@ -84,7 +84,7 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | 5.5 | Temporal validity | Operational | five timestamp kinds; as-of/change/timeline proven live |
 | 5.6 | Decision history & reversibility | Operational with limitations | append-only decisions + provenance; pair-label reversal proven (22); handle release exists; no identity-split/undo surface |
 | 5.7 | Repair/replay/reprocess | Operational | reprocess (6 runs), historical repair scripts, remote-reconcile |
-| 5.8 | Backups & restoration | **Operational — with an operational lapse** | capability complete and test-pinned; **last live backup 2026-11-14 (23 MB) vs 5.9 GB today** |
+| 5.8 | Backups & restoration | Operational | capability complete, test-pinned; verified backup `20261223T085337Z.sqlite3` (5.68 GiB, SHA-256 verified, 2026-12-23); `restore_catalog` uses zero-copy read + `shutil.copyfile`; `doctor` reports non-failing lag/age warnings (default retention schedule still open) |
 | 5.9 | Storage consistency checking | Implemented but unvalidated live | verification surface implemented + tested; no recorded live run; adoption path unused |
 | 5.10 | Conventions vs enforced contracts | Operational with limitations | enforced: triggers, CHECKs, digest UNIQUEs; conventions: digest formats, monotonicity, directionality, lazy-import placement, single-writer assumption (details: maintainability findings) |
 
@@ -93,7 +93,7 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | # | finding | status |
 | --- | --- | --- |
 | 6.1 | No end-to-end drivers: every cycle is 10–14 operator-sequenced commands with internal-ID handoffs | Operational with limitations (by design, but unergonomic at scale) |
-| 6.2 | Browsing/inspection surfaces refuse the live catalog (512 MiB read-only cap) — media, assets, lookup runs, metadata runs, **exports** | **Implemented but disconnected** on the live catalog |
+| 6.2 | Browsing/inspection surfaces execute on live 5.93 GiB catalog via zero-copy `open_read_only_query` / `read_connection` (`media`, `assets`, `lookup runs`, `metadata runs`, `export`, `library`, `download-plan`) — 0.45–0.62 s, 55–60 MiB peak RSS, zero sidecars on clean checkpoints | **Operational** |
 | 6.3 | Account-candidate review has no queue and has never fired | Implemented but disconnected |
 | 6.4 | Expansion plans not executable until estimates run; estimates never run | Partially implemented |
 | 6.5 | Search excludes attribution artists | Partially implemented | coverage stops at post text + author-role snapshots; attribution names/aliases and tags unsearched; per-query FTS rebuild; live index empty (never exercised) |
@@ -106,13 +106,13 @@ Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md
 | # | capability | status | one-line assessment |
 | --- | --- | --- | --- |
 | 7.1 | Search by id/name/alias/tag/URL/hash | Partially implemented | URL resolve ✅; post-text + author-snapshot search implemented (fixture-proven); attribution names/aliases/tags not covered; hash search fails on live size |
-| 7.2 | Browse artists/accounts/posts/occurrences/works | Partially implemented | dossier + portfolio ✅; occurrence/asset browsing ✗ on live (size cap) |
+| 7.2 | Browse artists/accounts/posts/occurrences/works | Operational with limitations | dossier + portfolio + occurrence/asset/run browsing all execute live (0.47–0.62 s, 55–60 MiB RSS as of 2026-12-23); raw payload inspection CLI still missing |
 | 7.3 | Inspect provenance/evidence | Operational with limitations | match-show, as-of, timeline, dossier; raw payloads not CLI-inspectable |
 | 7.4 | View holdings & missing content | Partially implemented | per-identity portfolio coverage ✅; no catalog-wide holdings/missing report |
 | 7.5 | Select works/representations for acquisition | Operational with limitations | plan preview + scoping work; scoping needs internal identity IDs |
 | 7.6 | Organize personal collections/imported preferences | Partially implemented | likes/bookmarks retained as evidence with provenance; no collection browsing surface |
 | 7.7 | Review ambiguous cases & correct errors | Operational with limitations | queue + localhost UI work (76 s live); account queue missing; corrections append-only (22 reversals proven) |
-| 7.8 | Export useful structured datasets | Implemented but disconnected | export machinery complete (specs digests, field sources); `export plan` fails on the live catalog |
+| 7.8 | Export useful structured datasets | Operational | `export plan` and `export run` execute live on 5.93 GiB catalog (0.45–0.54 s, 55–57 MiB RSS, zero sidecars as of 2026-12-23) with full spec/selection digests |
 | 7.9 | Surfaces | Partially implemented | CLI (45 commands) + localhost review UI; no general web UI (deferred by design) |
 
 ## Area 8 — Maintainability and architecture
@@ -121,27 +121,29 @@ Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md
 | --- | --- | --- |
 | 8.1 | Package boundaries & README accuracy | Operational with limitations (2 README dependency omissions; residuals catalogued) |
 | 8.2 | Dependency direction: 2 documented cycles, lazy-import discipline prose-protected (no import-graph test) | Operational with limitations |
-| 8.3 | Residual duplication: 3 read-open copies + `_IMAGE_MEDIA_SQL`×2 left from the reorg pass | Partially implemented |
+| 8.3 | Residual duplication: zero-copy `read_connection` consolidation done (3 duplicate open-rule copies removed) and `_IMAGE_MEDIA_SQL` hoisted to `persistence/support.py` | Complete (Phase 1 scope) |
 | 8.4 | Terminology: vocabulary centralized; 3+1 credential mechanisms (2 production-dormant); ×7 `credentials.py`/`queries.py` name tax | Operational with limitations |
 | 8.5 | Legacy/compat surfaces | Complete (all intentional, documented, fail-closed) |
 | 8.6 | Tests: flat 144 files, offline-by-default, env-gated live, 4 subsystem-sliced docs | Complete (per-file helper duplication deferred, documented) |
 | 8.7 | Docs accuracy | Operational with limitations (link-checked; archive overstatement found) |
-| 8.8 | Performance/scaling: per-item full snapshots in harvest; FTS rebuild-per-search; reads.py materialize-per-open (512 MiB cap → live-catalog failures); no `media_occurrences(post_id)` index; 6 GB×N backups; single-transaction discovery scan | **Operational with limitations — the audit's top defect cluster** |
+| 8.8 | Performance/scaling: zero-copy read path + no per-item snapshots (0.94 ms/item live) + migration `0055` (6 query-plan-verified indexes, +9.18 MiB; `media_occurrences(post_id)` was already autoindexed); remaining: FTS rebuild-per-search, single-transaction discovery scan, backup retention schedule | Operational with limitations |
 | 8.9 | Operational complexity: operator-driven loops; interruption recovery uneven | Operational with limitations |
 
-## Matrix-level conclusions
+## Matrix-level conclusions (updated 2026-12-23)
 
-1. **The write path is genuinely complete and operational**: acquire → organize →
-   cross-reference → verify is a working, provenance-clean pipeline at real scale
-   (10,276 bounded remote runs; 1,513 policy decisions; 1,074 verified assets with
-   total byte dedup).
-2. **The read path is where the system breaks at its own scale**: the inspection,
-   search, and export surfaces were built for a small catalog and now refuse or
-   crawl on 5.9 GB. This is the largest single defect cluster (6.2, 7.1, 7.2, 7.8, 8.8).
-3. **Two data-model layers were built but never activated**: typed relationships
-   (4.2) and works anchoring (2.9); both have read-time substitutes that carry the
-   real load, which is why nothing visibly broke — but the persisted layers
-   undercount and exports mislead (77% of posts unanchored).
-4. **The identity core is the strongest subsystem** (areas 3.1–3.8, 5.6): the
-   candidate→evidence→policy→review→identity chain is fully integrated, automated,
-   and honest.
+1. **Phases 0 and 1 closed the live-catalog safety and read-path cluster**:
+   current verified backup (`20261223T085337Z.sqlite3`), stale lookup runs
+   reconciled, `doctor` green with backup-lag metadata, zero-copy read-only
+   access (`0.45–0.62 s`, `55–60 MiB` RSS across all 13 tested CLI surfaces),
+   zero per-item full-catalog snapshots (`0.94 ms/item`), and 6 query-plan-verified
+   indexes (`+9.18 MiB`).
+2. **Significant foundational work remains unfinished**: search coverage and
+   incremental FTS maintenance (Phase 2), collection browsing (Phase 2), ongoing
+   consistency for works anchoring and typed relationships (Phase 3), investigation
+   of the 24,160 local files before adoption (Phase 3), automated evidence-based
+   account-candidate resolution (Phase 3), identity undo/split (Phase 3), usable
+   provider retrieval/discovery gaps (Phase 4), and intent-driven workflows across
+   all seven audited input types (Phase 5).
+3. **The identity evidence/policy core remains the strongest subsystem**
+   (areas 3.1–3.8, 5.1–5.5), though identity correction/undo/split (5.6) and
+   automated account-candidate resolution (6.3) are still open.
