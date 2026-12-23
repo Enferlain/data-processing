@@ -276,6 +276,14 @@ def restore_catalog(
     if temp_target.exists():
         temp_target.unlink()
     shutil.copyfile(backup_path, temp_target)
+    if _sha256_file(temp_target) != sha256:
+        temp_target.unlink(missing_ok=True)
+        raise ValueError("copied backup failed digest verification (source changed during restore)")
+    if force:
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = to.with_name(to.name + suffix)
+            if sidecar.exists() or sidecar.is_symlink():
+                sidecar.unlink()
     os_replace(temp_target, to)
 
     integrity: list[str] | None = None
@@ -341,13 +349,21 @@ def backup_doctor_section(catalog: Path) -> dict[str, Any]:
         backup_section["ok"] = False
         return section
     manifest = json.loads(latest_manifest.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        backup_section["ok"] = False
+        backup_section["manifest"] = "invalid"
+        return section
     created_at = manifest.get("created_at")
     section["backup"]["created_at"] = created_at
     section["backup"]["schema_version"] = manifest.get("schema_version")
     backup_size = latest_file.stat().st_size
     section["backup"]["byte_size"] = backup_size
+    catalog_path = Path(catalog)
     try:
-        catalog_size = Path(catalog).stat().st_size
+        catalog_size = catalog_path.stat().st_size
+        wal_path = catalog_path.with_name(catalog_path.name + "-wal")
+        if wal_path.is_file():
+            catalog_size += wal_path.stat().st_size
     except OSError:
         catalog_size = None
     if catalog_size is not None and catalog_size > 0:
@@ -355,6 +371,8 @@ def backup_doctor_section(catalog: Path) -> dict[str, Any]:
     if isinstance(created_at, str):
         try:
             created_dt = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            if created_dt.tzinfo is None:
+                created_dt = created_dt.replace(tzinfo=UTC)
             age_hours = max(0.0, (_now() - created_dt).total_seconds() / 3600.0)
             section["backup"]["age_hours"] = round(age_hours, 2)
         except ValueError:

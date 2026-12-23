@@ -2,9 +2,10 @@
 
 Uses populated FTS5 virtual tables (``post_search``, ``attribution_search``,
 ``tag_search``) directly with zero writes and never triggers a full rebuild.
-When an FTS table is absent or unpopulated (for example on a read-only
-catalog before its first explicit ``catalog search --rebuild``), that lane
-falls back cleanly to escaped ``LIKE`` queries.
+A lane uses FTS5 only when ``search_index_state`` marks it complete (set on
+empty catalog init or after a full ``rebuild_search_index()``); otherwise it
+falls back cleanly to escaped ``LIKE`` queries so upgraded catalogs never
+silently hide pre-upgrade rows.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from media_catalog.persistence.reads import DatabaseSource, read_connection
 
 DEFAULT_SEARCH_LIMIT = 50
 MAX_SEARCH_LIMIT = 200
+_MAX_LINKED_TAGS = 500
 
 
 def _escape_like(query: str) -> str:
@@ -26,17 +28,25 @@ def _fts_phrase(query: str) -> str:
     return '"' + query.replace('"', '""') + '"'
 
 
-def _fts_table_populated(connection: sqlite3.Connection, table: str) -> bool:
+def _fts_table_ready(connection: sqlite3.Connection, table: str) -> bool:
+    has_state = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_index_state'"
+    ).fetchone()
+    if has_state is None:
+        return False
     exists = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
         (table,),
     ).fetchone()
     if exists is None:
         return False
-    try:
-        return connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
-    except sqlite3.OperationalError:
-        return False
+    return (
+        connection.execute(
+            "SELECT 1 FROM search_index_state WHERE index_name = ?",
+            (table,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _matching_attributions(
@@ -52,17 +62,24 @@ def _matching_attributions(
                       ae.provider_attribution_id, ae.availability,
                       an.name AS matched_name, an.name_kind AS matched_name_kind,
                       iae.identity_id
-                 FROM attribution_search s
-                 JOIN attribution_names an ON an.attribution_name_id = s.rowid
+                 FROM (
+                     SELECT an_inner.attribution_entity_id,
+                            MIN(an_inner.attribution_name_id) AS first_name_id
+                       FROM attribution_search s
+                       JOIN attribution_names an_inner ON an_inner.attribution_name_id = s.rowid
+                      WHERE attribution_search MATCH ?
+                      GROUP BY an_inner.attribution_entity_id
+                      ORDER BY an_inner.attribution_entity_id
+                      LIMIT ?
+                 ) matched
+                 JOIN attribution_names an ON an.attribution_name_id = matched.first_name_id
                  JOIN attribution_entities ae
-                   ON ae.attribution_entity_id = an.attribution_entity_id
+                   ON ae.attribution_entity_id = matched.attribution_entity_id
                  JOIN platforms pl ON pl.platform_id = ae.platform_id
             LEFT JOIN identity_attribution_entities iae
                    ON iae.attribution_entity_id = ae.attribution_entity_id
-                WHERE attribution_search MATCH ?
-                ORDER BY ae.attribution_entity_id, an.attribution_name_id
-                LIMIT ?""",
-            (_fts_phrase(query), limit * 4),
+                ORDER BY ae.attribution_entity_id""",
+            (_fts_phrase(query), limit),
         ).fetchall()
     else:
         rows = connection.execute(
@@ -70,39 +87,37 @@ def _matching_attributions(
                       ae.provider_attribution_id, ae.availability,
                       an.name AS matched_name, an.name_kind AS matched_name_kind,
                       iae.identity_id
-                 FROM attribution_names an
+                 FROM (
+                     SELECT an_inner.attribution_entity_id,
+                            MIN(an_inner.attribution_name_id) AS first_name_id
+                       FROM attribution_names an_inner
+                      WHERE an_inner.name LIKE ? ESCAPE '\\'
+                      GROUP BY an_inner.attribution_entity_id
+                      ORDER BY an_inner.attribution_entity_id
+                      LIMIT ?
+                 ) matched
+                 JOIN attribution_names an ON an.attribution_name_id = matched.first_name_id
                  JOIN attribution_entities ae
-                   ON ae.attribution_entity_id = an.attribution_entity_id
+                   ON ae.attribution_entity_id = matched.attribution_entity_id
                  JOIN platforms pl ON pl.platform_id = ae.platform_id
             LEFT JOIN identity_attribution_entities iae
                    ON iae.attribution_entity_id = ae.attribution_entity_id
-                WHERE an.name LIKE ? ESCAPE '\\'
-                ORDER BY ae.attribution_entity_id, an.attribution_name_id
-                LIMIT ?""",
-            (_escape_like(query), limit * 4),
+                ORDER BY ae.attribution_entity_id""",
+            (_escape_like(query), limit),
         ).fetchall()
 
-    seen: set[int] = set()
-    results: list[dict[str, Any]] = []
-    for row in rows:
-        entity_id = int(row["attribution_entity_id"])
-        if entity_id in seen:
-            continue
-        seen.add(entity_id)
-        results.append(
-            {
-                "attribution_entity_id": entity_id,
-                "platform": str(row["platform"]),
-                "provider_attribution_id": str(row["provider_attribution_id"]),
-                "availability": str(row["availability"]),
-                "matched_name": str(row["matched_name"]),
-                "matched_name_kind": str(row["matched_name_kind"]),
-                "identity_id": int(row["identity_id"]) if row["identity_id"] is not None else None,
-            }
-        )
-        if len(results) >= limit:
-            break
-    return results
+    return [
+        {
+            "attribution_entity_id": int(row["attribution_entity_id"]),
+            "platform": str(row["platform"]),
+            "provider_attribution_id": str(row["provider_attribution_id"]),
+            "availability": str(row["availability"]),
+            "matched_name": str(row["matched_name"]),
+            "matched_name_kind": str(row["matched_name_kind"]),
+            "identity_id": int(row["identity_id"]) if row["identity_id"] is not None else None,
+        }
+        for row in rows
+    ]
 
 
 def _matching_tags(
@@ -168,7 +183,7 @@ def _matching_posts(
     tag_ids: list[int],
     attribution_ids: list[int],
     limit: int,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     event_clause = ""
     event_params: list[object] = []
     if event_type is not None:
@@ -180,10 +195,11 @@ def _matching_posts(
         event_params.append(event_type)
 
     posts_by_id: dict[int, dict[str, Any]] = {}
+    tags_truncated = False
 
     if use_fts:
         rows = connection.execute(
-            "SELECT p.post_id, pl.platform_key, p.native_post_id, p.text_content "
+            "SELECT p.post_id, pl.platform_key, p.native_post_id, p.text_content, p.availability "
             "FROM post_search s "
             "JOIN posts p ON p.post_id = s.post_id "
             "JOIN platforms pl ON pl.platform_id = p.platform_id "
@@ -193,7 +209,7 @@ def _matching_posts(
     else:
         pattern = _escape_like(query)
         rows = connection.execute(
-            "SELECT p.post_id, pl.platform_key, p.native_post_id, p.text_content "
+            "SELECT p.post_id, pl.platform_key, p.native_post_id, p.text_content, p.availability "
             "FROM posts p "
             "JOIN platforms pl ON pl.platform_id = p.platform_id "
             "WHERE (COALESCE(p.text_content, '') LIKE ? ESCAPE '\\' "
@@ -213,6 +229,7 @@ def _matching_posts(
         posts_by_id[pid] = {
             "post": f"{row['platform_key']}:{row['native_post_id']}",
             "text": row["text_content"],
+            "availability": str(row["availability"]),
         }
 
     # Include posts linked via matching tags or attribution-entity tag links.
@@ -221,20 +238,26 @@ def _matching_posts(
         linked_tag_ids = set(tag_ids)
         if attribution_ids:
             placeholders = ",".join("?" for _ in attribution_ids)
-            for tag_row in connection.execute(
+            attr_tag_rows = connection.execute(
                 f"SELECT DISTINCT tag_id FROM attribution_tag_links "
-                f"WHERE attribution_entity_id IN ({placeholders}) LIMIT 500",
-                attribution_ids,
-            ):
+                f"WHERE attribution_entity_id IN ({placeholders}) LIMIT ?",
+                [*attribution_ids, _MAX_LINKED_TAGS + 1],
+            ).fetchall()
+            if len(attr_tag_rows) > _MAX_LINKED_TAGS:
+                tags_truncated = True
+            for tag_row in attr_tag_rows[:_MAX_LINKED_TAGS]:
                 linked_tag_ids.add(int(tag_row[0]))
         if linked_tag_ids:
-            t_list = sorted(linked_tag_ids)[:500]
+            if len(linked_tag_ids) > _MAX_LINKED_TAGS:
+                tags_truncated = True
+            t_list = sorted(linked_tag_ids)[:_MAX_LINKED_TAGS]
             placeholders = ",".join("?" for _ in t_list)
             extra = connection.execute(
-                f"SELECT DISTINCT p.post_id, pl.platform_key, p.native_post_id, p.text_content "
-                f"FROM post_tags pt "
-                f"JOIN posts p ON p.post_id = pt.post_id "
-                f"JOIN platforms pl ON pl.platform_id = p.platform_id "
+                "SELECT DISTINCT p.post_id, pl.platform_key, p.native_post_id, "
+                "p.text_content, p.availability "
+                "FROM post_tags pt "
+                "JOIN posts p ON p.post_id = pt.post_id "
+                "JOIN platforms pl ON pl.platform_id = p.platform_id "
                 f"WHERE pt.tag_id IN ({placeholders})"
                 + event_clause
                 + " ORDER BY p.post_id LIMIT ?",
@@ -246,11 +269,12 @@ def _matching_posts(
                     posts_by_id[pid] = {
                         "post": f"{row['platform_key']}:{row['native_post_id']}",
                         "text": row["text_content"],
+                        "availability": str(row["availability"]),
                     }
                     if len(posts_by_id) >= limit:
                         break
 
-    return [posts_by_id[pid] for pid in sorted(posts_by_id)]
+    return [posts_by_id[pid] for pid in sorted(posts_by_id)], tags_truncated
 
 
 def search_catalog(
@@ -264,19 +288,21 @@ def search_catalog(
     """Search posts, author snapshots, attribution names/aliases, and tags read-only."""
     if not query or not query.strip():
         raise ValueError("search query must not be empty")
+    if "\x00" in query:
+        raise ValueError("search query must not contain NUL bytes")
     if limit <= 0 or limit > MAX_SEARCH_LIMIT:
         raise ValueError(f"search limit must be between 1 and {MAX_SEARCH_LIMIT}")
     if backend is not None and backend not in {"fts5", "like"}:
         raise ValueError(f"unsupported search backend: {backend}")
 
     with read_connection(database) as connection:
-        post_fts = backend != "like" and _fts_table_populated(connection, "post_search")
-        attr_fts = backend != "like" and _fts_table_populated(connection, "attribution_search")
-        tag_fts = backend != "like" and _fts_table_populated(connection, "tag_search")
+        post_fts = backend != "like" and _fts_table_ready(connection, "post_search")
+        attr_fts = backend != "like" and _fts_table_ready(connection, "attribution_search")
+        tag_fts = backend != "like" and _fts_table_ready(connection, "tag_search")
 
         attributions = _matching_attributions(connection, query, use_fts=attr_fts, limit=limit)
         tags = _matching_tags(connection, query, use_fts=tag_fts, limit=limit)
-        posts = _matching_posts(
+        posts, tags_truncated = _matching_posts(
             connection,
             query,
             event_type=event_type,
@@ -298,6 +324,7 @@ def search_catalog(
             "attributions": "fts5" if attr_fts else "like",
             "tags": "fts5" if tag_fts else "like",
         },
+        "tags_truncated": tags_truncated,
         "results": posts,
         "attributions": attributions,
         "tags": tags,

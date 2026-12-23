@@ -270,44 +270,144 @@ MAX_RAW_LIST_LIMIT = 200
 DEFAULT_RAW_MAX_BYTES = 32_768
 MAX_RAW_MAX_BYTES = 512 * 1024
 
+_EXTRA_SECRET_KEYS = frozenset(
+    {
+        "x_api_key",
+        "x_auth_token",
+        "auth_token",
+        "client_secret",
+        "secret",
+        "session",
+        "session_id",
+        "sessionid",
+        "csrf_token",
+        "x_csrf_token",
+        "bearer",
+        "proxy_authorization",
+        "private_key",
+        "passwd",
+        "pwd",
+        "oauth_token",
+        "id_token",
+        "ct0",
+        "set_cookie",
+    }
+)
+
+
+def _normalize_key(key: str) -> str:
+    return key.strip().lower().replace("-", "_")
+
+
+def _trim_utf8(data: bytes, max_bytes: int) -> str:
+    if len(data) <= max_bytes:
+        return data.decode("utf-8", errors="replace")
+    clipped = data[:max_bytes]
+    # Walk back off any truncated trailing UTF-8 continuation sequence.
+    while clipped:
+        try:
+            return clipped.decode("utf-8")
+        except UnicodeDecodeError as error:
+            if error.reason == "unexpected end of data" and error.start > 0:
+                clipped = clipped[: error.start]
+            else:
+                return clipped.decode("utf-8", errors="replace")
+    return ""
+
 
 def _redact_url_query(value: str, *, _secrets: frozenset[str]) -> str:
-    """Strip any secret-named query parameter and fragment from a URL."""
+    """Strip userinfo, secret-named query parameters, and fragments from a URL."""
     from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
     from media_catalog.adapters.gelbooru.redaction import REDACTED, sanitize_url
 
-    cleaned = sanitize_url(value)
-    parts = urlsplit(cleaned)
-    if not parts.query and not parts.fragment:
-        return cleaned
-    pairs = [
-        (key, REDACTED if key.lower() in _secrets else item)
-        for key, item in parse_qsl(parts.query, keep_blank_values=True)
-    ]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))
+    try:
+        cleaned = sanitize_url(value)
+        if cleaned == REDACTED:
+            return REDACTED
+        parts = urlsplit(cleaned)
+        if not parts.query and not parts.fragment:
+            return cleaned
+        # Handle both '&' and ';' query separators conservatively.
+        normalized_query = parts.query.replace(";", "&")
+        pairs = [
+            (
+                key,
+                REDACTED
+                if _normalize_key(key) in _secrets
+                else _redact_text_secrets(item, _secrets=_secrets),
+            )
+            for key, item in parse_qsl(normalized_query, keep_blank_values=True)
+        ]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))
+    except ValueError:
+        return REDACTED
+
+
+def _redact_text_secrets(value: str, *, _secrets: frozenset[str]) -> str:
+    """Redact embedded URLs, bearer tokens, auth headers, and local paths in text."""
+    import re
+
+    from media_catalog.adapters.gelbooru.redaction import REDACTED
+
+    # Redact embedded URLs (http/https/ftp/ws/wss/postgres).
+    text = re.sub(
+        r"""(?i)\b(?:https?|ftp|wss?|postgres(?:ql)?)://[^\s"'<>)]+""",
+        lambda m: _redact_url_query(m.group(0), _secrets=_secrets),
+        value,
+    )
+    # Redact Bearer tokens and explicit Authorization/Cookie header values.
+    text = re.sub(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+", r"\1 " + REDACTED, text)
+    text = re.sub(
+        r"(?i)\b(authorization|proxy-authorization|cookie|set-cookie)(\s*[:=]\s*)[^\r\n,;\"']+",
+        rf"\1\2{REDACTED}",
+        text,
+    )
+    # Redact key=value / key:value secret assignments in HTML/XML/plain text.
+    text = re.sub(
+        r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|"
+        r"csrf[_-]?token|client[_-]?secret|session[_-]?id|password|passwd|token)"
+        r"(\s*[:=]\s*['\"]?)[^'\"\s&;>]+",
+        rf"\1\2{REDACTED}",
+        text,
+    )
+    # Redact file:// URIs and Windows drive-letter paths.
+    text = re.sub(r"(?i)\bfile:///[^\s\"'<>]+", "<redacted-path>", text)
+    text = re.sub(r"\b[A-Za-z]:\\[^\s\"'<>]+", "<redacted-path>", text)
+    return text
 
 
 def _redact_payload_value(value: Any, *, _secrets: frozenset[str]) -> Any:
-    """Recursively redact secret keys, credential query params, and local paths."""
+    """Recursively redact secret keys, URLs, bearer tokens, and local paths."""
     from media_catalog.adapters.gelbooru.redaction import REDACTED
 
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         for key, item in value.items():
             key_text = str(key)
-            if key_text.lower() in _secrets:
-                redacted[key_text] = REDACTED
+            safe_key = (
+                _redact_url_query(key_text, _secrets=_secrets)
+                if key_text.lower().startswith(("http://", "https://", "ftp://", "ws://", "wss://"))
+                else _redact_text_secrets(key_text, _secrets=_secrets)
+            )
+            if _normalize_key(key_text) in _secrets:
+                redacted[safe_key] = REDACTED
             else:
-                redacted[key_text] = _redact_payload_value(item, _secrets=_secrets)
+                redacted[safe_key] = _redact_payload_value(item, _secrets=_secrets)
         return redacted
     if isinstance(value, list):
         return [_redact_payload_value(item, _secrets=_secrets) for item in value]
     if isinstance(value, str):
-        if value.startswith(("http://", "https://")):
-            return _redact_url_query(value, _secrets=_secrets)
-        if value.startswith(("/", "\\\\")) and len(value) > 1:
+        if value.startswith(("\\\\",)) or (
+            value.startswith("/")
+            and len(value) > 1
+            and any(
+                value.startswith(prefix)
+                for prefix in ("/home/", "/mnt/", "/Users/", "/root/", "/tmp/", "/var/", "/opt/")
+            )
+        ):
             return "<redacted-path>"
+        return _redact_text_secrets(value, _secrets=_secrets)
     return value
 
 
@@ -397,6 +497,7 @@ def get_raw_observation(
     if max_bytes <= 0 or max_bytes > MAX_RAW_MAX_BYTES:
         raise ValueError(f"max_bytes must be between 1 and {MAX_RAW_MAX_BYTES}")
 
+    # Load full bytes only for JSON; slice text/xml in SQL; skip binary BLOBs.
     with _connection(database) as connection:
         row = connection.execute(
             """SELECT ro.raw_observation_id, ro.raw_payload_id,
@@ -405,25 +506,43 @@ def get_raw_observation(
                       ro.import_run_id, ro.remote_run_id, ro.remote_request_id,
                       ro.adapter_version, ro.schema_version,
                       ro.transport_key, ro.transport_version,
-                      rp.sha256, rp.byte_size, rp.payload
+                      rp.sha256, rp.byte_size, length(rp.payload) AS payload_length,
+                      CASE
+                          WHEN lower(ro.media_type) LIKE '%json%' THEN rp.payload
+                          WHEN lower(ro.media_type) LIKE 'text/%'
+                            OR lower(ro.media_type) LIKE '%xml%'
+                              THEN substr(rp.payload, 1, ?)
+                          ELSE NULL
+                      END AS payload
                  FROM raw_observations ro
                  JOIN raw_payloads rp ON rp.raw_payload_id = ro.raw_payload_id
             LEFT JOIN platforms pl ON pl.platform_id = ro.platform_id
                 WHERE ro.raw_observation_id = ?""",
-            (raw_observation_id,),
+            (max_bytes, raw_observation_id),
         ).fetchone()
     if row is None:
         return None
 
+    # Keep benign identifier `user_id` visible in JSON dicts; URL query
+    # redaction still scrubs `user_id` via sanitize_url().
     secret_keys = frozenset(
-        k.lower() for k in (*SECRET_PARAMETER_NAMES, *CREDENTIAL_QUERY_PARAMS, "set-cookie")
+        _normalize_key(k)
+        for k in (
+            *SECRET_PARAMETER_NAMES,
+            *(p for p in CREDENTIAL_QUERY_PARAMS if p != "user_id"),
+            *_EXTRA_SECRET_KEYS,
+        )
     )
-    raw_bytes = bytes(row["payload"])
     media_type = str(row["media_type"])
-    result = {key: row[key] for key in row.keys() if key != "payload"}  # noqa: SIM118
-    byte_size = int(row["byte_size"])
+    payload_length = int(row["payload_length"])
+    result = {
+        key: row[key]
+        for key in row.keys()  # noqa: SIM118
+        if key not in {"payload", "payload_length"}
+    }
 
-    if "json" in media_type.lower():
+    if "json" in media_type.lower() and row["payload"] is not None:
+        raw_bytes = bytes(row["payload"])
         try:
             decoded = json.loads(raw_bytes.decode("utf-8", errors="replace"))
             sanitized = _redact_payload_value(decoded, _secrets=secret_keys)
@@ -431,8 +550,7 @@ def get_raw_observation(
             encoded = rendered.encode("utf-8")
             truncated = len(encoded) > max_bytes
             if truncated:
-                preview = encoded[:max_bytes].decode("utf-8", errors="ignore")
-                result["payload_preview"] = preview
+                result["payload_preview"] = _trim_utf8(encoded, max_bytes)
                 result["payload_format"] = "json_truncated"
             else:
                 result["payload_preview"] = sanitized
@@ -442,14 +560,17 @@ def get_raw_observation(
         except (ValueError, TypeError):
             pass
 
-    if media_type.lower().startswith("text/") or "xml" in media_type.lower():
-        sliced = raw_bytes[:max_bytes].decode("utf-8", errors="replace")
-        result["payload_preview"] = sliced
+    if (media_type.lower().startswith("text/") or "xml" in media_type.lower()) and row[
+        "payload"
+    ] is not None:
+        raw_bytes = bytes(row["payload"])
+        sliced = _trim_utf8(raw_bytes, max_bytes)
+        result["payload_preview"] = _redact_text_secrets(sliced, _secrets=secret_keys)
         result["payload_format"] = "text"
-        result["truncated"] = byte_size > max_bytes
+        result["truncated"] = payload_length > max_bytes
         return result
 
     result["payload_preview"] = None
     result["payload_format"] = "binary"
-    result["truncated"] = byte_size > 0
+    result["truncated"] = payload_length > 0
     return result

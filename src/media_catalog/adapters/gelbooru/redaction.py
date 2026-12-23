@@ -21,17 +21,22 @@ def sanitize_text(text: str, secrets: Iterable[str]) -> str:
 
 
 def sanitize_url(url: str) -> str:
-    """Drop credential query parameters while preserving the public request shape."""
+    """Drop credential query parameters, userinfo, and fragments from a URL."""
     try:
         split = urlsplit(url)
+        host = split.hostname or ""
+        port = split.port
     except ValueError:
-        return url
+        return REDACTED
+    netloc = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
     query = [
         (name, value)
         for name, value in parse_qsl(split.query, keep_blank_values=True)
-        if name not in CREDENTIAL_QUERY_PARAMS
+        if name.lower() not in CREDENTIAL_QUERY_PARAMS
     ]
-    return urlunsplit(split._replace(query=urlencode(query)))
+    return urlunsplit((split.scheme, netloc, split.path, urlencode(query), ""))
 
 
 def sanitize_message(text: str, secrets: Iterable[str]) -> str:

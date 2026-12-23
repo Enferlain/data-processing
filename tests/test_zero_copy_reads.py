@@ -224,3 +224,36 @@ def test_backup_doctor_reports_lag_without_failing(tmp_path: Path) -> None:
     assert section["digest"] == "verified"
     assert section["age_hours"] > 24 * 7
     assert "days old" in section["warning"]
+
+    # Naive created_at (no timezone suffix) must not crash with TypeError.
+    result.manifest_path.write_text(
+        manifest_text.replace(
+            '"created_at": "' + __import__("json").loads(manifest_text)["created_at"] + '"',
+            '"created_at": "2026-01-01T00:00:00"',
+        ),
+        encoding="utf-8",
+    )
+    naive_section = backup_doctor_section(path)["backup"]
+    assert naive_section["ok"] is True
+    assert naive_section["age_hours"] > 24 * 7
+
+
+def test_read_connection_preserves_existing_live_transaction(tmp_path: Path) -> None:
+    path = tmp_path / "tx.sqlite3"
+    _seed_catalog(path)
+    with CatalogDatabase(path) as db:
+        db.connection.execute("BEGIN")
+        db.connection.execute(
+            """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+               VALUES (
+                   (SELECT platform_id FROM platforms WHERE platform_key = 'pixiv'),
+                   'uncommitted-1', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'
+               )"""
+        )
+        with reads_module.read_connection(db) as conn:
+            assert conn.execute("PRAGMA query_only").fetchone()[0] == 1
+            assert conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 2
+        assert db.connection.in_transaction
+        assert db.connection.execute("PRAGMA query_only").fetchone()[0] == 0
+        db.connection.rollback()
+        assert db.connection.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 1

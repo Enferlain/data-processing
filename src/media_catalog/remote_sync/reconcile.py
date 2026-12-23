@@ -12,7 +12,8 @@ and stay exactly as recorded; nothing is deleted.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import math
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
@@ -36,12 +37,19 @@ _LOOKUP_DIAGNOSTIC = (
 )
 
 
+def _parse_utc(timestamp: str) -> datetime:
+    parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
 def _cutoff(now_iso: str, stale_hours: float) -> str:
     """The exclusive lower bound for 'recent': runs started after this
     moment may belong to a live process and are left untouched."""
-    moment = datetime.fromisoformat(now_iso.replace("Z", "+00:00")) - timedelta(
-        hours=max(0.0, stale_hours)
-    )
+    if not math.isfinite(stale_hours) or stale_hours <= 0:
+        raise ValueError("stale_hours must be a finite positive number")
+    moment = _parse_utc(now_iso) - timedelta(hours=stale_hours)
     return moment.isoformat().replace("+00:00", "Z")
 
 
@@ -128,8 +136,9 @@ def reconcile_interrupted_lookup_runs(
     """
     finished_at = (now_fn or now)()
     cutoff = _cutoff(finished_at, stale_hours)
+    cutoff_dt = _parse_utc(cutoff)
     connection = caller_connection(database)
-    stale: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
     fresh = 0
     for row in connection.execute(
         """SELECT candidate_lookup_run_id, strategy, started_at,
@@ -138,10 +147,10 @@ def reconcile_interrupted_lookup_runs(
             WHERE status = 'running'
             ORDER BY candidate_lookup_run_id"""
     ):
-        if str(row["started_at"]) >= cutoff:
+        if _parse_utc(str(row["started_at"])) >= cutoff_dt:
             fresh += 1
             continue
-        stale.append(
+        candidates.append(
             {
                 "candidate_lookup_run_id": int(row["candidate_lookup_run_id"]),
                 "strategy": str(row["strategy"]),
@@ -150,14 +159,15 @@ def reconcile_interrupted_lookup_runs(
                 "result_count": int(row["result_count"]),
             }
         )
+    reconciled: list[dict[str, Any]] = []
     with database.transaction():
-        for run in stale:
+        for run in candidates:
             diagnostic = _LOOKUP_DIAGNOSTIC.format(
                 hours=stale_hours,
                 requests=run["request_count"],
                 results=run["result_count"],
             )
-            connection.execute(
+            cursor = connection.execute(
                 """UPDATE candidate_lookup_runs
                       SET status = 'failed',
                           termination_outcome = 'local_persistence',
@@ -167,9 +177,11 @@ def reconcile_interrupted_lookup_runs(
                       AND status = 'running'""",
                 (diagnostic[:1000], finished_at, run["candidate_lookup_run_id"]),
             )
+            if cursor.rowcount == 1:
+                reconciled.append(run)
     return {
-        "lookup_reconciled": stale,
-        "lookup_reconciled_count": len(stale),
+        "lookup_reconciled": reconciled,
+        "lookup_reconciled_count": len(reconciled),
         "lookup_skipped_running_recent": fresh,
         "stale_hours": stale_hours,
         "cutoff": cutoff,

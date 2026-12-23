@@ -225,3 +225,59 @@ def test_stale_running_lookup_runs_flip_to_local_persistence(tmp_path: Path) -> 
 
         again = reconcile_interrupted_lookup_runs(database, stale_hours=1.0, now_fn=lambda: NOW)
         assert again["lookup_reconciled_count"] == 0
+
+
+def test_reconcile_rejects_non_positive_stale_hours_and_handles_utc_offset(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    from media_catalog.remote_sync.reconcile import reconcile_interrupted_lookup_runs
+
+    catalog = _catalog(tmp_path)
+    with CatalogDatabase(catalog) as database:
+        with pytest.raises(ValueError, match="finite positive"):
+            reconcile_interrupted_lookup_runs(database, stale_hours=-1.0, now_fn=lambda: NOW)
+        with pytest.raises(ValueError, match="finite positive"):
+            reconcile_interrupted_lookup_runs(database, stale_hours=0.0, now_fn=lambda: NOW)
+
+        conn = database.connection
+        pid = int(
+            conn.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'danbooru'"
+            ).fetchone()[0]
+        )
+        post_id = int(
+            conn.execute(
+                """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+                   VALUES (?, 'lookup-offset', ?, ?)""",
+                (pid, OLD, OLD),
+            ).lastrowid
+        )
+        # Recent timestamp expressed with +00:00 (lexicographically < 'Z'!)
+        recent_id = int(
+            conn.execute(
+                """INSERT INTO candidate_lookup_runs (
+                       platform_id, strategy, strategy_version, adapter_version, schema_version,
+                       seed_post_id, seed_revision, plan_digest, query_kind, material_digest,
+                       private_query_json, status, request_limit, page_limit, result_limit,
+                       time_limit_seconds, started_at
+                   ) VALUES (
+                       ?, 'verified_md5', 'lookup-v1', 'a', 's',
+                       ?, 'rev', ?, 'verified_md5', ?, '{}', 'running', 3, 3, 100, 60,
+                       '2026-12-12T11:55:00+00:00'
+                   )""",
+                (pid, post_id, "e" * 64, "f" * 64),
+            ).lastrowid
+        )
+        conn.commit()
+        report = reconcile_interrupted_lookup_runs(database, stale_hours=1.0, now_fn=lambda: NOW)
+        assert report["lookup_reconciled_count"] == 0
+        assert report["lookup_skipped_running_recent"] == 1
+        assert (
+            conn.execute(
+                "SELECT status FROM candidate_lookup_runs WHERE candidate_lookup_run_id = ?",
+                (recent_id,),
+            ).fetchone()[0]
+            == "running"
+        )

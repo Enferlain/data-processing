@@ -36,7 +36,7 @@ rows; `library_expansion_plans` (7, pixiv only, estimates unknown).
 | 2.5 | Content-addressed storage & byte dedup | Complete | CAS 2.94 GB managed; verification claims checked at publication; one asset two locations, zero duplicates |
 | 2.6 | Metadata completeness & enrichment | Partially implemented | booru occurrences complete; x occurrences lack mime/dims/hashes (3,441); enrichment passes exist for x/pixiv/sankaku; no completeness surface |
 | 2.7 | Historical observations, updates, deletions | Complete | 52,496 snapshots; observation revisions; deleted/unavailable states retained (397); `as-of` proven live (2 s) |
-| 2.8 | Search indexes & external datasets | Operational with limitations | 4 lookup-v1 indexes registered (e621×2, danbooru×2); 16,989 leads consumed; `discovery_index_hits` channel nearly unused (14); FTS post-search table empty |
+| 2.8 | Search indexes & external datasets | Operational | 4 lookup-v1 indexes registered (e621×2, danbooru×2); 16,989 leads consumed; `discovery_index_hits` channel nearly unused (14); incremental FTS5 (`post_search`, `attribution_search`, `tag_search`) populated and trigger-maintained as of 2026-12-23 |
 | 2.9 | Works & representations layer | **Partially implemented** | `works` anchored for 22.7% of posts (sankaku 0.04%, pixiv 0%); `materialize_works` never completed; read-time components cover the gap for current consumers |
 | 2.10 | Utilization of retained layers | Partially implemented | identity chain fully consumed; pools, `post_relations`, commentary/notes tables, `attribution_urls.url_kind` retained but unconsumed |
 
@@ -126,7 +126,7 @@ Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md
 | 8.5 | Legacy/compat surfaces | Complete (all intentional, documented, fail-closed) |
 | 8.6 | Tests: flat 144 files, offline-by-default, env-gated live, 4 subsystem-sliced docs | Complete (per-file helper duplication deferred, documented) |
 | 8.7 | Docs accuracy | Operational with limitations (link-checked; archive overstatement found) |
-| 8.8 | Performance/scaling: zero-copy read path + no per-item snapshots (0.94 ms/item live) + migration `0055` (6 query-plan-verified indexes, +9.18 MiB; `media_occurrences(post_id)` was already autoindexed); remaining: FTS rebuild-per-search, single-transaction discovery scan, backup retention schedule | Operational with limitations |
+| 8.8 | Performance/scaling: zero-copy read path + no per-item snapshots (0.94 ms/item live) + migration `0055` (6 query-plan-verified indexes, +9.18 MiB; `media_occurrences(post_id)` was already autoindexed) + incremental FTS5 (`0056`, +20.81 MiB, no per-query rebuild); remaining: single-transaction discovery scan, backup retention schedule | Operational with limitations |
 | 8.9 | Operational complexity: operator-driven loops; interruption recovery uneven | Operational with limitations |
 
 ## Matrix-level conclusions (updated 2026-12-23)

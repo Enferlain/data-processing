@@ -63,7 +63,7 @@ Notes:
 | identity_attribution_entities | 669 | 669 distinct entities across all 433 identities |
 | membership mix | 313 both kinds / 120 entity-only / 0 account-only / 0 empty | |
 | attribution candidates | 1,775 | pending 1,003 + confirmed 772 (`same_identity` only) |
-| confirmed → membership | 772 confirmed | only 470 are identity members — 302 confirmed propositions do not appear in any identity (single-member confirmations: an identity of one entity is created only... see gap analysis E-3) |
+| confirmed → membership | 772 confirmed | only 470 distinct `identity_attribution_entities.attribution_candidate_id` FKs — **Erratum (2026-12-23)**: verified via `catalog resolve report` that all 772/772 confirmed propositions have every endpoint in an identity (`confirmed_attribution_unmembered = 0`); see `completion-plan.md` P0.4 |
 | account candidates | 552 | **all pending, all with evidence attached; account decisions table: 0 rows — never decided through any surface** |
 | post candidates | 193,825 | pending `sourced_from` 193,636 + pending `same_work` 188 + confirmed `same_work` 1 |
 | attribution decisions | 1,089 | 1,078 policy + 11 operator (operator decisions carry no provenance row by design, `discovery/review.py:43-44`) |
@@ -236,9 +236,10 @@ candidate-lookup 238, lexical-ladder 67.
    inside every query (DELETE + re-INSERT of all posts) — the audit therefore did not
    execute `catalog search` against the live catalog (it would have mutated the derived
    index); the fixture run confirmed search works on imported post text.
-5. **302 confirmed propositions are not identity members** — confirmation of a
-   single-member proposition creates no identity row (identities only materialize with
-   membership joins), so 39% of confirmed candidates are invisible in identity counts.
+5. **~~302 confirmed propositions are not identity members~~ (Erratum 2026-12-23)** —
+   the 302 figure counted distinct `identity_attribution_entities.attribution_candidate_id`
+   FKs (470 of 772); verified via `catalog resolve report` that 772/772 confirmed
+   propositions have every endpoint in an identity (`0` unmembered).
 6. Backup capability is complete and tested, but **the newest backup is 2026-11-14
    (23 MB) — the catalog has since grown 280× with five weeks of unbacked-up decisions**.
 7. The import/lookup channels are healthy, but `x.com` URLs are not resolvable by

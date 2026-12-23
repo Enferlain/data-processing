@@ -46,9 +46,9 @@ cat > "$FIX/bookmarks.json" <<'EOF'
 }
 EOF
 
-run ingest xarchive --catalog "$CAT" "$FIX/bookmarks.json" --json
+run ingest xarchive "$CAT" "$FIX/bookmarks.json" --json
 echo "--- re-import (idempotency) ---"
-run ingest xarchive --catalog "$CAT" "$FIX/bookmarks.json" --json
+run ingest xarchive "$CAT" "$FIX/bookmarks.json" --json
 run stats "$CAT"
 run search "$CAT" "ocean" 2>/dev/null || run search "$CAT" --help
 run media list --catalog "$CAT" 2>/dev/null || run media --help

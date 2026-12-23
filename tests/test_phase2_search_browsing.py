@@ -285,3 +285,190 @@ def test_search_cli_read_only_and_rebuild_flag(
     assert rebuilt["rebuilt"]["posts"] == 2
     assert rebuilt["rebuilt"]["attribution_names"] == 2
     assert rebuilt["rebuilt"]["tags"] == 1
+
+
+def test_partial_fts_table_falls_back_to_like_until_rebuilt(tmp_path: Path) -> None:
+    path = tmp_path / "partial.sqlite3"
+    _seed_rich_catalog(path)
+    # Simulate an upgraded catalog whose FTS sentinel was cleared while a new
+    # row fires triggers into post_search (partial population).
+    with CatalogDatabase(path) as db, db.transaction():
+        db.connection.execute("DELETE FROM search_index_state")
+        x_pid = int(
+            db.connection.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'x'"
+            ).fetchone()[0]
+        )
+        db.connection.execute(
+            """INSERT INTO posts (
+                   platform_id, native_post_id, text_content, first_seen_at, last_seen_at
+               ) VALUES (
+                   ?, 'new1', 'brand new row',
+                   '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z'
+               )""",
+            (x_pid,),
+        )
+        # database.search() must fall back to LIKE and still find pre-upgrade rows.
+        res = db.search("sunlight")
+        assert res["search_backend"] == "like"
+        assert [r["post"] for r in res["results"]] == ["x:x1"]
+    # search_catalog() must also fall back to LIKE and find pre-upgrade rows.
+    cat_res = search_catalog(path, "sunlight")
+    assert cat_res["backends"]["posts"] == "like"
+    assert [r["post"] for r in cat_res["results"]] == ["x:x1"]
+
+    # After explicit rebuild, all lanes mark ready and use FTS5.
+    with CatalogDatabase(path) as db:
+        db.rebuild_search_index()
+    rebuilt_res = search_catalog(path, "sunlight")
+    assert rebuilt_res["search_backend"] == "fts5"
+    assert [r["post"] for r in rebuilt_res["results"]] == ["x:x1"]
+
+
+def test_fts_triggers_cover_participant_delete_and_snapshot_update(tmp_path: Path) -> None:
+    path = tmp_path / "triggers.sqlite3"
+    ids = _seed_rich_catalog(path)
+    # Repair snapshot bio in place (like imports/backfill.py does).
+    with CatalogDatabase(path) as db, db.transaction():
+        db.connection.execute(
+            "UPDATE account_snapshots SET bio = 'celestial inkwork' WHERE handle = 'ocean_artist'"
+        )
+    assert [r["post"] for r in search_catalog(path, "celestial")["results"]] == ["x:x1"]
+    assert search_catalog(path, "seascapes")["results"] == []
+
+    # Delete author participant link — stale author text must disappear from FTS.
+    with CatalogDatabase(path) as db, db.transaction():
+        db.connection.execute(
+            "DELETE FROM post_participants WHERE post_id = ? AND role = 'author'",
+            (ids["x_post_id"],),
+        )
+    assert search_catalog(path, "celestial")["results"] == []
+
+
+def test_search_rejects_nul_byte_and_empty_query(tmp_path: Path) -> None:
+    path = tmp_path / "nul.sqlite3"
+    _seed_rich_catalog(path)
+    with pytest.raises(ValueError, match="NUL"):
+        search_catalog(path, "a\x00b")
+    with CatalogDatabase(path) as db:
+        with pytest.raises(ValueError, match="NUL"):
+            db.search("a\x00b")
+        assert db.search("   ")["results"] == []
+
+
+def test_raw_redacts_text_xml_userinfo_windows_and_preserves_user_id(tmp_path: Path) -> None:
+    path = tmp_path / "raw_sec.sqlite3"
+    with CatalogDatabase(path) as db, db.transaction():
+        conn = db.connection
+        pid = int(
+            conn.execute("SELECT platform_id FROM platforms WHERE platform_key = 'x'").fetchone()[0]
+        )
+        text_body = (
+            b"GET https://admin:secret@example.com/p?API_KEY=k1&token=t1#access_token=f1 "
+            b"Authorization: Bearer abc123 path=C:\\Users\\bob\\key.pem"
+        )
+        tp_id = int(
+            conn.execute(
+                """INSERT INTO raw_payloads (sha256, media_type, payload, byte_size)
+                   VALUES (?, 'text/html', ?, ?)""",
+                ("c" * 64, text_body, len(text_body)),
+            ).lastrowid
+        )
+        text_obs_id = int(
+            conn.execute(
+                """INSERT INTO raw_observations (
+                       raw_payload_id, platform_id, object_kind, native_id,
+                       media_type, status, observed_at
+                   ) VALUES (?, ?, 'post', 't1', 'text/html', '200', '2026-12-01T00:00:00Z')""",
+                (tp_id, pid),
+            ).lastrowid
+        )
+        json_body = json.dumps(
+            {
+                "user_id": 12345,
+                "bad_url": "https://[::1/bad?token=secret",
+                "win_path": "C:\\Users\\bob\\file.png",
+                "x-api-key": "leak-me",
+            }
+        ).encode()
+        jp_id = int(
+            conn.execute(
+                """INSERT INTO raw_payloads (sha256, media_type, payload, byte_size)
+                   VALUES (?, 'application/json', ?, ?)""",
+                ("d" * 64, json_body, len(json_body)),
+            ).lastrowid
+        )
+        json_obs_id = int(
+            conn.execute(
+                """INSERT INTO raw_observations (
+                       raw_payload_id, platform_id, object_kind, native_id,
+                       media_type, status, observed_at
+                   ) VALUES (?, ?, 'post', 'j1', 'application/json', '200',
+                             '2026-12-01T00:00:00Z')""",
+                (jp_id, pid),
+            ).lastrowid
+        )
+
+    shown_text = get_raw_observation(path, text_obs_id)
+    assert shown_text is not None
+    t_prev = shown_text["payload_preview"]
+    assert "admin:secret" not in t_prev
+    assert "k1" not in t_prev
+    assert "t1" not in t_prev
+    assert "f1" not in t_prev
+    assert "abc123" not in t_prev
+    assert "key.pem" not in t_prev
+
+    shown_json = get_raw_observation(path, json_obs_id)
+    assert shown_json is not None
+    assert shown_json["payload_format"] == "json"
+    j_prev = shown_json["payload_preview"]
+    assert j_prev["user_id"] == 12345
+    assert j_prev["x-api-key"] == "[redacted]"
+    assert "secret" not in j_prev["bad_url"]
+    assert j_prev["win_path"] == "<redacted-path>"
+
+
+def test_resolve_report_detects_split_identity(tmp_path: Path) -> None:
+    path = tmp_path / "split.sqlite3"
+    ids = _seed_rich_catalog(path)
+    with CatalogDatabase(path) as db, db.transaction():
+        conn = db.connection
+        pid = int(
+            conn.execute(
+                "SELECT platform_id FROM platforms WHERE platform_key = 'sankaku'"
+            ).fetchone()[0]
+        )
+        ent2 = int(
+            conn.execute(
+                """INSERT INTO attribution_entities (
+                       platform_id, provider_attribution_id, adapter_version,
+                       first_seen_at, last_seen_at
+                   ) VALUES (?, 'attr-2', 'sankaku-v1',
+                             '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')""",
+                (pid,),
+            ).lastrowid
+        )
+        id2 = int(
+            conn.execute(
+                "INSERT INTO identities (created_at, label) VALUES ('2026-12-01T00:00:00Z', 'i2')"
+            ).lastrowid
+        )
+        conn.execute(
+            """INSERT INTO identity_attribution_entities (
+                   identity_id, attribution_entity_id, added_at
+               ) VALUES (?, ?, '2026-12-01T00:00:00Z')""",
+            (id2, ent2),
+        )
+        conn.execute(
+            """INSERT INTO attribution_match_candidates (
+                   candidate_key, subject_attribution_id, target_attribution_id,
+                   relation_kind, current_state, score, score_version,
+                   score_components_json, created_at, updated_at
+               ) VALUES (?, ?, ?, 'same_identity', 'confirmed', 1.0, 'v1', '{}',
+                         '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')""",
+            ("e" * 64, ids["entity_id"], ent2),
+        )
+        rep = resolution_state_report(conn)
+        assert rep["candidates"]["confirmed_attribution_unmembered"] == 0
+        assert rep["candidates"]["confirmed_attribution_split_identity"] == 1

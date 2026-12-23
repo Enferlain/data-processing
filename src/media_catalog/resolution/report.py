@@ -518,6 +518,24 @@ def resolution_state_report(connection: sqlite3.Connection) -> dict[str, Any]:
         ).fetchone()[0]
     )
 
+    confirmed_split = int(
+        connection.execute(
+            """SELECT COUNT(*)
+                 FROM attribution_match_candidates c
+                 JOIN identity_attribution_entities subj
+                   ON subj.attribution_entity_id = c.subject_attribution_id
+            LEFT JOIN identity_accounts tacc
+                   ON tacc.account_id = c.target_account_id
+            LEFT JOIN identity_attribution_entities tent
+                   ON tent.attribution_entity_id = c.target_attribution_id
+                WHERE c.current_state = 'confirmed'
+                  AND (
+                      (tacc.identity_id IS NOT NULL AND subj.identity_id != tacc.identity_id)
+                      OR (tent.identity_id IS NOT NULL AND subj.identity_id != tent.identity_id)
+                  )"""
+        ).fetchone()[0]
+    )
+
     decisions = {
         table: int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
         for table in (
@@ -576,6 +594,7 @@ def resolution_state_report(connection: sqlite3.Connection) -> dict[str, Any]:
             "account": _lane_states("account_match_candidates"),
             "post": _lane_states("post_match_candidates"),
             "confirmed_attribution_unmembered": confirmed_unmembered,
+            "confirmed_attribution_split_identity": confirmed_split,
         },
         "decisions": decisions,
         "decision_provenance": {

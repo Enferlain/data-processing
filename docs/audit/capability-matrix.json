@@ -202,12 +202,13 @@
         {
           "id": "2.8",
           "capability": "search indexes & external datasets",
-          "status": "Operational with limitations",
+          "status": "Operational",
           "evidence": [
             "4 registered indexes",
-            "16989 leads"
+            "16989 leads",
+            "post_search/attribution_search/tag_search populated & trigger-maintained (2026-12-23)"
           ],
-          "notes": "index-hits channel nearly unused (14 rows); FTS empty"
+          "notes": "index-hits channel nearly unused (14 rows); incremental FTS5 ready"
         },
         {
           "id": "2.9",
@@ -551,7 +552,7 @@
           "capability": "inspection surfaces on live catalog",
           "status": "Operational",
           "evidence": [
-            "media/assets/lookup/metadata/export all fail on 5.9GB (512MiB cap)"
+            "13/13 inspection/planning/export CLI commands green on live 5.93 GiB catalog (0.45-0.62s, 55-60 MiB RSS)"
           ],
           "notes": "All tested inspection/planning/export CLI commands succeed on live 5.93 GiB catalog via open_read_only_query/read_connection (0.45-0.62s, 55-60 MiB RSS, zero sidecars on clean checkpoints)"
         },
@@ -578,9 +579,8 @@
           "capability": "name search coverage",
           "status": "Operational",
           "evidence": [
-            "search covers post text + author-role snapshots only (database.py search)",
-            "live FTS table 0 rows (never exercised)",
-            "per-query FTS rebuild"
+            "incremental trigger-maintained FTS5 (post_search, attribution_search, tag_search) + search_index_state sentinel",
+            "search butterchalk 0.546s / 57.7 MiB RSS live"
           ],
           "notes": "Incremental trigger-maintained FTS5 across post_search, attribution_search, and tag_search (no per-query rebuild); live search butterchalk 0.546s / 57.7 MiB RSS"
         },
@@ -605,10 +605,9 @@
           "capability": "search by id/name/tag/URL/hash",
           "status": "Operational with limitations",
           "evidence": [
-            "URL resolve works",
-            "post-text + author-snapshot search implemented (fixture-proven)",
-            "attribution names/tags not covered",
-            "hash search fails on live size"
+            "URL resolve",
+            "assets --sha256",
+            "incremental FTS5 across posts/authors/attributions/tags (0.47-0.55s live)"
           ],
           "notes": "URL resolve, assets --sha256, and incremental FTS5 across posts, author snapshots, attribution names/aliases, and tags (0.47-0.55s live, read-only)"
         },
@@ -617,7 +616,8 @@
           "capability": "browsing",
           "status": "Operational",
           "evidence": [
-            "dossier+portfolio work; occurrence/asset browsing fails on live"
+            "dossier+portfolio",
+            "media/assets/lookup/metadata/library/observations/raw live (0.46-0.62s, zero sidecars)"
           ],
           "notes": "dossier, portfolio, occurrence/asset/run browsing, catalog observations (0.515s), and catalog raw list|show (0.46-0.49s, redacted/bounded) all work live"
         },
@@ -671,7 +671,7 @@
           "capability": "exports",
           "status": "Operational",
           "evidence": [
-            "export plan fails on live catalog"
+            "export plan and export run succeed live on 5.93 GiB catalog (0.45-0.54s, 55-57 MiB RSS)"
           ],
           "notes": "export plan and export run execute live on 5.93 GiB catalog (0.45-0.54s, 55-57 MiB RSS, zero sidecars)"
         },
@@ -758,9 +758,12 @@
           "capability": "performance & scaling",
           "status": "Operational with limitations",
           "evidence": [
-            "per-item snapshots; FTS rebuild-per-search; 512MiB cap; missing post_id index; 6GB backups"
+            "zero-copy read path",
+            "0 per-item snapshots (0.94 ms/item)",
+            "migration 0055 (+9.18 MiB)",
+            "incremental FTS5 0056 (+20.81 MiB)"
           ],
-          "notes": "Zero-copy read path, 0 per-item snapshots (0.94 ms/item live), migration 0055 (6 verified indexes, +9.18 MiB; media_occurrences(post_id) already autoindexed); remaining: FTS rebuild-per-search, discover-links single tx, backup retention schedule"
+          "notes": "remaining: discover-links single tx, backup retention schedule"
         },
         {
           "id": "8.9",

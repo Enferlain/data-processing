@@ -76,11 +76,11 @@ def read_only_connection(
         connection = database.connection
         prior_query_only = int(connection.execute("PRAGMA query_only").fetchone()[0])
         started_tx = not connection.in_transaction
-        if not prior_query_only:
-            connection.execute("PRAGMA query_only = ON")
-        if started_tx:
-            connection.execute("BEGIN")
         try:
+            if not prior_query_only:
+                connection.execute("PRAGMA query_only = ON")
+            if started_tx:
+                connection.execute("BEGIN")
             yield connection
         finally:
             if started_tx and connection.in_transaction:
@@ -93,8 +93,8 @@ def read_only_connection(
 
     catalog = CatalogDatabase.open_read_only_query(Path(database), allow_wal=allow_wal)
     connection = catalog.connection
-    connection.execute("BEGIN")
     try:
+        connection.execute("BEGIN")
         yield connection
     finally:
         if connection.in_transaction:
@@ -257,6 +257,7 @@ class CatalogDatabase:
             if len(header) < 100 or header[:16] != b"SQLite format 3\x00":
                 raise sqlite3.DatabaseError("file is not a database")
             cls._require_absent_rollback_journal(path)
+            cls._require_safe_shm(path)
             has_active_wal = cls._has_active_wal(path)
             if has_active_wal and not allow_wal:
                 raise SchemaVersionError(
@@ -272,6 +273,11 @@ class CatalogDatabase:
         try:
             connection = sqlite3.connect(uri, uri=True, timeout=5.0)
         except sqlite3.OperationalError as error:
+            if has_active_wal:
+                raise SchemaVersionError(
+                    f"unable to open active-WAL catalog read-only ({error}); if -shm is missing "
+                    "or the directory is read-only, stop writers and checkpoint before retrying"
+                ) from error
             raise sqlite3.OperationalError(
                 f"unable to open database file read-only ({mode}): {error}"
             ) from error
@@ -290,9 +296,10 @@ class CatalogDatabase:
                 raise SchemaVersionError(
                     "catalog was replaced during read-only open; stop writers and retry"
                 )
+            cls._require_absent_rollback_journal(path)
+            cls._require_safe_shm(path)
             if use_immutable:
                 cls._require_absent_wal(path)
-                cls._require_absent_rollback_journal(path)
                 unchanged = (
                     before.st_size == after.st_size
                     and before.st_mtime_ns == after.st_mtime_ns
@@ -312,6 +319,23 @@ class CatalogDatabase:
             connection.close()
             raise
         return database
+
+    @staticmethod
+    def _require_safe_shm(path: Path) -> None:
+        try:
+            shm_stat = Path(f"{path}-shm").lstat()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise sqlite3.OperationalError(
+                "cannot safely inspect the catalog SHM sidecar for read-only access"
+            ) from error
+        if stat.S_ISREG(shm_stat.st_mode) and not stat.S_ISLNK(shm_stat.st_mode):
+            return
+        raise SchemaVersionError(
+            "catalog has an unsafe SHM sidecar; stop writers, create a backup, and "
+            "complete the normal checkpoint workflow before read-only access"
+        )
 
     @staticmethod
     def _has_active_wal(path: Path) -> bool:
@@ -505,6 +529,12 @@ class CatalogDatabase:
         except sqlite3.OperationalError:
             return "like"
         self.connection.execute(
+            """CREATE TABLE IF NOT EXISTS search_index_state (
+                   index_name TEXT PRIMARY KEY,
+                   rebuilt_at TEXT NOT NULL
+               )"""
+        )
+        self.connection.execute(
             """CREATE VIRTUAL TABLE IF NOT EXISTS post_search USING fts5(
                    post_id UNINDEXED, text_content, author_handle, author_name, author_bio
                )"""
@@ -519,7 +549,41 @@ class CatalogDatabase:
                    tag_id UNINDEXED, name, category UNINDEXED
                )"""
         )
-        self._install_search_triggers()
+        required = {"posts", "post_participants", "account_snapshots", "attribution_names", "tags"}
+        existing = {
+            str(row[0])
+            for row in self.connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if required.issubset(existing):
+            self._install_search_triggers()
+            # Brand-new empty catalogs are complete from row 0 (triggers maintain
+            # every future write).  Non-empty upgraded catalogs stay unready and
+            # fall back to LIKE until rebuild_search_index() completes.
+            from datetime import UTC, datetime
+
+            stamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            for idx_name, src_table in (
+                ("post_search", "posts"),
+                ("attribution_search", "attribution_names"),
+                ("tag_search", "tags"),
+            ):
+                already = self.connection.execute(
+                    "SELECT 1 FROM search_index_state WHERE index_name = ?",
+                    (idx_name,),
+                ).fetchone()
+                if already is None:
+                    has_rows = (
+                        self.connection.execute(f"SELECT 1 FROM {src_table} LIMIT 1").fetchone()
+                        is not None
+                    )
+                    if not has_rows:
+                        self.connection.execute(
+                            "INSERT OR IGNORE INTO search_index_state (index_name, rebuilt_at) "
+                            "VALUES (?, ?)",
+                            (idx_name, stamp),
+                        )
+            if self.connection.in_transaction:
+                self.connection.commit()
         return "fts5"
 
     def _install_search_triggers(self) -> None:
@@ -574,32 +638,56 @@ class CatalogDatabase:
         )
         self.connection.execute(
             f"""CREATE TRIGGER IF NOT EXISTS post_search_pp_au
-                AFTER UPDATE OF role, account_id ON post_participants
+                AFTER UPDATE OF role, account_id, post_id ON post_participants
                 WHEN NEW.role = 'author' OR OLD.role = 'author'
                 BEGIN
+                    {refresh_post_sql.format(pid="OLD.post_id")}
                     {refresh_post_sql.format(pid="NEW.post_id")}
                 END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_pp_ad
+                AFTER DELETE ON post_participants
+                WHEN OLD.role = 'author'
+                BEGIN
+                    {refresh_post_sql.format(pid="OLD.post_id")}
+                END"""
+        )
+        account_refresh_sql = (
+            "DELETE FROM post_search WHERE rowid IN ("
+            "SELECT post_id FROM post_participants "
+            "WHERE account_id = {aid} AND role = 'author'); "
+            "INSERT INTO post_search ("
+            "rowid, post_id, text_content, author_handle, author_name, author_bio) "
+            "SELECT p.post_id, p.post_id, COALESCE(p.text_content, ''), "
+            + author_field("handle").format(pid="p.post_id")
+            + ", "
+            + author_field("display_name").format(pid="p.post_id")
+            + ", "
+            + author_field("bio").format(pid="p.post_id")
+            + " FROM posts p WHERE p.post_id IN ("
+            "SELECT post_id FROM post_participants "
+            "WHERE account_id = {aid} AND role = 'author');"
         )
         self.connection.execute(
             f"""CREATE TRIGGER IF NOT EXISTS post_search_as_ai
                 AFTER INSERT ON account_snapshots
                 BEGIN
-                    DELETE FROM post_search WHERE rowid IN (
-                        SELECT post_id FROM post_participants
-                         WHERE account_id = NEW.account_id AND role = 'author'
-                    );
-                    INSERT INTO post_search (
-                        rowid, post_id, text_content, author_handle, author_name, author_bio
-                    )
-                    SELECT p.post_id, p.post_id, COALESCE(p.text_content, ''),
-                           {author_field("handle").format(pid="p.post_id")},
-                           {author_field("display_name").format(pid="p.post_id")},
-                           {author_field("bio").format(pid="p.post_id")}
-                      FROM posts p
-                     WHERE p.post_id IN (
-                         SELECT post_id FROM post_participants
-                          WHERE account_id = NEW.account_id AND role = 'author'
-                     );
+                    {account_refresh_sql.format(aid="NEW.account_id")}
+                END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_as_au
+                AFTER UPDATE OF handle, display_name, bio, observed_at ON account_snapshots
+                BEGIN
+                    {account_refresh_sql.format(aid="NEW.account_id")}
+                END"""
+        )
+        self.connection.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS post_search_as_ad
+                AFTER DELETE ON account_snapshots
+                BEGIN
+                    {account_refresh_sql.format(aid="OLD.account_id")}
                 END"""
         )
         self.connection.execute(
@@ -703,6 +791,21 @@ class CatalogDatabase:
                 """INSERT INTO tag_search (rowid, tag_id, name, category)
                    SELECT tag_id, tag_id, name, category FROM tags"""
             )
+            from datetime import UTC, datetime
+
+            stamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            self.connection.execute(
+                """CREATE TABLE IF NOT EXISTS search_index_state (
+                       index_name TEXT PRIMARY KEY,
+                       rebuilt_at TEXT NOT NULL
+                   )"""
+            )
+            for idx_name in ("post_search", "attribution_search", "tag_search"):
+                self.connection.execute(
+                    """INSERT OR REPLACE INTO search_index_state (index_name, rebuilt_at)
+                       VALUES (?, ?)""",
+                    (idx_name, stamp),
+                )
             counts = {
                 "posts": int(
                     self.connection.execute("SELECT COUNT(*) FROM post_search").fetchone()[0]
@@ -716,13 +819,32 @@ class CatalogDatabase:
             }
         return counts
 
+    def _fts_index_ready(self, index_name: str) -> bool:
+        has_state = self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_index_state'"
+        ).fetchone()
+        if has_state is None:
+            return False
+        return (
+            self.connection.execute(
+                "SELECT 1 FROM search_index_state WHERE index_name = ?", (index_name,)
+            ).fetchone()
+            is not None
+        )
+
     def search(
         self, query: str, *, event_type: str | None = None, backend: str | None = None
     ) -> dict[str, Any]:
         selected_backend = backend or self.search_backend
         if selected_backend not in {"fts5", "like"}:
             raise ValueError(f"unsupported search backend: {selected_backend}")
-        if selected_backend == "fts5" and self.search_backend != "fts5":
+        if "\x00" in query:
+            raise ValueError("search query must not contain NUL bytes")
+        if not query or not query.strip():
+            return {"search_backend": selected_backend, "results": []}
+        if selected_backend == "fts5" and (
+            self.search_backend != "fts5" or not self._fts_index_ready("post_search")
+        ):
             selected_backend = "like"
         # Never rebuild FTS indexes inside a query; triggers maintain them
         # incrementally and explicit backfill runs via rebuild_search_index().

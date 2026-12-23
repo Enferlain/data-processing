@@ -48,9 +48,10 @@ carries evidence. Ordered by severity inside each class.
 
 ## E.3 Correctness and reliability defects
 
-1. **Confirmed-but-unmembered propositions** (D.2): 302 of 772 confirmed candidates
-   are not identity members (single-member confirmations materialize no identity) —
-   identity counts understate confirmed work; no surface distinguishes them.
+1. **~~Confirmed-but-unmembered propositions~~ (Erratum 2026-12-23)** (D.2): verified via
+   `catalog resolve report` that all 772/772 confirmed `attribution_match_candidates`
+   have every endpoint present in `identity_attribution_entities` / `identity_accounts`
+   (`0` unmembered); the earlier 302 figure came from counting single-column FKs (470).
 2. **Platform-less raw observations** (D.1): 3,148 (3.5%) raw observations with NULL
    platform from the seed channel — every per-platform denominator silently misses
    them.

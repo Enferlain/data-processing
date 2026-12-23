@@ -186,12 +186,7 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
             if isinstance(backup_section, dict) and backup_section.get("ok") is False:
                 result["ok"] = False
             return result
-        if arguments.command == "stats":
-            return {
-                "catalog": public_path(database.path),
-                **database.stats(event_type=arguments.event),
-            }
         return {
             "catalog": public_path(database.path),
-            **database.search(arguments.query, event_type=arguments.event),
+            **database.stats(event_type=arguments.event),
         }
