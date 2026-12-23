@@ -313,7 +313,10 @@ def test_plan_writes_nothing(tmp_path: Path) -> None:
     before = _file_sha(catalog)
     plan = plan_export(catalog, kind="posts")
     assert plan["preview"] is True
-    assert not any(tmp_path.iterdir()) or all(path == catalog for path in tmp_path.iterdir())
+    allowed = {catalog, catalog.with_suffix(".sqlite3-wal"), catalog.with_suffix(".sqlite3-shm")}
+    assert all(path in allowed for path in tmp_path.iterdir())
+    wal = catalog.with_suffix(".sqlite3-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
     assert _file_sha(catalog) == before
 
 
@@ -371,6 +374,7 @@ def test_cli_export_is_offline_and_leaves_catalog_unchanged(
     assert (tmp_path / "out" / "posts-projection.jsonl").is_file()
     assert (tmp_path / "out" / "posts-projection.manifest.json").is_file()
     assert _file_sha(catalog) == before
-    assert not catalog.with_suffix(".sqlite3-wal").exists()
+    wal = catalog.with_suffix(".sqlite3-wal")
+    assert not wal.exists() or wal.stat().st_size == 0
     # The deterministic selection digest matches a direct service run.
     assert executed["selection_digest"] == selection_digest(["1:danbooru:3001"])

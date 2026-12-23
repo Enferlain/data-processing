@@ -162,10 +162,11 @@ def _group_posts(
 def _coverage_facts(connection: sqlite3.Connection) -> dict[str, Any]:
     """Catalog-wide coverage facts, one pass: which posts hold a
     file-verified occurrence, which hold any occurrence, and each post's
-    occurrences with remote URLs (the acquisition candidates)."""
+    occurrences with remote URLs (with unsigned mirrors preferred before
+    expiring Sankaku URLs)."""
 
     verified_posts: set[int] = set()
-    url_occurrences: dict[int, list[int]] = {}
+    url_occurrences: dict[int, list[tuple[int, int]]] = {}
     occurring_posts: set[int] = set()
     for row in connection.execute(
         f"""SELECT mo.post_id,
@@ -175,14 +176,16 @@ def _coverage_facts(connection: sqlite3.Connection) -> dict[str, Any]:
                   EXISTS (SELECT 1 FROM occurrence_assets oa
                             JOIN assets a ON a.asset_id = oa.asset_id
                            WHERE oa.media_occurrence_id = mo.media_occurrence_id
-                             AND a.verified_md5 IS NOT NULL)
+                             AND a.verified_md5 IS NOT NULL),
+                  CASE WHEN LOWER(COALESCE(mo.remote_url, '')) LIKE '%sankakucomplex.com%'
+                       THEN 1 ELSE 0 END
              FROM media_occurrences mo
             ORDER BY mo.post_id, mo.media_occurrence_id"""
     ):
         post_id = int(row[0])
         occurring_posts.add(post_id)
         if int(row[2]):
-            url_occurrences.setdefault(post_id, []).append(int(row[1]))
+            url_occurrences.setdefault(post_id, []).append((int(row[4]), int(row[1])))
         if int(row[3]):
             verified_posts.add(post_id)
     return {
@@ -204,18 +207,18 @@ def _acquisition_candidates(
     component: WorkComponent, facts: dict[str, Any], member_posts: tuple[int, ...]
 ) -> list[str]:
     """Stable OCCURRENCE selection references for an uncovered component:
-    member posts' occurrences first (the identity's own representations),
-    then any other post of the component (a mirror still covers the work),
-    capped per component with the overflow counted."""
+    unsigned mirrors (rank 0) before expiring signed Sankaku URLs (rank 1),
+    then member posts' occurrences before external mirrors, capped per
+    component with the overflow counted."""
 
     member_set = set(member_posts)
-    ordered_posts = list(member_posts) + [
-        post for post in component.posts if post not in member_set
-    ]
-    candidates: list[str] = []
-    for post in ordered_posts:
-        for occurrence_id in facts["url_occurrences"].get(post, ()):
-            candidates.append(str(occurrence_id))
+    ranked: list[tuple[int, int, int]] = []
+    for post in component.posts:
+        is_member = 0 if post in member_set else 1
+        for url_rank, occurrence_id in facts["url_occurrences"].get(post, ()):
+            ranked.append((url_rank, is_member, occurrence_id))
+    ranked.sort()
+    candidates = [str(occurrence_id) for _, _, occurrence_id in ranked]
     overflow = max(0, len(candidates) - MAX_CANDIDATES_PER_COMPONENT)
     return candidates[:MAX_CANDIDATES_PER_COMPONENT] + ([f"+{overflow} more"] if overflow else [])
 

@@ -198,9 +198,11 @@
           "status": "Complete",
           "evidence": [
             "52496 snapshots",
-            "as-of proven live 2s"
+            "post/occurrence/source revisions + chronological observation logs (schemas 57-58, 61)",
+            "occurrence_asset_revisions",
+            "47047 local_pickup location_checks (0 managed_roots registered)"
           ],
-          "notes": ""
+          "notes": "unified keep-latest live rows, out-of-order replay coalescing, A->B->A latest-observation ordering, tombstone revisions; managed_cas/remote_* location_checks writers not yet wired"
         },
         {
           "id": "2.8",
@@ -427,11 +429,13 @@
         {
           "id": "4.9",
           "capability": "downstream consumption",
-          "status": "Partially implemented",
+          "status": "Operational with limitations",
           "evidence": [
-            "components+labels consumed; relationships table consumed by nothing"
+            "components+labels consumed by portfolio/corpus",
+            "dossier consumes relationships (same_bytes, same_work, parent_of)",
+            "works export fixed to include downloaded/reference assets (verified live work_id=99)"
           ],
-          "notes": ""
+          "notes": "zero production writers emit exact_bytes; works.py previously lost all 1135 live downloaded assets"
         }
       ]
     },
@@ -549,27 +553,28 @@
           "capability": "end-to-end drivers",
           "status": "Operational",
           "evidence": [
-            "catalog workflow archive|file|url|hash|subject|expand|review"
+            "catalog workflow archive|file|url|hash|subject|expand|review",
+            "live schema-61 validation: hash 0.56-0.64s, url 0.70s, expand 2.83s, subject 7.38s, review 76.69s"
           ],
-          "notes": "in-process composition over single CatalogDatabase with bounded budgets, offline default, and read_connection for read-only intents"
+          "notes": "--auto fixed, file session_id scoping, url partial preservation, hash revisions/fingerprints/index hits, subject identity-scoped portfolio, expand --live/--resume-from, review paused/failed/deferred queues"
         },
         {
           "id": "6.2",
           "capability": "inspection surfaces on live catalog",
           "status": "Operational",
           "evidence": [
-            "13/13 inspection/planning/export CLI commands green on live 5.93 GiB catalog (0.45-0.62s, 55-60 MiB RSS)"
+            "transactional mode=ro zero-copy access on live 6.38 GiB schema-61 catalog (media list 0.48s, search 0.58s, holdings 2.72s)"
           ],
-          "notes": "All tested inspection/planning/export CLI commands succeed on live 5.93 GiB catalog via open_read_only_query/read_connection (0.45-0.62s, 55-60 MiB RSS, zero sidecars on clean checkpoints)"
+          "notes": "immutable=True strictly opt-in for verified offline backups; live catalogs use concurrent-writer-safe transactional mode=ro with BEGIN before schema check"
         },
         {
           "id": "6.3",
           "capability": "account-candidate review",
-          "status": "Operational",
+          "status": "Operational with limitations",
           "evidence": [
-            "R10_official_account_link applied live: 528/528 confirmed, 0 errors, 91/91 overlap agreed, 24 unresolved refs pending"
+            "R10_official_account_link stratified audit: 528 confirmed (66 reciprocal, 436 R10-only uncorroborated, 1 unavailable target cid=507, identity:179 canonical Danbooru duo)"
           ],
-          "notes": "865 identities, 2041 decision_provenance rows, 0 conflicts, 0 split"
+          "notes": "unavailable-target guard added to evaluate_r10_account(); 24 unresolved refs pending"
         },
         {
           "id": "6.4",
@@ -659,7 +664,7 @@
           "capability": "collections & preferences",
           "status": "Operational with limitations",
           "evidence": [
-            "retained as evidence; no browsing surface"
+            "retained as evidence; catalog observations paginated browsing (0.515s live)"
           ],
           "notes": "catalog observations provides paginated collection browsing over retained likes/bookmarks with provenance (0.515s live)"
         },
@@ -764,12 +769,14 @@
           "capability": "performance & scaling",
           "status": "Operational with limitations",
           "evidence": [
-            "zero-copy read path",
+            "transactional zero-copy mode=ro read path",
             "0 per-item snapshots (0.94 ms/item)",
-            "migration 0055 (+9.18 MiB)",
-            "incremental FTS5 0056 (+20.81 MiB)"
+            "migrations 0055-0061 (0061 +20.34 MiB partial hash indexes + occurrence_asset_revisions)",
+            "incremental FTS5 0056 (+20.81 MiB)",
+            "chunked discover-links 0060",
+            "O(N+M) holdings (2.72s live)"
           ],
-          "notes": "remaining: discover-links single tx, backup retention schedule"
+          "notes": "remaining: backup retention schedule (P0.5), Sankaku batched refresh (P4.7)"
         },
         {
           "id": "8.9",
@@ -784,5 +791,5 @@
     }
   ],
   "updated_from": "2026-12-22",
-  "schema_version_live": 60
+  "schema_version_live": 61
 }

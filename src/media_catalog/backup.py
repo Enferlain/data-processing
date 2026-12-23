@@ -261,14 +261,16 @@ def restore_catalog(
 ) -> RestoreResult:
     """Verify a backup, then restore it to a new catalog path."""
     backup_path = Path(backup_path)
-    if not backup_path.is_file():
+    if backup_path.is_symlink() or not backup_path.is_file():
         raise ValueError("backup file does not exist")
     to = Path(to)
     if to.exists() and not force:
         raise ValueError(f"restore target already exists: {public_path(to)}; use --force")
     sha256, manifest = _verify_backup_file(backup_path)
 
-    with CatalogDatabase.open_read_only_query(backup_path, allow_wal=False) as source:
+    with CatalogDatabase.open_read_only_query(
+        backup_path, allow_wal=False, immutable=True
+    ) as source:
         schema_version = source.schema_version
 
     to.parent.mkdir(parents=True, exist_ok=True)

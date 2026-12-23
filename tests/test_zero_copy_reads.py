@@ -73,7 +73,7 @@ def _seed_catalog(path: Path) -> int:
     return occurrence_id
 
 
-def test_open_read_only_query_ignores_snapshot_limit_and_writes_no_sidecars(
+def test_open_read_only_query_ignores_snapshot_limit_and_opt_in_immutable_writes_no_sidecars(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "catalog #1.sqlite3"
@@ -85,7 +85,8 @@ def test_open_read_only_query_ignores_snapshot_limit_and_writes_no_sidecars(
 
     monkeypatch.setattr(database_module, "READ_ONLY_SNAPSHOT_LIMIT", 1)
 
-    with CatalogDatabase.open_read_only_query(path) as database:
+    # Explicit immutable=True (for verified offline snapshots) writes zero sidecars.
+    with CatalogDatabase.open_read_only_query(path, immutable=True) as database:
         assert database.schema_version == current_schema_version()
         assert database.search_backend == "like"
         assert database.connection.execute("PRAGMA query_only").fetchone()[0] == 1
@@ -96,6 +97,111 @@ def test_open_read_only_query_ignores_snapshot_limit_and_writes_no_sidecars(
 
     assert tuple(sorted(item.name for item in tmp_path.iterdir())) == before_files
     assert path.read_bytes() == before_bytes
+
+    # DELETE-mode files also write zero sidecars under default transactional mode=ro.
+    delete_path = tmp_path / "delete_mode.sqlite3"
+    _seed_catalog(delete_path)
+    with sqlite3.connect(delete_path) as conn:
+        conn.execute("PRAGMA journal_mode = DELETE")
+    delete_before = {item.name for item in tmp_path.iterdir()}
+    with CatalogDatabase.open_read_only_query(delete_path) as database:
+        assert database.summary()["posts"] == 1
+        assert database.connection.execute("PRAGMA query_only").fetchone()[0] == 1
+    assert {item.name for item in tmp_path.iterdir()} == delete_before
+
+
+def test_open_read_only_query_default_is_safe_across_concurrent_writes_and_wal_transitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cleanly checkpointed WAL catalogs must NOT use immutable=1 by default."""
+    path = tmp_path / "live_wal.sqlite3"
+    _seed_catalog(path)
+    with sqlite3.connect(path) as checkpoint:
+        checkpoint.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    monkeypatch.setattr(database_module, "READ_ONLY_SNAPSHOT_LIMIT", 1)
+
+    # Header-only (32-byte) WAL file must fail closed under immutable=True.
+    wal_path = Path(f"{path}-wal")
+    wal_path.write_bytes(b"\x00" * 32)
+    with pytest.raises(SchemaVersionError, match="non-empty WAL"):
+        CatalogDatabase.open_read_only_query(path, immutable=True)
+    wal_path.unlink()
+
+    # Open reader on a cleanly checkpointed WAL catalog while a writer commits and checkpoints.
+    with reads_module.read_connection(path) as reader:
+        assert reader.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 1
+        writer = sqlite3.connect(path, timeout=5.0)
+        try:
+            writer.execute("PRAGMA journal_mode = WAL")
+            writer.execute(
+                """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+                   VALUES (
+                       (SELECT platform_id FROM platforms WHERE platform_key = 'pixiv'),
+                       'concurrent-post-2', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'
+                   )"""
+            )
+            writer.commit()
+            # Reader still sees its pinned MVCC snapshot of 1 row even across concurrent commit.
+            assert reader.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 1
+        finally:
+            writer.close()
+
+    # Next read transaction sees the committed row cleanly.
+    with reads_module.read_connection(path) as reader:
+        assert reader.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 2
+        assert reader.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+    # Concurrent DELETE -> WAL transition under default transactional read-only access.
+    trans = tmp_path / "transition.sqlite3"
+    _seed_catalog(trans)
+    with sqlite3.connect(trans) as conn:
+        conn.execute("PRAGMA journal_mode = DELETE")
+    with reads_module.read_connection(trans) as reader:
+        assert reader.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 1
+        with (
+            sqlite3.connect(trans, timeout=5.0) as writer,
+            pytest.raises(sqlite3.OperationalError, match="locked"),
+        ):
+            writer.execute("PRAGMA journal_mode = WAL")
+    # Once reader releases its SHARED lock, DELETE -> WAL succeeds and stays readable.
+    with sqlite3.connect(trans, timeout=5.0) as writer:
+        assert writer.execute("PRAGMA journal_mode = WAL").fetchone()[0] == "wal"
+        writer.execute(
+            """INSERT INTO posts (platform_id, native_post_id, first_seen_at, last_seen_at)
+               VALUES (
+                   (SELECT platform_id FROM platforms WHERE platform_key = 'pixiv'),
+                   'post-after-wal', '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z'
+               )"""
+        )
+        writer.commit()
+    with reads_module.read_connection(trans) as reader:
+        assert reader.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 2
+
+
+def test_open_read_only_query_rejects_symlinks_and_unsafe_sidecars(tmp_path: Path) -> None:
+    path = tmp_path / "real.sqlite3"
+    _seed_catalog(path)
+    link = tmp_path / "link.sqlite3"
+    link.symlink_to(path)
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        CatalogDatabase.open_read_only_query(link)
+
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    wal_link = Path(f"{path}-wal")
+    target = tmp_path / "dummy.wal"
+    target.write_bytes(b"")
+    wal_link.unlink(missing_ok=True)
+    wal_link.symlink_to(target)
+    with pytest.raises(SchemaVersionError, match="unsafe WAL"):
+        CatalogDatabase.open_read_only_query(path)
+    wal_link.unlink()
+
+    shm_link = Path(f"{path}-shm")
+    shm_link.unlink(missing_ok=True)
+    shm_link.symlink_to(target)
+    with pytest.raises(SchemaVersionError, match="unsafe SHM"):
+        CatalogDatabase.open_read_only_query(path)
 
 
 def test_open_read_only_query_reads_active_wal_with_snapshot_isolation(

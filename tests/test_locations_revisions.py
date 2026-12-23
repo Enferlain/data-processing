@@ -256,9 +256,9 @@ def test_source_revisions_capture_changes_and_ignore_signed_token_rotation(
             "SELECT declared_md5 FROM media_occurrences WHERE media_occurrence_id = ?",
             (occ_id,),
         ).fetchone()[0]
-        assert current_md5 == "1" * 32
+        assert current_md5 == "2" * 32
 
-        # Pre-existing asset matching the first declared MD5.
+        # Pre-existing asset matching the first (now historical) declared MD5.
         writer.link_asset(
             occ_id,
             AssetRecord(
@@ -278,9 +278,13 @@ def test_source_revisions_capture_changes_and_ignore_signed_token_rotation(
     occ_revs = occ_payload["revisions"]
     assert len(occ_revs) == 2
     assert {r["declared_md5"] for r in occ_revs} == {"1" * 32, "2" * 32}
+    assert occ_revs[0]["declared_md5"] == "2" * 32
     assert all("token=" not in (r["remote_url"] or "") for r in occ_revs)
     assert occ_payload["declared_hash_changed"] is True
-    assert occ_payload["asset_hash_conflict"] is False
+    assert occ_payload["asset_hash_conflict"] is True
+    assert occ_payload["matched_historical_revision"] is True
+    assert len(occ_payload["asset_revisions"]) == 1
+    assert occ_payload["asset_revisions"][0]["match_status"] == "hash_mismatch"
     assert len(occ_payload["observations"]) == 3
 
     # Flags MUST stay accurate even when limit=1 truncates the returned window.
@@ -288,12 +292,15 @@ def test_source_revisions_capture_changes_and_ignore_signed_token_rotation(
     assert len(occ_trunc["observations"]) == 1
     assert len(occ_trunc["revisions"]) == 1
     assert occ_trunc["declared_hash_changed"] is True
-    assert occ_trunc["asset_hash_conflict"] is False
+    assert occ_trunc["asset_hash_conflict"] is True
+    assert occ_trunc["matched_historical_revision"] is True
 
     post_payload = list_source_revisions(db_path, kind="post", subject_id=post_id)
     post_revs = post_payload["revisions"]
     assert len(post_revs) == 2
     assert {r["text_content"] for r in post_revs} == {"first caption", "edited caption"}
+    # After A -> B -> A, latest revision by observation time is A ("first caption"), NOT B!
+    assert post_revs[0]["text_content"] == "first caption"
     post_obs = post_payload["observations"]
     assert len(post_obs) == 3
     # Chronological A -> B -> A: first and last observation share the same revision_id!
@@ -303,6 +310,7 @@ def test_source_revisions_capture_changes_and_ignore_signed_token_rotation(
     src_payload = list_source_revisions(db_path, kind="source", subject_id=source_id)
     assert len(src_payload["revisions"]) == 2
     assert {r["source_identity"] for r in src_payload["revisions"]} == {None, "c" * 64}
+    assert src_payload["revisions"][0]["source_identity"] == "c" * 64
     assert len(src_payload["observations"]) == 2
 
 
@@ -711,3 +719,133 @@ def test_dossier_locations_and_revisions_counts_latest_status(tmp_path: Path) ->
         assert summary["local_pickup_hash_mismatch"] == 0
         assert summary["declared_hash_changed_occurrences"] == 1
         assert "location_checks" in dossier["coverage"]["sources"]
+
+
+def test_revision_integrity_tombstone_null_root_and_consumer_paths(tmp_path: Path) -> None:
+    """Covers tombstone revisions, NULL-root source dedup, out-of-order replay,
+    historical-only seed linking, and works export 'downloaded' assets."""
+    from media_catalog.projections.works import build as build_works
+    from media_catalog.tombstone import tombstone_posts
+
+    db_path = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(db_path) as database:
+        writer = CatalogWriter(database)
+        with database.transaction():
+            post_id, occ_id = _seed_post_and_occurrence(writer, declared_md5="1" * 32)
+            # Replace hash from 1*32 -> 2*32 at a later timestamp (keep-latest).
+            updated = writer.upsert_media(
+                post_id,
+                MediaOccurrenceRecord(
+                    source_key="original",
+                    index=0,
+                    media_type="image",
+                    role="original",
+                    remote_url="https://example.invalid/m/original.jpg",
+                    declared_md5="2" * 32,
+                    observed_at="2026-12-03T00:00:00Z",
+                ),
+            )
+            assert updated.outcome == "updated"
+
+            # Out-of-order partial update between t1 and t3 must coalesce against t1 (1*32),
+            # NOT t3 (2*32), keeping replay order deterministic.
+            writer.upsert_media(
+                post_id,
+                MediaOccurrenceRecord(
+                    source_key="original",
+                    index=0,
+                    media_type="image",
+                    role="original",
+                    remote_url=None,
+                    declared_md5=None,
+                    alt_text="older note",
+                    observed_at="2026-12-02T00:00:00Z",
+                ),
+            )
+            ooo_rev = database.connection.execute(
+                """SELECT r.declared_md5
+                     FROM media_occurrence_revision_observations o
+                     JOIN media_occurrence_revisions r
+                       ON r.media_occurrence_revision_id = o.media_occurrence_revision_id
+                    WHERE o.media_occurrence_id = ? AND o.observed_at = '2026-12-02T00:00:00Z'""",
+                (occ_id,),
+            ).fetchone()
+            assert ooo_rev is not None
+            assert ooo_rev[0] == "1" * 32
+
+            # NULL-root occurrence_sources must deduplicate cleanly (no duplicate rows).
+            src_a = writer.add_occurrence_source(
+                OccurrenceSourceRecord(
+                    media_occurrence_id=occ_id,
+                    managed_root_id=None,
+                    source_kind="external",
+                    relative_path="request:dup",
+                    source_identity=None,
+                    recorded_at="2026-12-01T00:00:00Z",
+                )
+            )
+            src_b = writer.add_occurrence_source(
+                OccurrenceSourceRecord(
+                    media_occurrence_id=occ_id,
+                    managed_root_id=None,
+                    source_kind="external",
+                    relative_path="request:dup",
+                    source_identity="d" * 64,
+                    recorded_at="2026-12-02T00:00:00Z",
+                )
+            )
+            assert src_a == src_b
+            src_count = int(
+                database.connection.execute(
+                    "SELECT COUNT(*) FROM occurrence_sources WHERE relative_path = 'request:dup'"
+                ).fetchone()[0]
+            )
+            assert src_count == 1
+
+            # Seed matching the replaced historical MD5 (1*32) must still link as historical_only.
+            session_id = int(
+                database.connection.execute(
+                    """INSERT INTO discovery_sessions (input_kind, status, started_at)
+                       VALUES ('local_file', 'complete', '2026-12-04T00:00:00Z')"""
+                ).lastrowid
+                or 0
+            )
+            database.connection.execute(
+                """INSERT INTO discovery_file_seeds (
+                       discovery_session_id, verified_md5, verified_sha256,
+                       byte_size, source_path, observed_at
+                   ) VALUES (?, ?, ?, 123, '/tmp/old_version.jpg', '2026-12-04T00:00:00Z')""",
+                (session_id, "1" * 32, "e" * 64),
+            )
+
+            # Real acquired asset with relationship='downloaded' must appear in works export.
+            writer.link_asset(
+                occ_id,
+                AssetRecord(
+                    sha256="f" * 64,
+                    md5="2" * 32,
+                    phash=None,
+                    byte_size=456,
+                    storage_kind="managed",
+                    storage_path=None,
+                    verification_method="acquisition",
+                    verified_at="2026-12-04T00:00:00Z",
+                    detected_width=800,
+                    detected_height=600,
+                ),
+                relationship="downloaded",
+            )
+
+        linked = link_discovery_file_seeds(database, apply=True)
+        assert linked["matched_sightings"] == 1
+        assert linked["historical_only_sightings"] == 1
+
+        works_res = build_works(database.connection, limit=10)
+        assert len(works_res.rows) == 1
+        reps = works_res.rows[0]["representations"]
+        assert reps[0]["verified_sha256"] == "f" * 64
+
+        tombstone_posts(database, [post_id], reason="bad test row")
+        post_history = list_source_revisions(database, kind="post", subject_id=post_id)
+        assert post_history["revisions"][0]["status"] == "error-tombstone"
+        assert post_history["revisions"][0]["availability"] == "unavailable"

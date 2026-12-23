@@ -12,11 +12,12 @@ from __future__ import annotations
 import errno
 import json
 import os
+import sqlite3
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Any
 
 from media_catalog.database import CatalogDatabase
+from media_catalog.persistence.reads import read_connection
 from media_catalog.storage.cas import (
     AssetStorage,
     AssetStorageError,
@@ -205,31 +206,50 @@ class AssetStorageVerifier:
         self.max_entries = max_entries
 
     def verify(self) -> VerificationReport:
-        database, owns_database = self._open_catalog()
         try:
-            root_row = self._managed_root_row(database)
-            if root_row is None:
-                return VerificationReport(
-                    self.managed_root_id,
-                    None,
-                    (
-                        VerificationFinding(
-                            "unsafe",
-                            "",
-                            detail="managed root is not registered in the catalog",
+            source: CatalogDatabase | str = (
+                self.catalog if isinstance(self.catalog, CatalogDatabase) else str(self.catalog)
+            )
+            with read_connection(source) as connection:
+                root_row = self._managed_root_row(connection)
+                if root_row is None:
+                    return VerificationReport(
+                        self.managed_root_id,
+                        None,
+                        (
+                            VerificationFinding(
+                                "unsafe",
+                                "",
+                                detail="managed root is not registered in the catalog",
+                            ),
                         ),
-                    ),
-                )
+                    )
+                root_id = int(root_row["managed_root_id"])
+                label = str(root_row["display_label"])
+                locations = self._locations(connection, root_id)
+        except OSError as error:
+            raise VerificationError("catalog could not be opened read-only") from error
 
-            root_id = int(root_row["managed_root_id"])
-            label = str(root_row["display_label"])
-            locations = self._locations(database, root_id)
-            findings: list[VerificationFinding] = []
-            referenced: set[str] = set()
-            examined = 0
-            try:
-                root = RootHandle.open(self.managed_root, label=label)
-            except BaseException as error:
+        findings: list[VerificationFinding] = []
+        referenced: set[str] = set()
+        examined = 0
+        try:
+            root = RootHandle.open(self.managed_root, label=label)
+        except BaseException as error:
+            return VerificationReport(
+                root_id,
+                label,
+                (
+                    VerificationFinding(
+                        "unsafe",
+                        "",
+                        detail=self._root_error(error),
+                    ),
+                ),
+            )
+        try:
+            root_identity = f"{root.identity[0]}:{root.identity[1]}"
+            if root_identity != str(root_row["root_identity"]):
                 return VerificationReport(
                     root_id,
                     label,
@@ -237,72 +257,47 @@ class AssetStorageVerifier:
                         VerificationFinding(
                             "unsafe",
                             "",
-                            detail=self._root_error(error),
+                            detail="managed root identity does not match the catalog",
                         ),
                     ),
                 )
-            try:
-                root_identity = f"{root.identity[0]}:{root.identity[1]}"
-                if root_identity != str(root_row["root_identity"]):
-                    return VerificationReport(
-                        root_id,
-                        label,
-                        (
-                            VerificationFinding(
-                                "unsafe",
-                                "",
-                                detail="managed root identity does not match the catalog",
-                            ),
-                        ),
-                    )
-                for location in locations:
-                    finding, canonical = self._verify_location(root, location)
-                    findings.append(finding)
-                    if canonical is not None:
-                        referenced.add(canonical)
-                    examined += 1
-                    if examined >= self.max_entries:
-                        findings.append(
-                            VerificationFinding(
-                                "unsafe",
-                                "",
-                                detail="verification entry limit exceeded",
-                            )
+            for location in locations:
+                finding, canonical = self._verify_location(root, location)
+                findings.append(finding)
+                if canonical is not None:
+                    referenced.add(canonical)
+                examined += 1
+                if examined >= self.max_entries:
+                    findings.append(
+                        VerificationFinding(
+                            "unsafe",
+                            "",
+                            detail="verification entry limit exceeded",
                         )
-                        return VerificationReport(root_id, label, tuple(findings), examined)
+                    )
+                    return VerificationReport(root_id, label, tuple(findings), examined)
 
-                self._verify_cas_tree(root, referenced, findings, examined)
-                examined += self._last_examined
-                self._last_examined = 0
-                self._verify_staging(root, findings, examined + self._last_examined)
-                examined += self._last_examined
-            finally:
-                root.close()
-            return VerificationReport(root_id, label, tuple(findings), examined)
+            self._verify_cas_tree(root, referenced, findings, examined)
+            examined += self._last_examined
+            self._last_examined = 0
+            self._verify_staging(root, findings, examined + self._last_examined)
+            examined += self._last_examined
         finally:
-            if owns_database:
-                database.close()
+            root.close()
+        return VerificationReport(root_id, label, tuple(findings), examined)
 
     # Common spelling used by callers that treat verification as a service.
     run = verify
 
-    def _open_catalog(self) -> tuple[CatalogDatabase, bool]:
-        if isinstance(self.catalog, CatalogDatabase):
-            return self.catalog, False
-        try:
-            return CatalogDatabase.open_read_only_query(Path(self.catalog)), True
-        except OSError as error:
-            raise VerificationError("catalog could not be opened read-only") from error
-
-    def _managed_root_row(self, database: CatalogDatabase) -> Any:
+    def _managed_root_row(self, connection: sqlite3.Connection) -> Any:
         if self.managed_root_id is not None:
-            return database.connection.execute(
+            return connection.execute(
                 "SELECT managed_root_id, display_label, root_identity "
                 "FROM managed_roots WHERE managed_root_id = ? AND root_kind = 'managed'",
                 (self.managed_root_id,),
             ).fetchone()
         rows = list(
-            database.connection.execute(
+            connection.execute(
                 "SELECT managed_root_id, display_label, root_identity "
                 "FROM managed_roots WHERE root_kind = 'managed' ORDER BY managed_root_id"
             )
@@ -314,8 +309,8 @@ class AssetStorageVerifier:
         raise VerificationError("managed_root_id is required when the catalog has multiple roots")
 
     @staticmethod
-    def _locations(database: CatalogDatabase, root_id: int) -> tuple[_Location, ...]:
-        rows = database.connection.execute(
+    def _locations(connection: sqlite3.Connection, root_id: int) -> tuple[_Location, ...]:
+        rows = connection.execute(
             """SELECT al.asset_location_id, al.asset_id, al.relative_path,
                       al.recorded_sha256, al.byte_size,
                       a.verified_sha256, a.byte_size AS asset_byte_size

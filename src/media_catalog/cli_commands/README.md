@@ -8,9 +8,10 @@ rendering, and exit-code policy.
 
 - `__init__.py` — `FAMILIES`: the registration tuple (help-output order; keep stable).
   The family modules are imported here precisely because `FAMILIES` references them.
-- Per-domain families: `admin` (backup/restore, doctor), `corpus`, `crosscheck`,
-  `discovery`, `dossier`, `export`, `ingest`, `library`, `lookup`, `maintenance`,
-  `media`, `metadata`, `relationships`, `resolve`, `review`, `tags`, `x_enrichment`.
+- Per-domain families (21): `admin` (backup/restore, doctor), `corpus`, `crosscheck`,
+  `discovery`, `dossier`, `export`, `identity`, `ingest`, `inspect` (`search`, `observations`,
+  `holdings`), `library`, `locations`, `lookup`, `maintenance`, `media`, `metadata`,
+  `relationships`, `resolve`, `review`, `tags`, `workflow`, `x_enrichment`.
 - `support.py` — shared argparse helpers (`add_json`, `add_sync_limits`, `utc_now`
   re-export) and per-provider credential guidance strings.
 

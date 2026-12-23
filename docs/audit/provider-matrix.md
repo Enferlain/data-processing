@@ -69,7 +69,10 @@ support for the whole provider. Legend: ✅ implemented + exercised live ·
   (`fetch --resolve-only`), **but has no catalog `FETCH_POST` adapter**; Wave B
   `fetch_post` skips non-fetchable platforms via `FETCHABLE_PLATFORMS`. Content enters
   via archive import, timeline ingestion, and existence checks (`x_likes.provider.FxTwitterClient`
-  exists outside `adapters/`).
+  exists outside `adapters/` and was live-verified anonymously on `2026-12-23`:
+  `FxTwitterClient().fetch("1607560497536307200")` → HTTP `200` in `0.16 s` returning
+  `post_id`, `post_url`, `text`, `account`, `created_at`, `images`, `raw`).
+  So arbitrary X post retrieval is **disconnected from `adapters/`**, not externally blocked.
 - Provider lookup availability limits surface as honest typed failures, not silent gaps
   (sankaku artist records: 131 failed `fetch_attribution` runs recorded with
   `termination_outcome='unavailable'` when no post embeds the artist tag record).

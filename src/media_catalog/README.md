@@ -28,7 +28,7 @@ is a subpackage with its own README:
 | [adapters/](adapters/README.md) [remote_sync/](remote_sync/README.md) [search_index/](search_index/README.md) | provider layer: bounded adapters, sync/index |
 | [imports/](imports/README.md) [seeding/](seeding/README.md) [relationships/](relationships/README.md) | intake layer: imports, seeds, typed relationships |
 | [discovery/](discovery/README.md) [candidate_lookup/](candidate_lookup/README.md) [resolution/](resolution/README.md) [labeling/](labeling/README.md) | identity layer: candidates, bounded lookup, rule policy, review |
-| [acquisition/](acquisition/README.md) [library/](library/README.md) [projections/](projections/README.md) | consumption layer: verified downloads, expansion, reports/exports |
+| [acquisition/](acquisition/README.md) [library/](library/README.md) [projections/](projections/README.md) [locations/](locations/README.md) [workflows/](workflows/README.md) | consumption layer: verified downloads, expansion, reports/exports, locations/revisions, intent workflows |
 | [cli_commands/](cli_commands/README.md) | the CLI surface |
 
 ## Layering and import rules

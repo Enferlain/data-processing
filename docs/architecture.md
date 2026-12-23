@@ -1,7 +1,7 @@
 # Architecture map
 
 How the repository is organized, which subsystem owns what, and where to find things.
-Per-subsystem details live in each subsystem's README (all 18 are linked from the layer
+Per-subsystem details live in each subsystem's README (all 20 are linked from the layer
 list below, and from the package map); this document is the index and the layering
 contract between them.
 
@@ -51,7 +51,7 @@ direction: [provenance kernel plan](plans/provenance-kernel.md), media-family de
    offline candidate generation),
    [`candidate_lookup`](../src/media_catalog/candidate_lookup/README.md) (bounded
    reverse lookup + crosscheck),
-   [`resolution`](../src/media_catalog/resolution/README.md) (the automated R1-R9
+   [`resolution`](../src/media_catalog/resolution/README.md) (the automated R1-R10
    policy), [`labeling`](../src/media_catalog/labeling/README.md) (review queues,
    review UI, operator labels),
    [`relationships`](../src/media_catalog/relationships/README.md) (typed work
@@ -59,8 +59,11 @@ direction: [provenance kernel plan](plans/provenance-kernel.md), media-family de
 4. **Consumption** — [`acquisition`](../src/media_catalog/acquisition/README.md)
    (verified downloads), [`library`](../src/media_catalog/library/README.md) (expansion +
    portfolios), [`projections`](../src/media_catalog/projections/README.md) (review
-   queue, dossier, exports, temporal reports, similarity corpus), `media_queries.py`
-   (occurrence browsing).
+   queue, dossier, exports, temporal reports, similarity corpus, search, holdings),
+   [`locations`](../src/media_catalog/locations/README.md) (append-only location checks,
+   transient pickup verification, source-revision timelines),
+   [`workflows`](../src/media_catalog/workflows/README.md) (intent-driven drivers across
+   all seven input types), `media_queries.py` (occurrence browsing).
 5. **CLI** — [`cli_commands`](../src/media_catalog/cli_commands/README.md) (families),
    `cli.py` (entry, exit codes), plus operator tools `backup.py`, `tombstone.py`,
    `doctor` (in adapters), `corpus`/`temporal` (in projections).

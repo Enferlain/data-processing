@@ -127,9 +127,9 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
              FROM media_occurrences mo
             WHERE mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''"""
     ):
-        value_post_kinds.setdefault(str(declared_md5), {}).setdefault(int(post_id), set()).add(
-            MD5_BINDING
-        )
+        value_post_kinds.setdefault(str(declared_md5).lower(), {}).setdefault(
+            int(post_id), set()
+        ).add(MD5_BINDING)
     for post_id, verified_md5 in connection.execute(
         """SELECT DISTINCT mo.post_id, a.verified_md5
              FROM media_occurrences mo
@@ -137,9 +137,9 @@ def _build_components(connection: sqlite3.Connection) -> _Components:
              JOIN assets a ON a.asset_id = oa.asset_id
             WHERE a.verified_md5 IS NOT NULL AND a.verified_md5 != ''"""
     ):
-        value_post_kinds.setdefault(str(verified_md5), {}).setdefault(int(post_id), set()).add(
-            VERIFIED_BINDING
-        )
+        value_post_kinds.setdefault(str(verified_md5).lower(), {}).setdefault(
+            int(post_id), set()
+        ).add(VERIFIED_BINDING)
     for posts in value_post_kinds.values():
         if len(posts) < 2:
             continue

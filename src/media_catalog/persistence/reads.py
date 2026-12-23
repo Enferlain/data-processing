@@ -7,9 +7,10 @@ Every read-side consumer should use :func:`read_connection` so that:
   reads observe the caller's own transaction state consistently);
 - a path or string is opened directly on disk via
   :meth:`CatalogDatabase.open_read_only_query` (no full-database copy, no
-  512 MiB cap, strict schema check, ``PRAGMA query_only = ON``, sidecar-safe
-  ``immutable=1`` when clean or ``mode=ro`` when active WAL frames exist)
-  inside a deferred read transaction for multi-statement snapshot consistency.
+  512 MiB cap, strict schema check, ``PRAGMA query_only = ON``, transactional
+  ``mode=ro`` by default for mutable live catalogs; ``immutable=True`` strictly
+  opt-in for genuinely immutable sources) inside a deferred read transaction
+  for multi-statement snapshot consistency.
 
 ``open_read_connection`` remains for callers that manage closing themselves
 (it uses ``open_read_only_query`` for paths and ``snapshot_connection`` for a
@@ -45,14 +46,17 @@ def open_read_connection(database: DatabaseSource, *, allow_wal: bool = True) ->
 
 @contextmanager
 def read_connection(
-    database: DatabaseSource, *, allow_wal: bool = True
+    database: DatabaseSource,
+    *,
+    allow_wal: bool = True,
+    immutable: bool = False,
 ) -> Iterator[sqlite3.Connection]:
     """Yield a query-only connection without copying the database.
 
     Delegates transaction lifecycle to :func:`database.read_only_connection`
     so ``persistence/`` never opens connections or manages transactions.
     """
-    with read_only_connection(database, allow_wal=allow_wal) as connection:
+    with read_only_connection(database, allow_wal=allow_wal, immutable=immutable) as connection:
         yield connection
 
 

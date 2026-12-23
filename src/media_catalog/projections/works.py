@@ -94,7 +94,7 @@ def _row(connection: sqlite3.Connection, record: sqlite3.Row) -> dict[str, Any]:
                  JOIN media_occurrences mo ON mo.media_occurrence_id = wr.media_occurrence_id
                  LEFT JOIN occurrence_assets oa
                    ON oa.media_occurrence_id = mo.media_occurrence_id
-                  AND oa.relationship = 'exact_bytes'
+                  AND oa.relationship IN ('downloaded', 'reference', 'exact_bytes')
                  LEFT JOIN assets a ON a.asset_id = oa.asset_id
                 WHERE wr.work_id = ?
              ORDER BY mo.media_occurrence_id""",
@@ -133,7 +133,7 @@ def _preferred(connection: sqlite3.Connection, work_id: int) -> dict[str, Any] |
              JOIN media_occurrences mo ON mo.media_occurrence_id = wr.media_occurrence_id
              LEFT JOIN occurrence_assets oa
                ON oa.media_occurrence_id = mo.media_occurrence_id
-              AND oa.relationship = 'exact_bytes'
+              AND oa.relationship IN ('downloaded', 'reference', 'exact_bytes')
              LEFT JOIN assets a ON a.asset_id = oa.asset_id
             WHERE wr.work_id = ?
               AND (mo.role IS NULL OR mo.role NOT IN ('sample', 'preview'))

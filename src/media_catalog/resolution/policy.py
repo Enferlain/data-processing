@@ -203,6 +203,20 @@ def evaluate_r10_account(connection: sqlite3.Connection, candidate_id: int) -> R
             "self-link cannot confirm identity",
         )
 
+    # Abstain when the target account is unavailable/deleted (cannot verify
+    # ownership or reciprocity against an empty/removed profile).
+    target_row = connection.execute(
+        "SELECT availability FROM accounts WHERE account_id = ?",
+        (target_id,),
+    ).fetchone()
+    if target_row is None or str(target_row["availability"]) != "available":
+        return RuleOutcome(
+            R10_OFFICIAL_ACCOUNT_LINK,
+            candidate_id,
+            False,
+            "target account unavailable blocks auto-confirm",
+        )
+
     # Check prior rejections on this candidate, the reversed pair, and across
     # either account's current identity peer set.
     subj_id = connection.execute(
@@ -923,7 +937,7 @@ def _file_verified_shared_components(
     shared_keys = {component.key for component in shared}
     verified_keys: set[int] = set()
     for (value,) in connection.execute(
-        """SELECT DISTINCT mo.declared_md5 AS md5
+        """SELECT DISTINCT LOWER(mo.declared_md5) AS md5
              FROM media_occurrences mo
              JOIN posts p ON p.post_id = mo.post_id
              JOIN post_tags pt ON pt.post_id = p.post_id
@@ -931,7 +945,7 @@ def _file_verified_shared_components(
             WHERE atl.attribution_entity_id = ?
               AND mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''
            INTERSECT
-           SELECT DISTINCT a.verified_md5 AS md5
+           SELECT DISTINCT LOWER(a.verified_md5) AS md5
              FROM assets a
              JOIN occurrence_assets oa ON oa.asset_id = a.asset_id
              JOIN media_occurrences mo2 ON mo2.media_occurrence_id = oa.media_occurrence_id
@@ -944,8 +958,11 @@ def _file_verified_shared_components(
         # Every post carrying the value — declared or verified — joins ONE
         # component (the hash-value union), so any carrier identifies it.
         carrier = connection.execute(
-            "SELECT mo.post_id FROM media_occurrences mo WHERE mo.declared_md5 = ? LIMIT 1",
-            (str(value),),
+            """SELECT mo.post_id FROM media_occurrences mo
+                WHERE mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''
+                  AND LOWER(mo.declared_md5) = ?
+                LIMIT 1""",
+            (str(value).lower(),),
         ).fetchone()
         component = components.component_for_post(int(carrier[0])) if carrier is not None else None
         if component is not None and component.key in shared_keys:
@@ -1166,23 +1183,23 @@ def materialize_portfolio_overlap(
         account_id = int(row["target_account_id"])
         shared = connection.execute(
             """SELECT count(DISTINCT md5) FROM (
-                   SELECT DISTINCT mo.declared_md5 AS md5
+                   SELECT DISTINCT LOWER(mo.declared_md5) AS md5
                      FROM media_occurrences mo
                      JOIN posts p ON p.post_id = mo.post_id
                      JOIN post_tags pt ON pt.post_id = p.post_id
                      JOIN attribution_tag_links atl ON atl.tag_id = pt.tag_id
                     WHERE atl.attribution_entity_id = ?
-                      AND mo.declared_md5 IS NOT NULL
+                      AND mo.declared_md5 IS NOT NULL AND mo.declared_md5 != ''
                    INTERSECT
                    SELECT md5 FROM (
-                       SELECT DISTINCT mo2.declared_md5 AS md5
+                       SELECT DISTINCT LOWER(mo2.declared_md5) AS md5
                          FROM media_occurrences mo2
                          JOIN posts p2 ON p2.post_id = mo2.post_id
                          JOIN post_participants pp ON pp.post_id = p2.post_id
                         WHERE pp.account_id = ? AND pp.role IN ('artist', 'author')
-                          AND mo2.declared_md5 IS NOT NULL
+                          AND mo2.declared_md5 IS NOT NULL AND mo2.declared_md5 != ''
                        UNION
-                       SELECT DISTINCT a.verified_md5 AS md5
+                       SELECT DISTINCT LOWER(a.verified_md5) AS md5
                          FROM assets a
                          JOIN occurrence_assets oa ON oa.asset_id = a.asset_id
                          JOIN media_occurrences mo3
@@ -1190,7 +1207,7 @@ def materialize_portfolio_overlap(
                          JOIN posts p3 ON p3.post_id = mo3.post_id
                          JOIN post_participants pp2 ON pp2.post_id = p3.post_id
                         WHERE pp2.account_id = ? AND pp2.role IN ('artist', 'author')
-                          AND a.verified_md5 IS NOT NULL
+                          AND a.verified_md5 IS NOT NULL AND a.verified_md5 != ''
                    )
                )""",
             (entity_id, account_id, account_id),

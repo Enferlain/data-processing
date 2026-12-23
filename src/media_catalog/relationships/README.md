@@ -6,8 +6,10 @@ state transitions.
 
 ## What belongs here / what does not
 
-- Belongs: relationship seeding (`same_bytes`, `thumbnail_of`, `reposted_from`),
-  candidate→relationship materialization, dependence groups, relationship review writes.
+- Belongs: relationship seeding (`same_bytes`, `parent_of`, `thumbnail_of`, `reposted_from`),
+  ongoing consistency hooks (`sync_same_bytes_for_asset`, `sync_parent_relation`,
+  `ensure_work_anchor`), candidate→relationship materialization, dependence groups,
+  relationship review writes.
 - Does not: the read-time work-component derivation (root `work_graph.py` —
   `aggregate_lineages` is portfolio overlap, a different "lineage" from
   `dependence.py`'s evidence-dependence groups), candidate generation

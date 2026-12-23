@@ -12,6 +12,7 @@ from media_catalog.acquisition.policies import PolicyIdentity, policy_identity_f
 from media_catalog.database import CatalogDatabase
 from media_catalog.persistence.reads import read_connection
 from media_catalog.persistence.support import now as _now
+from media_catalog.persistence.support import strip_volatile_url_params
 from media_catalog.records import (
     AcquisitionPlanItemRecord,
     AcquisitionPlanRecord,
@@ -330,7 +331,7 @@ def _plan_item(
         "occurrence_id": row["media_occurrence_id"],
         "source_key": row["source_key"],
         "variant_key": selection.variant_key,
-        "selected_url": selected_url,
+        "selected_url": strip_volatile_url_params(selected_url, platform=row["platform_key"]),
         "availability": row["availability"],
         "raw_observation_id": row["raw_observation_id"],
         "policy": [policy.key, policy.version] if policy else None,

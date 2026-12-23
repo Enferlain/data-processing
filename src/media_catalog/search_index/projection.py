@@ -197,9 +197,15 @@ def read_snapshot(path: Path) -> SnapshotInfo:
 
 
 def open_read_only(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    return connection
+    connection = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        return connection
+    except BaseException:
+        connection.close()
+        raise
 
 
 class ProjectionBuilder:

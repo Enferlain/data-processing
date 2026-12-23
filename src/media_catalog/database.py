@@ -58,7 +58,10 @@ def snapshot_connection(database: CatalogDatabase) -> sqlite3.Connection:
 
 @contextmanager
 def read_only_connection(
-    database: CatalogDatabase | Path | str, *, allow_wal: bool = True
+    database: CatalogDatabase | Path | str,
+    *,
+    allow_wal: bool = True,
+    immutable: bool = False,
 ) -> Iterator[sqlite3.Connection]:
     """Yield a query-only connection inside a deferred read transaction.
 
@@ -70,7 +73,8 @@ def read_only_connection(
       with ``PRAGMA query_only = ON`` restored on exit (and its existing
       transaction state left untouched when one is already active);
     - a path or string is opened via :meth:`CatalogDatabase.open_read_only_query`
-      and closed on exit.
+      with ``BEGIN`` executed before the schema-version check so the check and
+      caller queries share one consistent snapshot, and closed on exit.
     """
     if isinstance(database, CatalogDatabase):
         connection = database.connection
@@ -91,10 +95,14 @@ def read_only_connection(
                     connection.execute("PRAGMA query_only = OFF")
         return
 
-    catalog = CatalogDatabase.open_read_only_query(Path(database), allow_wal=allow_wal)
+    catalog = CatalogDatabase.open_read_only_query(
+        Path(database),
+        allow_wal=allow_wal,
+        immutable=immutable,
+        _begin_transaction=True,
+    )
     connection = catalog.connection
     try:
-        connection.execute("BEGIN")
         yield connection
     finally:
         if connection.in_transaction:
@@ -217,7 +225,14 @@ class CatalogDatabase:
         return database
 
     @classmethod
-    def open_read_only_query(cls, path: Path, *, allow_wal: bool = True) -> CatalogDatabase:
+    def open_read_only_query(
+        cls,
+        path: Path,
+        *,
+        allow_wal: bool = True,
+        immutable: bool = False,
+        _begin_transaction: bool = False,
+    ) -> CatalogDatabase:
         """Open an existing current-schema catalog read-only without copying it.
 
         This is the standard read-only access path for queries, inspection,
@@ -233,14 +248,17 @@ class CatalogDatabase:
           ``search_backend = "like"``);
         - sets ``PRAGMA query_only = ON``, ``PRAGMA foreign_keys = ON``, and
           ``PRAGMA busy_timeout = 5000``;
-        - sidecar safety: unsafe (non-regular/symlink) ``-wal`` or ``-journal``
-          and any non-empty ``-journal`` fail closed.  When no active WAL
-          frames exist (absent or ``<= 32`` bytes), connects with
-          ``mode=ro&immutable=1`` so zero sidecars are created and re-verifies
-          file stability and absent sidecars after connecting.  When active WAL
-          frames exist and ``allow_wal`` is true, connects with ``mode=ro`` so
-          SQLite reads committed WAL frames directly with proper snapshot
-          consistency inside a read transaction.
+        - transactional locking by default: connects with ordinary ``mode=ro``
+          for mutable live catalogs (including cleanly checkpointed WAL-mode
+          catalogs) so concurrent writers, checkpoints, and ``DELETE <-> WAL``
+          transitions remain lock-safe and MVCC-consistent;
+        - ``immutable=True`` is strictly opt-in for callers whose source is
+          genuinely immutable (for example, a SHA-256-verified offline backup).
+          It fails closed if any non-empty ``-journal``, any non-empty ``-wal``
+          (including header-only ``1..32`` byte files), or unsafe sidecar
+          exists, and re-verifies file stability after connecting;
+        - sidecar safety: unsafe (non-regular/symlink) ``-wal``, ``-journal``,
+          or ``-shm`` sidecars and any non-empty ``-journal`` always fail closed.
         """
 
         path = Path(os.path.abspath(os.fspath(path)))
@@ -258,36 +276,35 @@ class CatalogDatabase:
                 raise sqlite3.DatabaseError("file is not a database")
             cls._require_absent_rollback_journal(path)
             cls._require_safe_shm(path)
+            has_wal_bytes = cls._has_nonempty_wal(path)
             has_active_wal = cls._has_active_wal(path)
             if has_active_wal and not allow_wal:
                 raise SchemaVersionError(
                     "catalog has WAL frames or an unsafe WAL sidecar; stop writers, create a "
                     "backup, and complete the normal checkpoint workflow before read-only access"
                 )
+            if immutable and has_wal_bytes:
+                raise SchemaVersionError(
+                    "cannot open catalog with immutable=True while a non-empty WAL sidecar exists"
+                )
         finally:
             os.close(fd)
 
-        use_immutable = not has_active_wal
-        mode = "mode=ro&immutable=1" if use_immutable else "mode=ro"
+        mode = "mode=ro&immutable=1" if immutable else "mode=ro"
         uri = f"{path.as_uri()}?{mode}"
-        try:
-            connection = sqlite3.connect(uri, uri=True, timeout=5.0)
-        except sqlite3.OperationalError as error:
-            if has_active_wal:
-                raise SchemaVersionError(
-                    f"unable to open active-WAL catalog read-only ({error}); if -shm is missing "
-                    "or the directory is read-only, stop writers and checkpoint before retrying"
-                ) from error
-            raise sqlite3.OperationalError(
-                f"unable to open database file read-only ({mode}): {error}"
-            ) from error
+        connection = sqlite3.connect(uri, uri=True, timeout=5.0)
         database = cls.__new__(cls)
         database.path = path
         database.connection = connection
         database._post_commit_callbacks = []
         try:
             # Verify the path was not replaced or mutated between probe and connect.
-            probe_fd = os.open(path, flags)
+            try:
+                probe_fd = os.open(path, flags)
+            except OSError as error:
+                raise sqlite3.OperationalError(
+                    "unable to re-open database file read-only during safety check"
+                ) from error
             try:
                 after = os.fstat(probe_fd)
             finally:
@@ -298,8 +315,12 @@ class CatalogDatabase:
                 )
             cls._require_absent_rollback_journal(path)
             cls._require_safe_shm(path)
-            if use_immutable:
-                cls._require_absent_wal(path)
+            if immutable:
+                if cls._has_nonempty_wal(path):
+                    raise SchemaVersionError(
+                        "catalog WAL sidecar appeared during immutable read-only open; "
+                        "stop writers and retry"
+                    )
                 unchanged = (
                     before.st_size == after.st_size
                     and before.st_mtime_ns == after.st_mtime_ns
@@ -313,7 +334,20 @@ class CatalogDatabase:
             connection.execute("PRAGMA query_only = ON")
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA busy_timeout = 5000")
-            database._check_current_version()
+            try:
+                if _begin_transaction:
+                    connection.execute("BEGIN")
+                database._check_current_version()
+            except sqlite3.OperationalError as error:
+                if has_active_wal or cls._has_nonempty_wal(path):
+                    raise SchemaVersionError(
+                        f"unable to open active-WAL catalog read-only ({error}); if -shm is "
+                        "missing or the directory is read-only, stop writers and checkpoint "
+                        "before retrying"
+                    ) from error
+                raise sqlite3.OperationalError(
+                    f"unable to open database file read-only ({mode}): {error}"
+                ) from error
             database.search_backend = "like"
         except BaseException:
             connection.close()
@@ -334,6 +368,23 @@ class CatalogDatabase:
             return
         raise SchemaVersionError(
             "catalog has an unsafe SHM sidecar; stop writers, create a backup, and "
+            "complete the normal checkpoint workflow before read-only access"
+        )
+
+    @staticmethod
+    def _has_nonempty_wal(path: Path) -> bool:
+        try:
+            wal_stat = Path(f"{path}-wal").lstat()
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            raise sqlite3.OperationalError(
+                "cannot safely inspect the catalog WAL sidecar for read-only access"
+            ) from error
+        if stat.S_ISREG(wal_stat.st_mode) and not stat.S_ISLNK(wal_stat.st_mode):
+            return wal_stat.st_size > 0
+        raise SchemaVersionError(
+            "catalog has WAL frames or an unsafe WAL sidecar; stop writers, create a backup, and "
             "complete the normal checkpoint workflow before read-only access"
         )
 

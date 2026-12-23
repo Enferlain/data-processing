@@ -35,6 +35,9 @@ write catalog tables.
   (byte-identical copies, cross-platform same-work candidates, version groups,
   identity negative pools) derived read-only from retained facts; candidate generation,
   never ground truth (moved from the package root 2026-12-22).
+- `search.py` — incremental rowid-keyed FTS5 search (`post_search`, `attribution_search`,
+  `tag_search`) with LIKE fallback on read-only connections.
+- `holdings.py` — read-only holdings/coverage/staleness report (`catalog holdings`).
 
 ## Contracts
 
@@ -52,4 +55,5 @@ placement).
 `tests/test_review_queue.py`, `test_artist_dossier.py`, `test_handle_resolution.py`,
 `test_export_projections.py`, `test_field_sources.py`, `test_attribution_disagreements.py`,
 `test_tag_link_retention.py`, `test_temporal_asof.py`, `test_observation_asof.py`,
-`test_corpus_report.py`, `test_media_queries.py`.
+`test_corpus_report.py`, `test_media_queries.py`, `test_phase2_search_browsing.py`,
+`test_phase5_holdings_workflows.py`.

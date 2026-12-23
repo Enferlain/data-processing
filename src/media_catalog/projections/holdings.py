@@ -158,12 +158,14 @@ def _staleness_section(
                 )"""
         ).fetchone()[0]
     )
-    matched_pickups: set[tuple[str, str]] = {
-        (str(r[0]), str(r[1]).lower())
+    matched_pickups: set[tuple[str, str, str]] = {
+        (str(r[0]), str(r[1]).lower(), str(r[2]).lower())
         for r in connection.execute(
-            """SELECT locator, observed_sha256
+            """SELECT locator, observed_md5, observed_sha256
                  FROM location_checks
-                WHERE location_kind = 'local_pickup' AND observed_sha256 IS NOT NULL"""
+                WHERE location_kind = 'local_pickup'
+                  AND observed_md5 IS NOT NULL
+                  AND observed_sha256 IS NOT NULL"""
         )
     }
     distinct_seeds: set[tuple[str, str, str]] = {
@@ -172,11 +174,7 @@ def _staleness_section(
             "SELECT source_path, verified_md5, verified_sha256 FROM discovery_file_seeds"
         )
     }
-    unmatched_seeds = sum(
-        1
-        for (source_path, _md5, sha256) in distinct_seeds
-        if (source_path, sha256) not in matched_pickups
-    )
+    unmatched_seeds = sum(1 for key in distinct_seeds if key not in matched_pickups)
     running_runs = {
         table: int(
             connection.execute(f"SELECT COUNT(*) FROM {table} WHERE status = 'running'").fetchone()[

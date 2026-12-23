@@ -35,7 +35,7 @@ rows; `library_expansion_plans` (7, pixiv only, estimates unknown).
 | 2.4 | Duplicate prevention & cross-channel convergence | Operational | recency-guarded upserts; bookmark↔timeline convergence test; assets: 1,074 rows = 1,074 unique hashes |
 | 2.5 | Content-addressed storage & byte dedup | Complete | CAS 2.94 GB managed; verification claims checked at publication; one asset two locations, zero duplicates |
 | 2.6 | Metadata completeness & enrichment | Partially implemented | booru occurrences complete; x occurrences lack mime/dims/hashes (3,441); enrichment passes exist for x/pixiv/sankaku; no completeness surface |
-| 2.7 | Historical observations, updates, deletions | Complete | 52,496 snapshots; observation revisions; deleted/unavailable states retained (397); append-only `post_revisions`/`media_occurrence_revisions`/`occurrence_source_revisions` + chronological `*_revision_observations` (schemas 57–58; `A → B → A` reconstructable, host-only signed-URL stripping); `location_checks` (transient pickups, 0 source roots registered, 47,047 live rows); `as-of` proven live (2 s) |
+| 2.7 | Historical observations, updates, deletions | Complete | 52,496 snapshots; append-only `post_revisions`/`media_occurrence_revisions`/`occurrence_source_revisions` + chronological `*_revision_observations` (schemas 57–58, 61); unified keep-latest live rows, out-of-order replay coalescing, `A → B → A` latest-observation ordering, `occurrence_asset_revisions`, tombstone revisions; `location_checks` (47,047 `local_pickup` rows; `managed_cas`/`remote_*` writers not yet wired) |
 | 2.8 | Search indexes & external datasets | Operational | 4 lookup-v1 indexes registered (e621×2, danbooru×2); 16,989 leads consumed; `discovery_index_hits` channel nearly unused (14); incremental FTS5 (`post_search`, `attribution_search`, `tag_search`) populated and trigger-maintained as of 2026-12-23 |
 | 2.9 | Works & representations layer | **Complete** | **195,315/195,315 (100%)** posts with occurrences anchored as of 2026-12-23 (`149,484` created + `45,831` existing, `150,229` representations linked); ongoing consistency hooked in `CatalogWrites.upsert_media()` |
 | 2.10 | Utilization of retained layers | Operational with limitations | identity chain, `pools`, `post_relations`, `attribution_urls.url_kind` (7,900 classified, 0 NULL), `location_checks`, and source revisions consumed in dossier/holdings; commentary/notes tables remain 0 rows |
@@ -71,7 +71,7 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 | 4.6 | Identical files across sources | Operational | 58 md5 groups → 42 copy components AND **65** materialized `same_bytes` relationships (maintained incrementally on `link_asset`) |
 | 4.7 | Originals/samples/thumbnails & provider-declared versions | Operational with limitations | variant roles retained (e621 role-named); `parent_of` 20,784 materialized & surfaced in dossier; pools enriched (`member_count=None` when unbacked) |
 | 4.8 | Historical aliases/account changes | Operational with limitations | snapshot history + R4 evidence materialized; **R4 has never fired**; conflicts table 0 rows |
-| 4.9 | Downstream consumption of confirmed relationships | Operational with limitations | portfolio/corpus consume components + labels; dossier consumes `relationships` (`same_bytes`, `same_work` disagreements, `parent_of`) |
+| 4.9 | Downstream consumption of confirmed relationships | Operational with limitations | portfolio/corpus consume components + labels; dossier consumes `relationships` (`same_bytes`, `same_work` disagreements, `parent_of`); `exports/works.py` fixed to include `'downloaded'`/`'reference'` assets (was `'exact_bytes'` only) |
 
 ## Area 5 — Verification, provenance, integrity
 
@@ -92,9 +92,9 @@ Gaps are integration gaps (3.10), not mechanism gaps.
 
 | # | finding | status |
 | --- | --- | --- |
-| 6.1 | Intent-driven workflow drivers (`catalog workflow archive|file|url|hash|subject|expand|review`) compose existing services in-process with bounded budgets, provenance IDs, resume hints, offline/dry-run default, and read-only `read_connection` where applicable | **Operational** |
-| 6.2 | Browsing/inspection surfaces execute on live 6.36 GiB catalog via zero-copy `open_read_only_query` / `read_connection` (`media`, `assets`, `lookup runs`, `metadata runs`, `export`, `library`, `download-plan`, `holdings`) — 0.45–2.22 s, zero sidecars on clean checkpoints | **Operational** |
-| 6.3 | Account-candidate automated resolution (`R10_official_account_link`) hardened (`lo.subject_account_id`, all-evidence account-profile check, self-link/rejection/conflict guards), evidence-audited (`539/539` profile links, `91/91` overlap agreed), and **applied live** (`528/528` confirmed, `errors=0`, `24` unresolved target refs pending, `865` identities, `2,041` `decision_provenance` rows) | **Operational** |
+| 6.1 | Intent-driven workflow drivers (`catalog workflow archive|file|url|hash|subject|expand|review`) compose existing services in-process: `--auto` fixed, `file` scopes linking by `session_id`, `url` preserves `"partial"`, `hash` searches revisions/fingerprints/index hits with latest-status `local_pickup_present`, `subject` reports identity-scoped portfolio + candidates, `expand` adds `--live`/`--resume-from`, `review` surfaces paused/failed runs and deferred steps | **Operational** |
+| 6.2 | Browsing/inspection surfaces execute on live 6.38 GiB schema-61 catalog via zero-copy transactional `mode=ro` (`open_read_only_query` / `read_connection`; `immutable=True` strictly opt-in for verified offline backups) — `media list` 0.48 s, `search` 0.58 s, `hash` 0.56–0.64 s, `holdings` 2.72 s, `expand` 2.83 s, `subject` 7.38 s, `review` 76.69 s | **Operational** |
+| 6.3 | Account-candidate automated resolution (`R10_official_account_link`) hardened (added unavailable-target guard alongside `lo.subject_account_id`, profile-only, self-link/rejection/conflict guards), evidence-audited and stratified-validated (`528/528` confirmed: `66` reciprocal, `436` R10-only uncorroborated, `1` unavailable target `cid=507` flagged, `identity:179` confirmed canonical Danbooru duo `tamaki_iori`) | **Operational with limitations** |
 | 6.4 | Offline Pixiv expansion estimates read HTTP 200 `pixiv-app-v1` `profile.total_illusts` (live `account:4495` → `count: 338`, `executable: true`; 7 historical executed plans stay immutable) | **Operational** |
 | 6.5 | Name/alias/tag search coverage | **Operational** | FTS5 tables (`post_search`, `attribution_search`, `tag_search`) maintained by `rowid`-keyed incremental triggers; zero per-query rebuild; live `search butterchalk` runs read-only in 0.546 s / 57.7 MiB RSS finding attribution artists, tags, and linked posts |
 | 6.6 | Interruption recovery strong on bounded paths AND chunked `discover-links` (`0060_discovery_run_checkpoints.sql`, keyset pagination, per-batch commits, concurrency guards, exact `max_batches` cutoff) | **Operational** |
@@ -112,7 +112,7 @@ Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md
 | 7.5 | Select works/representations for acquisition | Operational with limitations | plan preview + scoping work; scoping needs internal identity IDs |
 | 7.6 | Organize personal collections/imported preferences | Operational with limitations | likes/bookmarks retained as evidence with provenance; `catalog observations` provides paginated collection browsing with provenance (0.515 s live) |
 | 7.7 | Review ambiguous cases & correct errors | Operational with limitations | queue + localhost UI work (76 s live); account queue missing; corrections append-only (22 reversals proven) |
-| 7.8 | Export useful structured datasets | Operational | `export plan` and `export run` execute live on 5.93 GiB catalog (0.45–0.54 s, 55–57 MiB RSS, zero sidecars as of 2026-12-23) with full spec/selection digests |
+| 7.8 | Export useful structured datasets | Operational | `export plan` and `export run` execute live on 6.38 GiB schema-61 catalog with full spec/selection digests; `works` export fixed to surface `'downloaded'`/`'reference'` assets (verified live `work_id=99` → `4f69664c2e27...`) |
 | 7.9 | Surfaces | Partially implemented | CLI (45 commands) + localhost review UI; no general web UI (deferred by design) |
 
 ## Area 8 — Maintainability and architecture
@@ -126,10 +126,10 @@ Details and per-workflow traces: [workflow-assessment.md](workflow-assessment.md
 | 8.5 | Legacy/compat surfaces | Complete (all intentional, documented, fail-closed) |
 | 8.6 | Tests: flat 144 files, offline-by-default, env-gated live, 4 subsystem-sliced docs | Complete (per-file helper duplication deferred, documented) |
 | 8.7 | Docs accuracy | Operational with limitations (link-checked; archive overstatement found) |
-| 8.8 | Performance/scaling: zero-copy read path + no per-item snapshots (0.94 ms/item live) + migrations `0055`–`0060` + incremental FTS5 + chunked `discover-links` + O(N + M) `holdings` (`2.224 s` live); remaining: backup retention schedule and Sankaku batched refresh follow-up | Operational with limitations |
+| 8.8 | Performance/scaling: transactional zero-copy `mode=ro` read path + no per-item snapshots (0.94 ms/item live) + migrations `0055`–`0061` (+20.34 MiB partial case-insensitive hash indexes & `occurrence_asset_revisions`) + incremental FTS5 + chunked `discover-links` + O(N + M) `holdings` (`2.72 s` live) + `locations/` subpackage split; remaining: backup retention schedule and Sankaku batched refresh follow-up | Operational with limitations |
 | 8.9 | Operational complexity: operator-driven loops; interruption recovery uneven | Operational with limitations |
 
-## Matrix-level conclusions (updated 2026-12-23, schema 60)
+## Matrix-level conclusions (updated 2026-12-23, schema 61)
 
 1. **Phases 0–6 foundational work completed**: verified schema-60 backup
    (`20261223T111150Z.sqlite3`, 6.10 GiB compacted, SHA-256 verified), stale

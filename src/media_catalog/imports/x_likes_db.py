@@ -49,12 +49,28 @@ def import_x_likes_database(database: CatalogDatabase, source: Path) -> ImportRe
 
 
 def _open_read_only(path: Path) -> sqlite3.Connection:
+    import os
+    import stat
+
+    resolved = Path(os.path.abspath(os.fspath(path)))
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    connection: sqlite3.Connection | None = None
     try:
-        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        fd = os.open(resolved, flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise XLikesDatabaseError("x-likes database path is not a regular file")
+        finally:
+            os.close(fd)
+        connection = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True, timeout=5.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA query_only = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("BEGIN")
         return connection
-    except sqlite3.Error as error:
+    except (OSError, sqlite3.Error) as error:
+        if connection is not None:
+            connection.close()
         raise XLikesDatabaseError("cannot open x-likes database read-only") from error
 
 

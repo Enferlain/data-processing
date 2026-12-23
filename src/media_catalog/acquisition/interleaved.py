@@ -319,7 +319,7 @@ def _pick_occurrence(
         if include_known_md5:
             return occurrence
         declared = occurrence["declared_md5"]
-        if declared is None or str(declared) not in known_md5s:
+        if declared is None or str(declared).lower() not in known_md5s:
             return occurrence
     return None
 
@@ -367,7 +367,7 @@ def _note_verified_md5(
             WHERE oa.media_occurrence_id = ? AND a.verified_md5 IS NOT NULL""",
         (occurrence_id,),
     ):
-        known_md5s.add(str(row[0]))
+        known_md5s.add(str(row[0]).lower())
 
 
 def _select_posts(
@@ -750,7 +750,7 @@ def _verified_md5s(connection: sqlite3.Connection) -> set[str]:
     not: the bytes exist)."""
 
     return {
-        str(row[0])
+        str(row[0]).lower()
         for row in connection.execute(
             "SELECT verified_md5 FROM assets WHERE verified_md5 IS NOT NULL"
         )
@@ -781,7 +781,7 @@ def _new_verified_md5s(
         return 0
     placeholders = ",".join("?" * len(occurrence_ids))
     verified = {
-        str(row[0])
+        str(row[0]).lower()
         for row in connection.execute(
             f"""SELECT DISTINCT a.verified_md5
                   FROM assets a

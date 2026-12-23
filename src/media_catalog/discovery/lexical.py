@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from media_catalog.discovery.support import (
@@ -201,9 +202,13 @@ class LexicalPass:
         stopped: str | None = None
         for target in self._artist_targets():
             provider = target.provider
-            index = sqlite3.connect(f"file:{target.path}?mode=ro", uri=True)
-            index.row_factory = sqlite3.Row
+            index = sqlite3.connect(
+                f"{Path(target.path).resolve().as_uri()}?mode=ro", uri=True, timeout=5.0
+            )
             try:
+                index.row_factory = sqlite3.Row
+                index.execute("PRAGMA query_only = ON")
+                index.execute("PRAGMA busy_timeout = 5000")
                 base_url = self._provider_base_url(provider)
                 hits: dict[int, dict[str, Any]] = {}
                 provider_hit_keys: dict[str, set[int]] = {}

@@ -1,10 +1,9 @@
 # Foundational capability audit — 2026-12-22 (living baseline updated 2026-12-23)
 
 Audit of the entire repository and the live catalog (`catalog-output/catalog.sqlite3`,
-5.93 GiB, schema 55 as of 2026-12-23; originally measured at schema 54) against the
-eight-area foundational capability brief. Scope of the initial audit was assessment
-only; Phases 0 and 1 landed on 2026-12-23 (backup, stale-run reconciliation, zero-copy
-read-only access, per-item snapshot elimination, query-plan-verified indexes).
+6.36 GiB, schema 60→61 as of 2026-12-23; originally measured at schema 54) against the
+eight-area foundational capability brief. Phases 0–6 and the subsequent foundational
+integration & validation pass landed on 2026-12-23.
 
 ## The fundamental question
 
@@ -23,22 +22,28 @@ percentage estimate is used.)
 Concretely (see [live-baseline.md](live-baseline.md) and the 2026-12-23 updates in
 [completion-plan.md](completion-plan.md)):
 
-- **Works**: 10,276 bounded provider runs across 9 live platforms with honest
-  terminal outcomes; 201,710 posts / 196,408 occurrences / 26.3M rows organized;
-  1,074 verified assets with total byte dedup; every decision provenance-recorded
-  (1,513 policy decisions, zero manual bindings, 40 provider-claim mismatches caught
-  by verification). Phases 0–1 (2026-12-23) restored all failing inspection,
-  planning, and export CLI surfaces on the 5.93 GiB catalog (0.45–0.62 s,
-  55–60 MiB peak RSS, zero sidecars on clean checkpoints), eliminated the 2×
-  per-item full-catalog snapshots in acquisition (0.94 ms/item), took a verified
-  backup (`20261223T085337Z.sqlite3`), reconciled both stale running lookup runs,
-  and added six query-plan-verified indexes (+9.18 MiB).
-- **Still unfinished**: search coverage excludes attribution artists and tags (and
-  FTS rebuilds per query); works anchoring sits at 22.7% and the typed relationship
-  graph holds 1 pilot row without ongoing consistency hooks; the 24,160 hashed
-  local files need investigation before any adoption decision; 552 account
-  candidates need automated evidence-based resolution; identity undo/split does
-  not exist yet; and end-to-end workflows are still hand-sequenced commands.
+- **Operational & verified**: 10,276 bounded provider runs across 9 live platforms;
+  201,710 posts / 196,408 occurrences / 195,315 anchored works (100%, ongoing
+  `upsert_media` hook) / 20,850 typed relationships; incremental FTS5 search
+  (`post_search`, `attribution_search`, `tag_search`); zero-copy transactional
+  `mode=ro` read-only access (concurrent-writer and WAL-transition safe; `immutable=True`
+  strictly opt-in for verified offline backups); append-only source revisions &
+  chronological `*_revision_observations` (unified keep-latest live rows, A→B→A
+  latest-observation ordering, `occurrence_asset_revisions`); transient `local_pickup`
+  `location_checks` (47,047 rows, 0 `managed_roots` registered, 0 bytes copied);
+  528 `R10_official_account_link` confirmations (`865` identities, stratified validation
+  complete, unavailable-target guard added); verified schema-54 and schema-60 backups
+  (`20261223T085337Z.sqlite3`, `20261223T111150Z.sqlite3`); `catalog holdings` and
+  `catalog workflow <intent>` drivers across all 7 input types.
+- **Still limited / deferred**: X single-post retrieval works anonymously via
+  `x_likes.provider.FxTwitterClient` (HTTP 200 in 0.16 s live) but is not yet wired
+  into `adapters/`/`FETCHABLE_PLATFORMS`; Sankaku live lookup/refresh requires
+  credentials and awaits multi-ID `id_range` batching (P4.7); `location_checks`
+  currently has live writers only for `local_pickup` (not yet `managed_cas` or
+  `remote_*`); `mastodon` is grammar-only; `safebooru`/`rule34` are untested live;
+  `commentary`/`notes` hold 0 live rows; backup retention schedule (P0.5) remains open;
+  24 unresolved target-ref account candidates and 1,003 pending attribution candidates
+  remain in the review queue.
 
 ## Deliverables
 

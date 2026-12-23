@@ -74,6 +74,8 @@ def register(commands: argparse._SubParsersAction) -> None:
     expand.add_argument("seed")
     expand.add_argument("--target")
     expand.add_argument("--selection-note")
+    expand.add_argument("--live", action="store_true")
+    expand.add_argument("--resume-from", type=int)
     _add_budget(expand)
     add_json(expand)
 
@@ -113,14 +115,21 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
         summary = run_hash_intake(arguments.catalog, arguments.digest, budget=budget)
         return {"catalog": catalog_label, **summary.as_dict()}
     if cmd == "expand":
-        summary = run_expansion_workflow(
-            arguments.catalog,
-            arguments.seed,
-            target=arguments.target,
-            selection_note=arguments.selection_note,
-            budget=budget,
-        )
-        return {"catalog": catalog_label, **summary.as_dict()}
+        if arguments.resume_from is not None:
+            if not arguments.live:
+                raise ValueError("--resume-from requires --live for workflow expand")
+            if arguments.resume_from <= 0:
+                raise ValueError("--resume-from must be positive")
+        if not arguments.live:
+            summary = run_expansion_workflow(
+                arguments.catalog,
+                arguments.seed,
+                target=arguments.target,
+                selection_note=arguments.selection_note,
+                budget=budget,
+                live=False,
+            )
+            return {"catalog": catalog_label, **summary.as_dict()}
     if cmd == "review":
         summary = run_review_summary(arguments.catalog, budget=budget)
         return {"catalog": catalog_label, **summary.as_dict()}
@@ -157,6 +166,16 @@ def execute(arguments: argparse.Namespace) -> dict[str, object]:
                 arguments.urls,
                 budget=budget,
                 live=True,
+            )
+        elif cmd == "expand":
+            summary = run_expansion_workflow(
+                database,
+                arguments.seed,
+                target=arguments.target,
+                selection_note=arguments.selection_note,
+                budget=budget,
+                live=True,
+                resume_execution_id=arguments.resume_from,
             )
         else:
             summary = run_subject_workflow(

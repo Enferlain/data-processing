@@ -14,6 +14,7 @@ from typing import Any
 
 from media_catalog.database import CatalogDatabase
 from media_catalog.persistence.support import now as _now
+from media_catalog.persistence.support import stable_digest, strip_volatile_url_params
 
 _TOMBSTONE_STATUS = "error-tombstone"
 _REASON_LIMIT = 2000
@@ -39,7 +40,13 @@ def tombstone_posts(
             if post_id <= 0:
                 raise ValueError("post id must be positive")
             row = connection.execute(
-                "SELECT status FROM posts WHERE post_id = ?", (post_id,)
+                """SELECT p.canonical_url, p.text_content, p.language, p.created_at, p.rating,
+                          p.status, p.provider_post_type, p.raw_observation_id,
+                          pl.platform_key
+                     FROM posts p
+                     JOIN platforms pl ON pl.platform_id = p.platform_id
+                    WHERE p.post_id = ?""",
+                (post_id,),
             ).fetchone()
             if row is None:
                 missing.append(post_id)
@@ -47,13 +54,71 @@ def tombstone_posts(
             if row["status"] == _TOMBSTONE_STATUS:
                 already.append(post_id)
                 continue
+            new_title = f"tombstone: {reason}"
+            clean_url = strip_volatile_url_params(
+                row["canonical_url"], platform=str(row["platform_key"])
+            )
             connection.execute(
                 """UPDATE posts
                       SET availability = 'unavailable', status = ?,
                           deleted_at = COALESCE(deleted_at, ?),
                           title = ?, updated_at = ?
                     WHERE post_id = ?""",
-                (_TOMBSTONE_STATUS, now, f"tombstone: {reason}", now, post_id),
+                (_TOMBSTONE_STATUS, now, new_title, now, post_id),
+            )
+            post_rev_digest = stable_digest(
+                "post",
+                clean_url,
+                row["text_content"],
+                row["language"],
+                row["created_at"],
+                now,
+                row["rating"],
+                "unavailable",
+                _TOMBSTONE_STATUS,
+                new_title,
+                row["provider_post_type"],
+            )
+            cur = connection.execute(
+                """INSERT INTO post_revisions (
+                       post_id, canonical_url, text_content, language, created_at, updated_at,
+                       rating, availability, status, title, provider_post_type,
+                       observed_at, raw_observation_id, revision_digest
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unavailable', ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(post_id, revision_digest) DO NOTHING""",
+                (
+                    post_id,
+                    clean_url,
+                    row["text_content"],
+                    row["language"],
+                    row["created_at"],
+                    now,
+                    row["rating"],
+                    _TOMBSTONE_STATUS,
+                    new_title,
+                    row["provider_post_type"],
+                    now,
+                    row["raw_observation_id"],
+                    post_rev_digest,
+                ),
+            )
+            if cur.rowcount == 1 and cur.lastrowid is not None:
+                post_revision_id = int(cur.lastrowid)
+            else:
+                post_revision_id = int(
+                    connection.execute(
+                        """SELECT post_revision_id FROM post_revisions
+                            WHERE post_id = ? AND revision_digest = ?""",
+                        (post_id, post_rev_digest),
+                    ).fetchone()[0]
+                )
+            obs_digest = stable_digest("post_obs", post_revision_id, now, row["raw_observation_id"])
+            connection.execute(
+                """INSERT INTO post_revision_observations (
+                       post_id, post_revision_id, observed_at, raw_observation_id, event_digest
+                   ) VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(post_id, event_digest) DO NOTHING""",
+                (post_id, post_revision_id, now, row["raw_observation_id"], obs_digest),
             )
             marked.append(post_id)
     return {

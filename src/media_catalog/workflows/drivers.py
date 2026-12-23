@@ -127,9 +127,10 @@ def run_archive_intake(
             next_actions=tuple(next_actions),
         )
 
+    should_apply = bool(apply_resolve or auto_apply)
     res = run_resolution(
         database,
-        apply=apply_resolve,
+        apply=should_apply,
         acknowledge_dry_run=acknowledge_dry_run,
         auto_apply=auto_apply,
         max_candidates=limits.max_candidates,
@@ -139,7 +140,7 @@ def run_archive_intake(
     steps.append(
         WorkflowStepResult(
             "resolve",
-            "applied" if apply_resolve else "dry_run",
+            "applied" if should_apply else "dry_run",
             counts={
                 "applied_binds": len(res.get("applied_binds", ())),
                 "applied_confirms": len(res.get("applied_confirms", ())),
@@ -148,7 +149,7 @@ def run_archive_intake(
             refs={"report_digest": res.get("report_digest")},
         )
     )
-    if not apply_resolve:
+    if not should_apply:
         digest = res.get("report_digest")
         next_actions.append(
             f"re-run with --apply-resolve --acknowledge-dry-run {digest} (or --auto)"
@@ -182,9 +183,12 @@ def run_file_intake(
     provenance: dict[str, Any] = {}
     next_actions: list[str] = []
 
+    scoped_session_id: int | None = None
     if path.is_dir():
         folder_result = ingest_folder(database, path, note=note)
-        provenance["discovery_session_id"] = folder_result.get("session_id")
+        raw_sid = folder_result.get("session_id")
+        scoped_session_id = int(raw_sid) if raw_sid is not None else None
+        provenance["discovery_session_id"] = scoped_session_id
         steps.append(WorkflowStepResult("ingest_folder", "complete", counts=folder_result))
     elif path.is_file():
         # Never sweep path.parent — hash and record ONLY the requested file.
@@ -195,7 +199,7 @@ def run_file_intake(
             session_id = int(
                 database.connection.execute(
                     """INSERT INTO discovery_sessions (input_kind, status, started_at)
-                       VALUES ('file_seed', 'complete', ?)""",
+                       VALUES ('local_file', 'complete', ?)""",
                     (observed_at,),
                 ).lastrowid
                 or 0
@@ -210,6 +214,7 @@ def run_file_intake(
                 ).lastrowid
                 or 0
             )
+        scoped_session_id = session_id
         provenance["discovery_session_id"] = session_id
         provenance["discovery_file_seed_id"] = seed_id
         steps.append(
@@ -223,19 +228,26 @@ def run_file_intake(
     else:
         raise FileNotFoundError(f"local path not found: {public_path(path)}")
 
-    linked = link_discovery_file_seeds(database, apply=apply_links)
+    linked = link_discovery_file_seeds(
+        database,
+        apply=apply_links,
+        session_id=scoped_session_id,
+        limit=limits.max_records,
+    )
     steps.append(
         WorkflowStepResult(
             "link_seeds",
             "applied" if apply_links else "dry_run",
             counts={
                 "matched_sightings": linked["matched_sightings"],
+                "historical_only_sightings": linked.get("historical_only_sightings", 0),
                 "ambiguous_sightings": linked["ambiguous_sightings"],
                 "unmatched_sightings": linked["unmatched_sightings"],
                 "checks_inserted": linked["checks_inserted"],
                 "bytes_copied": 0,
                 "registered_source_roots": 0,
             },
+            refs={"scoped_session_id": scoped_session_id},
         )
     )
     if not apply_links:
@@ -345,7 +357,11 @@ def run_url_intake(
         session_ids = [s.get("session_id") for s in sessions if s.get("session_id") is not None]
         statuses = {str(s.get("status", "complete")) for s in sessions}
         status = (
-            "failed" if "failed" in statuses else "paused" if "paused" in statuses else "complete"
+            "failed"
+            if "failed" in statuses
+            else "paused"
+            if statuses & {"paused", "partial"}
+            else "complete"
         )
         provenance["discovery_session_ids"] = session_ids
         steps.append(
@@ -407,7 +423,20 @@ def run_hash_intake(
                 dict(r)
                 for r in conn.execute(
                     "SELECT media_occurrence_id, post_id, source_key, declared_md5, availability "
-                    "FROM media_occurrences WHERE declared_md5 = ? LIMIT ?",
+                    "FROM media_occurrences WHERE declared_md5 IS NOT NULL AND declared_md5 != '' "
+                    "AND LOWER(declared_md5) = ? LIMIT ?",
+                    (value, limits.max_records),
+                )
+            ]
+            historical_occurrences = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT DISTINCT media_occurrence_id, media_occurrence_revision_id, "
+                    "declared_md5, availability, observed_at "
+                    "FROM media_occurrence_revisions "
+                    "WHERE declared_md5 IS NOT NULL AND declared_md5 != '' "
+                    "AND LOWER(declared_md5) = ? "
+                    "ORDER BY observed_at DESC LIMIT ?",
                     (value, limits.max_records),
                 )
             ]
@@ -424,8 +453,28 @@ def run_hash_intake(
                 dict(r)
                 for r in conn.execute(
                     "SELECT location_check_id, media_occurrence_id, location_kind, locator, "
-                    "status, checked_at FROM location_checks WHERE observed_md5 = ? "
+                    "status, checked_at FROM location_checks "
+                    "WHERE observed_md5 IS NOT NULL AND observed_md5 != '' "
+                    "AND LOWER(observed_md5) = ? "
                     "ORDER BY checked_at DESC LIMIT ?",
+                    (value, limits.max_records),
+                )
+            ]
+            fingerprints = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT asset_id, fingerprint_kind, fingerprint_value, source "
+                    "FROM asset_fingerprints WHERE fingerprint_kind = 'md5' "
+                    "AND fingerprint_value = ? LIMIT ?",
+                    (value, limits.max_records),
+                )
+            ]
+            index_hits = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT discovery_index_hit_id, provider, post_native_id, md5, "
+                    "snapshot_revision, recorded_at "
+                    "FROM discovery_index_hits WHERE LOWER(md5) = ? LIMIT ?",
                     (value, limits.max_records),
                 )
             ]
@@ -442,7 +491,21 @@ def run_hash_intake(
                 dict(r)
                 for r in conn.execute(
                     "SELECT media_occurrence_id, post_id, source_key, declared_sha256, "
-                    "availability FROM media_occurrences WHERE declared_sha256 = ? LIMIT ?",
+                    "availability FROM media_occurrences "
+                    "WHERE declared_sha256 IS NOT NULL AND declared_sha256 != '' "
+                    "AND LOWER(declared_sha256) = ? LIMIT ?",
+                    (value, limits.max_records),
+                )
+            ]
+            historical_occurrences = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT DISTINCT media_occurrence_id, media_occurrence_revision_id, "
+                    "declared_sha256, availability, observed_at "
+                    "FROM media_occurrence_revisions "
+                    "WHERE declared_sha256 IS NOT NULL AND declared_sha256 != '' "
+                    "AND LOWER(declared_sha256) = ? "
+                    "ORDER BY observed_at DESC LIMIT ?",
                     (value, limits.max_records),
                 )
             ]
@@ -459,11 +522,31 @@ def run_hash_intake(
                 dict(r)
                 for r in conn.execute(
                     "SELECT location_check_id, media_occurrence_id, location_kind, locator, "
-                    "status, checked_at FROM location_checks WHERE observed_sha256 = ? "
+                    "status, checked_at FROM location_checks "
+                    "WHERE observed_sha256 IS NOT NULL AND observed_sha256 != '' "
+                    "AND LOWER(observed_sha256) = ? "
                     "ORDER BY checked_at DESC LIMIT ?",
                     (value, limits.max_records),
                 )
             ]
+            fingerprints = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT asset_id, fingerprint_kind, fingerprint_value, source "
+                    "FROM asset_fingerprints WHERE fingerprint_kind = 'sha256' "
+                    "AND fingerprint_value = ? LIMIT ?",
+                    (value, limits.max_records),
+                )
+            ]
+            index_hits = []
+    latest_pickup_by_key: dict[tuple[int, str], dict[str, Any]] = {}
+    for c in checks:
+        if c.get("location_kind") != "local_pickup":
+            continue
+        key = (int(c["media_occurrence_id"]), str(c["locator"]))
+        # checks are ordered checked_at DESC (first seen is latest).
+        latest_pickup_by_key.setdefault(key, c)
+    local_pickup_present = any(c.get("status") == "present" for c in latest_pickup_by_key.values())
     steps = (
         WorkflowStepResult(
             "hash_lookup",
@@ -471,14 +554,21 @@ def run_hash_intake(
             counts={
                 "assets": len(assets),
                 "occurrences": len(occurrences),
+                "historical_revision_matches": len(historical_occurrences),
                 "file_seeds": len(seeds),
                 "location_checks": len(checks),
+                "local_pickup_present": int(local_pickup_present),
+                "fingerprints": len(fingerprints),
+                "index_hits": len(index_hits),
             },
             refs={
                 "assets": assets,
                 "occurrences": occurrences,
+                "historical_revision_matches": historical_occurrences,
                 "file_seeds": seeds,
                 "location_checks": checks,
+                "fingerprints": fingerprints,
+                "index_hits": index_hits,
             },
         ),
     )
@@ -486,10 +576,29 @@ def run_hash_intake(
     if occurrences and not assets:
         post_id = occurrences[0]["post_id"]
         next_actions.append(
-            f"run `catalog lookup plan <catalog> post:{post_id} --provider <p> "
-            "--strategy declared_md5` to find mirrors"
+            f"run `catalog lookup plan <catalog> post:{post_id} --provider danbooru "
+            "--strategy declared_md5` (or e621/sankaku) to find mirrors"
         )
-    if not assets and not occurrences and not seeds and not checks:
+    elif assets and kind == "md5":
+        next_actions.append(
+            f"run `catalog lookup plan <catalog> file:{assets[0]['asset_id']} "
+            "--provider danbooru --strategy verified_md5` to cross-reference"
+        )
+    if historical_occurrences and not occurrences:
+        next_actions.append(
+            "hash matched a historical (replaced) media occurrence revision; inspect via "
+            f"`catalog locations revisions <catalog> --kind occurrence "
+            f"--id {historical_occurrences[0]['media_occurrence_id']}`"
+        )
+    if (
+        not assets
+        and not occurrences
+        and not historical_occurrences
+        and not seeds
+        and not checks
+        and not fingerprints
+        and not index_hits
+    ):
         next_actions.append("hash not retained locally; ingest source file or run provider lookup")
     return WorkflowSummary(
         workflow="hash",
@@ -546,20 +655,82 @@ def run_subject_workflow(
                 else ("run `catalog search` or `catalog discover` to locate this artist",)
             ),
         )
-    res_report = resolution_state_report(database.connection)
-    steps.append(
-        WorkflowStepResult(
-            "resolution_state",
-            "complete",
-            counts={
-                "identities": res_report["identities"]["total"],
-                "pending_attribution": res_report["candidates"]["attribution"].get("pending", 0),
-                "pending_account": res_report["candidates"]["account"].get("pending", 0),
-            },
+    identity_obj = dossier.get("identity") or {}
+    raw_identity_id = identity_obj.get("identity_id")
+    subject_identity_id = int(raw_identity_id) if raw_identity_id is not None else None
+    if subject_identity_id is not None:
+        from media_catalog.library.portfolio import identity_portfolio
+
+        portfolio = identity_portfolio(database.connection, [subject_identity_id])
+        portfolio_reports = portfolio.get("identities", ())
+        portfolio_summary = portfolio_reports[0].get("totals", {}) if portfolio_reports else {}
+        acct_pending = int(
+            database.connection.execute(
+                """SELECT COUNT(*)
+                     FROM account_match_candidates c
+                    WHERE c.current_state = 'pending'
+                      AND (c.subject_account_id IN (
+                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                           )
+                           OR c.target_account_id IN (
+                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                           ))""",
+                (subject_identity_id, subject_identity_id),
+            ).fetchone()[0]
         )
-    )
+        attr_pending = int(
+            database.connection.execute(
+                """SELECT COUNT(*)
+                     FROM attribution_match_candidates c
+                    WHERE c.current_state = 'pending'
+                      AND (c.subject_attribution_id IN (
+                               SELECT attribution_entity_id
+                                 FROM identity_attribution_entities
+                                WHERE identity_id = ?
+                           )
+                           OR c.target_attribution_id IN (
+                               SELECT attribution_entity_id
+                                 FROM identity_attribution_entities
+                                WHERE identity_id = ?
+                           )
+                           OR c.target_account_id IN (
+                               SELECT account_id FROM identity_accounts WHERE identity_id = ?
+                           ))""",
+                (subject_identity_id, subject_identity_id, subject_identity_id),
+            ).fetchone()[0]
+        )
+        steps.append(
+            WorkflowStepResult(
+                "subject_scope",
+                "complete",
+                counts={
+                    "identity_id": subject_identity_id,
+                    "pending_attribution": attr_pending,
+                    "pending_account": acct_pending,
+                    **{k: v for k, v in portfolio_summary.items() if isinstance(v, (int, float))},
+                },
+                refs={"portfolio_summary": portfolio_summary},
+            )
+        )
+    else:
+        res_report = resolution_state_report(database.connection)
+        steps.append(
+            WorkflowStepResult(
+                "resolution_state",
+                "complete",
+                counts={
+                    "identities": res_report["identities"]["total"],
+                    "pending_attribution": res_report["candidates"]["attribution"].get(
+                        "pending", 0
+                    ),
+                    "pending_account": res_report["candidates"]["account"].get("pending", 0),
+                },
+                refs={"scope": "catalog_wide"},
+            )
+        )
     next_actions: list[str] = []
-    if apply_resolve:
+    should_apply = bool(apply_resolve or auto_apply)
+    if should_apply:
         applied = run_resolution(
             database,
             apply=True,
@@ -577,13 +748,14 @@ def run_subject_workflow(
                     "applied_confirms": len(applied.get("applied_confirms", ())),
                     "applied_account_confirms": int(acct_res.get("applied_confirms", 0)),
                 },
-                refs={"report_digest": applied.get("report_digest")},
+                refs={"scope": "catalog_wide", "report_digest": applied.get("report_digest")},
             )
         )
     else:
         next_actions.append(
-            "review candidates in `catalog review queue` or pass --apply-resolve with"
-            " --acknowledge-dry-run DIGEST"
+            "review candidates in `catalog review queue`, inspect dossier/expansion via "
+            f"`catalog workflow expand <catalog> {entry}`, or pass --apply-resolve with "
+            "--acknowledge-dry-run DIGEST (or --auto) to run catalog-wide resolution"
         )
     return WorkflowSummary(
         workflow="subject",
@@ -603,8 +775,10 @@ def run_expansion_workflow(
     target: str | None = None,
     selection_note: str | None = None,
     budget: WorkflowBudget | None = None,
+    live: bool = False,
+    resume_execution_id: int | None = None,
 ) -> WorkflowSummary:
-    """Inspect holdings before planning a bounded library expansion (offline plan)."""
+    """Inspect holdings, plan a bounded library expansion, and optionally execute/resume live."""
     from media_catalog.library.contracts import ExpansionLimits
     from media_catalog.library.planning import plan_library_expansion
 
@@ -626,7 +800,7 @@ def run_expansion_workflow(
     executable = bool(plan_dict.get("executable"))
     choice_count = len(plan.choices)
     status = "planned" if executable else ("ambiguous" if choice_count > 1 else "unsupported")
-    steps = (
+    steps: list[WorkflowStepResult] = [
         WorkflowStepResult("holdings_before", "complete", counts=before["summary"]),
         WorkflowStepResult(
             "library_plan",
@@ -638,9 +812,82 @@ def run_expansion_workflow(
                 "executable": executable,
             },
         ),
-    )
-    next_actions: tuple[str, ...] = (
-        ("run `catalog library run` with the planned target to execute within budget",)
+    ]
+    provenance: dict[str, Any] = {"plan_digest": plan_dict.get("digest")}
+    next_actions: tuple[str, ...]
+    if live:
+        if not isinstance(database, CatalogDatabase):
+            raise ValueError("live expansion workflow requires a writable CatalogDatabase")
+        if not executable or plan.selected is None:
+            return WorkflowSummary(
+                workflow="expand",
+                input_ref=seed,
+                mode="live",
+                status="blocked" if choice_count > 1 else status,
+                budget=limits,
+                steps=tuple(steps),
+                provenance=provenance,
+                next_actions=(
+                    ("pass --target and --selection-note to select an unambiguous target",)
+                    if choice_count > 1
+                    else ("no supported expansion capability for this seed",)
+                ),
+            )
+        import httpx
+
+        from media_catalog.adapters.factory import adapter_construction
+        from media_catalog.library.service import ArtistLibraryExpansionService
+
+        builder, min_interval = adapter_construction(plan.selected.target.provider)
+        with httpx.Client(timeout=30.0) as client:
+            adapter = builder(client)
+            service = ArtistLibraryExpansionService(
+                database,
+                adapter,
+                minimum_interval_seconds=min_interval,
+            )
+            if resume_execution_id is not None:
+                result = service.resume(plan, resume_execution_id)
+            else:
+                result = service.run(plan)
+        result_dict = result.as_dict()
+        run_status = str(result_dict.get("status", "complete"))
+        exec_id = result_dict.get("library_expansion_execution_id")
+        provenance["execution_id"] = exec_id
+        counts_map: dict[str, int] = {}
+        for key in ("request_count", "page_count", "record_count"):
+            raw_val = result_dict.get(key)
+            if isinstance(raw_val, (int, float)):
+                counts_map[key] = int(raw_val)
+        steps.append(
+            WorkflowStepResult(
+                "library_expand",
+                run_status,
+                counts=counts_map,
+                refs={
+                    "execution_id": exec_id,
+                    "remote_run_id": result_dict.get("remote_run_id"),
+                },
+            )
+        )
+        next_actions = (
+            (f"resume paused expansion with --live --resume-from {exec_id}",)
+            if run_status == "paused" and exec_id is not None
+            else ("inspect updated artist dossier via `catalog workflow subject`",)
+        )
+        return WorkflowSummary(
+            workflow="expand",
+            input_ref=seed,
+            mode="live",
+            status=run_status,
+            budget=limits,
+            steps=tuple(steps),
+            provenance=provenance,
+            next_actions=next_actions,
+        )
+
+    next_actions = (
+        ("re-run with --live (and --target/--selection-note if needed) to execute within budget",)
         if executable
         else (
             ("pass --target and --selection-note to select an unambiguous expansion target",)
@@ -654,8 +901,8 @@ def run_expansion_workflow(
         mode="offline",
         status=status,
         budget=limits,
-        steps=steps,
-        provenance={"plan_digest": plan_dict.get("digest")},
+        steps=tuple(steps),
+        provenance=provenance,
         next_actions=next_actions,
     )
 
@@ -670,6 +917,27 @@ def run_review_summary(
     with read_connection(database) as conn:
         res = resolution_state_report(conn)
         queue = build_review_queue(conn)
+        paused_remote_runs = [
+            int(r[0])
+            for r in conn.execute(
+                "SELECT remote_run_id FROM remote_runs WHERE status = 'paused' "
+                "ORDER BY remote_run_id DESC LIMIT ?",
+                (limits.max_records,),
+            )
+        ]
+        failed_remote_runs = [
+            int(r[0])
+            for r in conn.execute(
+                "SELECT remote_run_id FROM remote_runs WHERE status = 'failed' "
+                "ORDER BY remote_run_id DESC LIMIT ?",
+                (limits.max_records,),
+            )
+        ]
+        deferred_steps = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM discovery_steps WHERE status = 'deferred'"
+            ).fetchone()[0]
+        )
     holdings = catalog_holdings_report(database)
     totals = queue.get("totals", {})
     running = holdings["staleness"]["running_runs"]
@@ -702,8 +970,15 @@ def run_review_summary(
                 "unanchored_posts": holdings["staleness"]["unanchored_posts_with_occurrences"],
                 "unmatched_local_seeds": holdings["staleness"]["unmatched_local_seed_sightings"],
                 "running_runs_total": sum(running.values()),
+                "paused_remote_runs": len(paused_remote_runs),
+                "failed_remote_runs": len(failed_remote_runs),
+                "deferred_discovery_steps": deferred_steps,
             },
-            refs={"running_runs": running},
+            refs={
+                "running_runs": running,
+                "paused_remote_run_ids": paused_remote_runs[:25],
+                "failed_remote_run_ids": failed_remote_runs[:25],
+            },
         ),
     )
     return WorkflowSummary(

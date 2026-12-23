@@ -79,44 +79,80 @@ class StorageWrites:
         return int(row["asset_location_id"])
 
     def add_occurrence_source(self, record: OccurrenceSourceRecord) -> int:
-        self.connection.execute(
-            """INSERT INTO occurrence_sources (
-                   media_occurrence_id, managed_root_id, source_kind, relative_path,
-                   source_identity, recorded_at
-               ) VALUES (?, ?, ?, ?, ?, ?)
-               ON CONFLICT(media_occurrence_id, managed_root_id, relative_path, source_kind)
-               DO UPDATE SET source_identity = COALESCE(
-                   excluded.source_identity, occurrence_sources.source_identity),
-                   recorded_at = MAX(excluded.recorded_at, occurrence_sources.recorded_at)""",
+        existing = self.connection.execute(
+            """SELECT occurrence_source_id, source_identity, recorded_at
+                 FROM occurrence_sources
+                WHERE media_occurrence_id = ? AND managed_root_id IS ?
+                  AND relative_path = ? AND source_kind = ?
+                ORDER BY occurrence_source_id DESC
+                LIMIT 1""",
             (
                 record.media_occurrence_id,
                 record.managed_root_id,
-                record.source_kind,
                 record.relative_path,
-                record.source_identity,
-                record.recorded_at,
+                record.source_kind,
             ),
-        )
-        source_id = int(
-            self.connection.execute(
-                """SELECT occurrence_source_id FROM occurrence_sources
-                   WHERE media_occurrence_id = ? AND managed_root_id IS ?
-                     AND relative_path = ? AND source_kind = ?""",
+        ).fetchone()
+        if existing is None:
+            cur = self.connection.execute(
+                """INSERT INTO occurrence_sources (
+                       media_occurrence_id, managed_root_id, source_kind, relative_path,
+                       source_identity, recorded_at
+                   ) VALUES (?, ?, ?, ?, ?, ?)""",
                 (
                     record.media_occurrence_id,
                     record.managed_root_id,
-                    record.relative_path,
                     record.source_kind,
+                    record.relative_path,
+                    record.source_identity,
+                    record.recorded_at,
                 ),
-            ).fetchone()[0]
-        )
-        source_rev_digest = stable_digest("occurrence_source", record.source_identity)
+            )
+            source_id = inserted_id(cur)
+            rev_source_identity = record.source_identity
+        else:
+            source_id = int(existing["occurrence_source_id"])
+            if record.recorded_at >= existing["recorded_at"]:
+                new_identity = (
+                    record.source_identity
+                    if record.source_identity is not None
+                    else existing["source_identity"]
+                )
+                self.connection.execute(
+                    """UPDATE occurrence_sources
+                          SET source_identity = ?, recorded_at = ?
+                        WHERE occurrence_source_id = ?""",
+                    (new_identity, record.recorded_at, source_id),
+                )
+                rev_source_identity = new_identity
+            else:
+                prior_at_or_before = self.connection.execute(
+                    """SELECT r.source_identity
+                         FROM occurrence_source_revision_observations o
+                         JOIN occurrence_source_revisions r
+                           ON r.occurrence_source_revision_id = o.occurrence_source_revision_id
+                        WHERE o.occurrence_source_id = ? AND o.recorded_at <= ?
+                        ORDER BY o.recorded_at DESC,
+                                 o.occurrence_source_revision_observation_id DESC
+                        LIMIT 1""",
+                    (source_id, record.recorded_at),
+                ).fetchone()
+                rev_source_identity = (
+                    record.source_identity
+                    if record.source_identity is not None
+                    else (
+                        prior_at_or_before["source_identity"]
+                        if prior_at_or_before is not None
+                        else None
+                    )
+                )
+        source_rev_digest = stable_digest("occurrence_source", rev_source_identity)
         self.connection.execute(
             """INSERT INTO occurrence_source_revisions (
                    occurrence_source_id, source_identity, recorded_at, revision_digest
                ) VALUES (?, ?, ?, ?)
                ON CONFLICT(occurrence_source_id, revision_digest) DO NOTHING""",
-            (source_id, record.source_identity, record.recorded_at, source_rev_digest),
+            (source_id, rev_source_identity, record.recorded_at, source_rev_digest),
         )
         source_revision_id = int(
             self.connection.execute(

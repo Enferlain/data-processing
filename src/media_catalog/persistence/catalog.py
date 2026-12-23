@@ -8,6 +8,7 @@ from media_catalog.database import CatalogDatabase
 from media_catalog.persistence.support import (
     WriteResult,
     caller_connection,
+    now,
     platform_id,
     stable_digest,
     strip_volatile_url_params,
@@ -200,58 +201,65 @@ class CatalogWrites:
         # Note: PostRecord currently treats ``None`` as omitted/preserve
         # existing (COALESCE); explicit field-clearing requires a future
         # sentinel/mask outside the pinned ``records`` dataclass surface.
-        # For recency-ordered updates, coalesce ``None`` against ``prior`` so
-        # partial updates do not generate spurious NULL-field revisions.
-        coalesce_post = prior is not None and record.observed_at >= prior["last_seen_at"]
+        # Resolve the coalescing base as the latest observation at or before
+        # ``record.observed_at`` so replay order never changes revision digests.
+        post_base = prior
+        if prior is not None and record.observed_at < prior["last_seen_at"]:
+            post_base = self.connection.execute(
+                """SELECT r.canonical_url, r.text_content, r.language, r.created_at,
+                          r.updated_at, r.rating, r.status, r.title, r.provider_post_type
+                     FROM post_revision_observations o
+                     JOIN post_revisions r ON r.post_revision_id = o.post_revision_id
+                    WHERE o.post_id = ? AND o.observed_at <= ?
+                    ORDER BY o.observed_at DESC, o.post_revision_observation_id DESC
+                    LIMIT 1""",
+                (post_id, record.observed_at),
+            ).fetchone()
         rev_canonical_url = strip_volatile_url_params(
-            (record.canonical_url or prior["canonical_url"])
-            if coalesce_post and prior is not None
-            else record.canonical_url,
+            record.canonical_url
+            if record.canonical_url is not None
+            else (post_base["canonical_url"] if post_base is not None else None),
             platform=record.platform,
         )
         rev_text = (
-            (record.text if record.text is not None else prior["text_content"])
-            if coalesce_post and prior is not None
-            else record.text
+            record.text
+            if record.text is not None
+            else (post_base["text_content"] if post_base is not None else None)
         )
         rev_language = (
-            (record.language if record.language is not None else prior["language"])
-            if coalesce_post and prior is not None
-            else record.language
+            record.language
+            if record.language is not None
+            else (post_base["language"] if post_base is not None else None)
         )
         rev_created_at = (
-            prior["created_at"]
-            if prior is not None and prior["created_at"] is not None
+            post_base["created_at"]
+            if post_base is not None and post_base["created_at"] is not None
             else record.created_at
         )
         rev_updated_at = (
-            (record.updated_at if record.updated_at is not None else prior["updated_at"])
-            if coalesce_post and prior is not None
-            else record.updated_at
+            record.updated_at
+            if record.updated_at is not None
+            else (post_base["updated_at"] if post_base is not None else None)
         )
         rev_rating = (
-            (record.rating if record.rating is not None else prior["rating"])
-            if coalesce_post and prior is not None
-            else record.rating
+            record.rating
+            if record.rating is not None
+            else (post_base["rating"] if post_base is not None else None)
         )
         rev_status = (
-            (record.status if record.status is not None else prior["status"])
-            if coalesce_post and prior is not None
-            else record.status
+            record.status
+            if record.status is not None
+            else (post_base["status"] if post_base is not None else None)
         )
         rev_title = (
-            (record.title if record.title is not None else prior["title"])
-            if coalesce_post and prior is not None
-            else record.title
+            record.title
+            if record.title is not None
+            else (post_base["title"] if post_base is not None else None)
         )
         rev_post_type = (
-            (
-                record.provider_post_type
-                if record.provider_post_type is not None
-                else prior["provider_post_type"]
-            )
-            if coalesce_post and prior is not None
-            else record.provider_post_type
+            record.provider_post_type
+            if record.provider_post_type is not None
+            else (post_base["provider_post_type"] if post_base is not None else None)
         )
         post_rev_digest = stable_digest(
             "post",
@@ -313,15 +321,23 @@ class CatalogWrites:
         if prior is None:
             return WriteResult(post_id, "inserted")
         comparable = {
-            "canonical_url": record.canonical_url or prior["canonical_url"],
-            "text_content": record.text or prior["text_content"],
-            "language": record.language or prior["language"],
-            "updated_at": record.updated_at or prior["updated_at"],
-            "rating": record.rating or prior["rating"],
+            "canonical_url": (
+                record.canonical_url if record.canonical_url is not None else prior["canonical_url"]
+            ),
+            "text_content": record.text if record.text is not None else prior["text_content"],
+            "language": record.language if record.language is not None else prior["language"],
+            "updated_at": (
+                record.updated_at if record.updated_at is not None else prior["updated_at"]
+            ),
+            "rating": record.rating if record.rating is not None else prior["rating"],
             "availability": record.availability,
-            "status": record.status or prior["status"],
-            "title": record.title or prior["title"],
-            "provider_post_type": record.provider_post_type or prior["provider_post_type"],
+            "status": record.status if record.status is not None else prior["status"],
+            "title": record.title if record.title is not None else prior["title"],
+            "provider_post_type": (
+                record.provider_post_type
+                if record.provider_post_type is not None
+                else prior["provider_post_type"]
+            ),
         }
         changed = record.observed_at >= prior["last_seen_at"] and any(
             comparable[key] != prior[key] for key in comparable
@@ -483,10 +499,13 @@ class CatalogWrites:
                        ELSE media_occurrences.alt_text END,
                    availability = CASE WHEN excluded.observed_at >= media_occurrences.observed_at
                        THEN excluded.availability ELSE media_occurrences.availability END,
-                   declared_md5 = COALESCE(media_occurrences.declared_md5, excluded.declared_md5),
-                   declared_sha256 = COALESCE(
-                       media_occurrences.declared_sha256, excluded.declared_sha256
-                   ),
+                   declared_md5 = CASE WHEN excluded.observed_at >= media_occurrences.observed_at
+                       THEN COALESCE(LOWER(excluded.declared_md5), media_occurrences.declared_md5)
+                       ELSE media_occurrences.declared_md5 END,
+                   declared_sha256 = CASE WHEN excluded.observed_at >= media_occurrences.observed_at
+                       THEN COALESCE(LOWER(excluded.declared_sha256),
+                                     media_occurrences.declared_sha256)
+                       ELSE media_occurrences.declared_sha256 END,
                    declared_file_size = CASE
                        WHEN excluded.observed_at >= media_occurrences.observed_at
                        THEN COALESCE(excluded.declared_file_size,
@@ -513,8 +532,8 @@ class CatalogWrites:
                 record.variants_json,
                 record.alt_text,
                 record.availability,
-                record.declared_md5,
-                record.declared_sha256,
+                record.declared_md5.lower() if record.declared_md5 is not None else None,
+                record.declared_sha256.lower() if record.declared_sha256 is not None else None,
                 record.declared_file_size,
                 raw_observation_id,
                 record.observed_at,
@@ -527,70 +546,79 @@ class CatalogWrites:
                 (post_id, record.source_key),
             ).fetchone()[0]
         )
-        coalesce_media = prior is not None and record.observed_at >= prior["observed_at"]
+        media_base = prior
+        if prior is not None and record.observed_at < prior["observed_at"]:
+            media_base = self.connection.execute(
+                """SELECT r.role, r.remote_url, r.preview_url, r.mime_type,
+                          r.width, r.height, r.duration_ms, r.variants_json, r.alt_text,
+                          r.declared_md5, r.declared_sha256, r.declared_file_size
+                     FROM media_occurrence_revision_observations o
+                     JOIN media_occurrence_revisions r
+                       ON r.media_occurrence_revision_id = o.media_occurrence_revision_id
+                    WHERE o.media_occurrence_id = ? AND o.observed_at <= ?
+                    ORDER BY o.observed_at DESC, o.media_occurrence_revision_observation_id DESC
+                    LIMIT 1""",
+                (occurrence_id, record.observed_at),
+            ).fetchone()
         raw_remote = (
-            (record.remote_url or prior["remote_url"])
-            if coalesce_media and prior is not None
-            else record.remote_url
+            record.remote_url
+            if record.remote_url is not None
+            else (media_base["remote_url"] if media_base is not None else None)
         )
         raw_preview = (
-            (record.preview_url or prior["preview_url"])
-            if coalesce_media and prior is not None
-            else record.preview_url
+            record.preview_url
+            if record.preview_url is not None
+            else (media_base["preview_url"] if media_base is not None else None)
         )
         raw_variants = (
-            (record.variants_json or prior["variants_json"])
-            if coalesce_media and prior is not None
-            else record.variants_json
+            record.variants_json
+            if record.variants_json is not None
+            else (media_base["variants_json"] if media_base is not None else None)
         )
         norm_remote_url = strip_volatile_url_params(raw_remote)
         norm_preview_url = strip_volatile_url_params(raw_preview)
         norm_variants_json = strip_volatile_variants_json(raw_variants)
         rev_role = (
-            (record.role if record.role is not None else prior["role"])
-            if coalesce_media and prior is not None
-            else record.role
+            record.role
+            if record.role is not None
+            else (media_base["role"] if media_base is not None else None)
         )
         rev_mime = (
-            (record.mime_type if record.mime_type is not None else prior["mime_type"])
-            if coalesce_media and prior is not None
-            else record.mime_type
+            record.mime_type
+            if record.mime_type is not None
+            else (media_base["mime_type"] if media_base is not None else None)
         )
         rev_width = (
-            (record.width if record.width is not None else prior["width"])
-            if coalesce_media and prior is not None
-            else record.width
+            record.width
+            if record.width is not None
+            else (media_base["width"] if media_base is not None else None)
         )
         rev_height = (
-            (record.height if record.height is not None else prior["height"])
-            if coalesce_media and prior is not None
-            else record.height
+            record.height
+            if record.height is not None
+            else (media_base["height"] if media_base is not None else None)
         )
         rev_duration = (
-            (record.duration_ms if record.duration_ms is not None else prior["duration_ms"])
-            if coalesce_media and prior is not None
-            else record.duration_ms
+            record.duration_ms
+            if record.duration_ms is not None
+            else (media_base["duration_ms"] if media_base is not None else None)
         )
         rev_alt = (
-            (record.alt_text if record.alt_text is not None else prior["alt_text"])
-            if coalesce_media and prior is not None
-            else record.alt_text
+            record.alt_text
+            if record.alt_text is not None
+            else (media_base["alt_text"] if media_base is not None else None)
         )
         rev_size = (
-            (
-                record.declared_file_size
-                if record.declared_file_size is not None
-                else prior["declared_file_size"]
-            )
-            if coalesce_media and prior is not None
-            else record.declared_file_size
+            record.declared_file_size
+            if record.declared_file_size is not None
+            else (media_base["declared_file_size"] if media_base is not None else None)
         )
         rev_md5 = (
             record.declared_md5.lower()
             if record.declared_md5 is not None
             else (
-                str(prior["declared_md5"]).lower()
-                if coalesce_media and prior is not None and prior["declared_md5"] is not None
+                str(media_base["declared_md5"]).lower()
+                if media_base is not None and media_base["declared_md5"] is not None
                 else None
             )
         )
@@ -598,8 +626,8 @@ class CatalogWrites:
             record.declared_sha256.lower()
             if record.declared_sha256 is not None
             else (
-                str(prior["declared_sha256"]).lower()
-                if coalesce_media and prior is not None and prior["declared_sha256"] is not None
+                str(media_base["declared_sha256"]).lower()
+                if media_base is not None and media_base["declared_sha256"] is not None
                 else None
             )
         )
@@ -684,18 +712,34 @@ class CatalogWrites:
         comparable = {
             "media_index": record.index,
             "media_type": record.media_type,
-            "role": record.role or prior["role"],
-            "remote_url": record.remote_url or prior["remote_url"],
-            "preview_url": record.preview_url or prior["preview_url"],
-            "mime_type": record.mime_type or prior["mime_type"],
+            "role": record.role if record.role is not None else prior["role"],
+            "remote_url": (
+                record.remote_url if record.remote_url is not None else prior["remote_url"]
+            ),
+            "preview_url": (
+                record.preview_url if record.preview_url is not None else prior["preview_url"]
+            ),
+            "mime_type": record.mime_type if record.mime_type is not None else prior["mime_type"],
             "width": record.width if record.width is not None else prior["width"],
             "height": record.height if record.height is not None else prior["height"],
             "duration_ms": (
                 record.duration_ms if record.duration_ms is not None else prior["duration_ms"]
             ),
-            "variants_json": record.variants_json or prior["variants_json"],
-            "alt_text": record.alt_text or prior["alt_text"],
+            "variants_json": (
+                record.variants_json if record.variants_json is not None else prior["variants_json"]
+            ),
+            "alt_text": record.alt_text if record.alt_text is not None else prior["alt_text"],
             "availability": record.availability,
+            "declared_md5": (
+                record.declared_md5.lower()
+                if record.declared_md5 is not None
+                else prior["declared_md5"]
+            ),
+            "declared_sha256": (
+                record.declared_sha256.lower()
+                if record.declared_sha256 is not None
+                else prior["declared_sha256"]
+            ),
             "declared_file_size": (
                 record.declared_file_size
                 if record.declared_file_size is not None
@@ -829,4 +873,60 @@ class CatalogWrites:
                ) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING""",
             (occurrence_id, asset_id, relationship, record.verification_method),
         )
+        # Associate the verified asset with the latest observed occurrence revision
+        # so historical replacements never blur which revision these bytes verify.
+        latest_rev = self.connection.execute(
+            """SELECT r.media_occurrence_revision_id, r.role, r.declared_md5, r.declared_sha256
+                 FROM media_occurrence_revision_observations o
+                 JOIN media_occurrence_revisions r
+                   ON r.media_occurrence_revision_id = o.media_occurrence_revision_id
+                WHERE o.media_occurrence_id = ?
+                ORDER BY o.observed_at DESC, o.media_occurrence_revision_observation_id DESC
+                LIMIT 1""",
+            (occurrence_id,),
+        ).fetchone()
+        if latest_rev is not None:
+            role = str(latest_rev["role"]).lower() if latest_rev["role"] is not None else None
+            dec_md5 = (
+                str(latest_rev["declared_md5"]).lower() if latest_rev["declared_md5"] else None
+            )
+            dec_sha = (
+                str(latest_rev["declared_sha256"]).lower()
+                if latest_rev["declared_sha256"]
+                else None
+            )
+            ver_md5 = record.md5.lower() if record.md5 is not None else None
+            ver_sha = record.sha256.lower() if record.sha256 is not None else None
+            if role in {"sample", "preview", "thumbnail"} or relationship.lower() in {
+                "sample",
+                "preview",
+                "thumbnail",
+                "derivative",
+            }:
+                match_status = "derivative"
+            elif (dec_md5 is not None and ver_md5 is not None and dec_md5 != ver_md5) or (
+                dec_sha is not None and ver_sha is not None and dec_sha != ver_sha
+            ):
+                match_status = "hash_mismatch"
+            elif (dec_md5 is not None and ver_md5 is not None and dec_md5 == ver_md5) or (
+                dec_sha is not None and ver_sha is not None and dec_sha == ver_sha
+            ):
+                match_status = "matches_declared"
+            else:
+                match_status = "no_declared_hash"
+            self.connection.execute(
+                """INSERT INTO occurrence_asset_revisions (
+                       media_occurrence_id, asset_id, relationship,
+                       media_occurrence_revision_id, match_status, recorded_at
+                   ) VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT DO NOTHING""",
+                (
+                    occurrence_id,
+                    asset_id,
+                    relationship,
+                    int(latest_rev["media_occurrence_revision_id"]),
+                    match_status,
+                    record.verified_at or now(),
+                ),
+            )
         return asset_id
