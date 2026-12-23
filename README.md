@@ -29,9 +29,10 @@ not separate packages — the names that intentionally stay media-shaped are lis
    the Danbooru family, e621, Gelbooru, and X archive imports. Media-specific vocabulary such as
    dimensions, codec, and format lives in this layer, never in the kernel.
 3. **Current workflows** — the applications runnable today: the standalone `x-likes` archive
-   importer and the `catalog` CLI, which starts from imported likes and bookmarks and carries
-   reviewed targets through link discovery, bounded lookup, metadata sync, occurrence browsing,
-   and verified acquisition.
+   importer and the `catalog` CLI (plus localhost pair-labeling and artist identity review
+   UIs), covering archive/file/URL/hash imports, link discovery, bounded lookup, metadata sync,
+   incremental FTS5 search, holdings/coverage reporting, revision and location tracking,
+   review/undo/split, intent-driven `catalog workflow` drivers, and verified acquisition.
 
 The kernel names what the schema already does. Concepts are promoted into it only when a second
 consumer or a concrete workflow needs them — typed schemas over a small kernel, never a generic
@@ -94,5 +95,6 @@ uv run catalog --help
 
 ```bash
 uv run ruff check .
+uv run ty check src
 uv run pytest
 ```

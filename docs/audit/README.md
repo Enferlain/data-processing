@@ -32,18 +32,17 @@ Concretely (see [live-baseline.md](live-baseline.md) and the 2026-12-23 updates 
   latest-observation ordering, `occurrence_asset_revisions`); transient `local_pickup`
   `location_checks` (47,047 rows, 0 `managed_roots` registered, 0 bytes copied);
   528 `R10_official_account_link` confirmations (`865` identities, stratified validation
-  complete, unavailable-target guard added); verified schema-54 and schema-60 backups
-  (`20261223T085337Z.sqlite3`, `20261223T111150Z.sqlite3`); `catalog holdings` and
-  `catalog workflow <intent>` drivers across all 7 input types.
-- **Still limited / deferred**: X single-post retrieval works anonymously via
-  `x_likes.provider.FxTwitterClient` (HTTP 200 in 0.16 s live) but is not yet wired
-  into `adapters/`/`FETCHABLE_PLATFORMS`; Sankaku live lookup/refresh requires
-  credentials and awaits multi-ID `id_range` batching (P4.7); `location_checks`
-  currently has live writers only for `local_pickup` (not yet `managed_cas` or
-  `remote_*`); `mastodon` is grammar-only; `safebooru`/`rule34` are untested live;
-  `commentary`/`notes` hold 0 live rows; backup retention schedule (P0.5) remains open;
-  24 unresolved target-ref account candidates and 1,003 pending attribution candidates
-  remain in the review queue.
+  complete, unavailable-target guard added; `cid=507` returned to `pending` via append-only
+  undo decision `529`); verified schema-54, schema-60, and schema-61 backups
+  (`20261223T085337Z.sqlite3`, `20261223T111150Z.sqlite3`, `20261223T145110Z.sqlite3`);
+  `catalog holdings` and `catalog workflow <intent>` drivers across all 7 input types;
+  X single-post retrieval wired into `adapters/x/` (`FETCHABLE_PLATFORMS = RESOLVED_PLATFORMS`);
+  `location_checks` production writers wired for `managed_cas`, `remote_*`, and `api_refresh`.
+- **Still limited / deferred**: Sankaku live lookup/refresh requires
+  credentials and awaits multi-ID `md5:` batching (P4.7); `mastodon` is grammar-only;
+  `safebooru`/`rule34` are untested live; `commentary`/`notes` hold 0 live rows;
+  backup retention schedule (P0.5) remains open; 25 unresolved target-ref account
+  candidates and 1,003 pending attribution candidates remain in the review queue.
 
 ## Deliverables
 
@@ -56,7 +55,10 @@ Concretely (see [live-baseline.md](live-baseline.md) and the 2026-12-23 updates 
 | E — Gap analysis (8 classes) | [gap-analysis.md](gap-analysis.md) |
 | F — Prioritized completion plan + acceptance criteria | [completion-plan.md](completion-plan.md) |
 
-## Headline findings
+## Headline findings (original 2026-12-22 baseline — see above for 2026-12-23 fixes)
+
+These were the schema-54 findings that drove the Phases 0–6 completion pass; items
+1–5 are resolved on schema 61 (see [completion-plan.md](completion-plan.md)):
 
 1. **The read path refuses the catalog it built** — every reads.py-path inspection
    surface (media/assets/lookup-runs/metadata-runs/exports) fails instantly on the

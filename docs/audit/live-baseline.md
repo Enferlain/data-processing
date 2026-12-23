@@ -1,5 +1,9 @@
 # D — Live catalog baseline (measured 2026-12-22)
 
+> **Historical snapshot (2026-12-22, schema 54).** Preserved verbatim as the pre-remediation
+> baseline. For current schema-61 state, see [README.md](README.md) and
+> [completion-plan.md](completion-plan.md).
+
 All numbers were measured read-only against `catalog-output/catalog.sqlite3`
 (5.9 GB, schema 54) — every query was a SELECT/PRAGMA against the live file; the
 catalog was not modified (append-only audit; the empty FTS tables and zero-row

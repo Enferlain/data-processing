@@ -21,7 +21,7 @@ direction: [provenance kernel plan](plans/provenance-kernel.md), media-family de
 | `src/media_catalog/` | The catalog implementation ([package map](../src/media_catalog/README.md)) |
 | `src/x_likes/` | Standalone X-archive importer (`x-likes` CLI); own storage, predates the catalog |
 | `src/xarchive/` | Vendored browser extension (pure JS, own tests); the catalog reads only its export JSON |
-| `tests/` | Flat suite, ~1700 tests, offline by default ([README](../tests/README.md)) |
+| `tests/` | Flat suite, 1,776 passed / 9 skipped (as of 2026-12-23), offline by default ([README](../tests/README.md)) |
 | `scripts/` | Maintenance one-offs and research harnesses ([README](../scripts/README.md)) |
 | `docs/` | Documentation by status: current plans, decisions, research, archive ([index](README.md)) |
 | `openspec/` | Capability specs (34) and change proposals — the authoritative behavior contracts |

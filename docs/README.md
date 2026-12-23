@@ -22,6 +22,8 @@ superseded; kept verbatim).
 | Decisions | [Matching spike evidence](decisions/matching-spike-evidence.md) — pHash distance distributions; research-only constraint | decision |
 | Decisions | [Kernel source discussion](decisions/raw-future-plan.md) — the chat that produced the kernel direction, preserved | decision |
 | Research | [Open investigations](research/OPEN-INVESTIGATIONS.md) — live investigation agenda | research |
+| Research | [Capability exploration](research/capability-exploration.md) — long-term vision, knowledge propagation, unified querying, and downstream applications | research |
+| Research | [Exploration and possibilities](research/exploration-and-possibilities.md) — area-by-area agenda for combining and utilizing existing capabilities | research |
 | Research | [Open investigations findings v2](research/OPEN-INVESTIGATIONS-FINDINGS-v2.md) | research |
 | Research | [Storage & reference-data agenda](research/storage-reference-data-agenda.md) | research |
 | Research | [Danbooru table profiling](research/danbooru-table-profiling.md) | research |

@@ -1,6 +1,6 @@
 # Project roadmap
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Goal
 
@@ -91,6 +91,20 @@ JSONL/CSV projections (`assets`, `posts`) with a full manifest recipe and determ
 spec/selection digests per the gh#6 audit requirements. Remaining projection kinds — the
 attribution-disagreement report, per-field source exports, and variant-family grouping —
 stay tracked on the bead, the last pending the Phase D relationship model.
+
+On 2026-12-23 the foundational integration and validation pass reached schema 61
+(see the [foundational capability audit](docs/audit/README.md) and
+[completion plan](docs/audit/completion-plan.md)): transactional zero-copy `mode=ro` read-only
+access, incremental FTS5 search (`post_search`, `attribution_search`, `tag_search`), 100%
+anchored `works` with ongoing consistency hooks, revision-aware `same_bytes` and
+`occurrence_asset_revisions`, append-only source revisions and chronological
+`*_revision_observations` (`A → B → A`), `location_checks` writers across `local_pickup`,
+`managed_cas`, `remote_*`, and `api_refresh`, `R10_official_account_link` resolution (528
+applied live, unavailable-target guard, `identity undo|split`), `sankaku` in `lookup`, X
+single-post retrieval via `adapters/x/` (`FETCHABLE_PLATFORMS = RESOLVED_PLATFORMS`,
+live-verified), chunked resumable `discover-links`, `catalog holdings`, and intent-driven
+`catalog workflow` drivers across all seven audited input types. Verified schema-61 backup:
+`20261223T145110Z.sqlite3` (6.12 GiB compacted); full suite `1,776` passed, `9` skipped.
 
 Live task state can be checked with:
 
@@ -254,9 +268,11 @@ X likes / xarchive bookmarks
           verified managed CAS asset
 ```
 
-The main gap is not another storage or provider primitive. It is a cohesive workflow that carries a
-reviewed target through the lower half of this pipeline without requiring the user to manually
-translate identifiers between several commands.
+The reviewed-target workflow milestone and the 2026-12-23 `catalog workflow` drivers now
+compose the pipeline across archives, files, URLs, hashes, subjects, expansion plans, and
+review summaries; remaining work focuses on the active identity workflow, Sankaku batched
+refresh (P4.7), backup retention policy (P0.5), and deferred matching/UI explorations
+(see [docs/research/](docs/README.md)).
 
 ## Completed milestone: artist-library expansion
 
@@ -334,6 +350,8 @@ provenance, migration 0054), whole-catalog cross-check batches, identity portfol
 harvesting through `catalog assets download-fresh`, X timeline ingestion (active OpenSpec change
 `add-x-timeline-ingestion`: implementation complete, live-capture verification tasks pending),
 and the offline similarity-corpus report feeding the deferred matching experiments.
+Single-post X status retrieval is now wired via `adapters/x/` (wrapping
+`x_likes.provider.FxTwitterClient`, live-verified end-to-end).
 
 The provenance-kernel storage-enforcement gaps are closed (Beads `data-processing-ts5` and
 `data-processing-5de`, 2026-10-04, migrations 0012-0013). The **work and relationship model

@@ -1,5 +1,10 @@
 # C — End-to-end workflow assessment
 
+> **Historical snapshot (2026-12-22, schema 54).** Preserved as the audit trace prior to
+> `catalog workflow`, `catalog holdings`, `adapters/x/`, and `sankaku` lookup admission. For
+> current schema-61 state, see [README.md](README.md) and
+> [completion-plan.md](completion-plan.md).
+
 Method: the seven entry points from the audit brief were traced with **real CLI
 invocations** — offline paths (fixture catalog under `/tmp`, offline plan modes,
 read-only derivations) were executed and their outputs captured; network paths were

@@ -29,10 +29,12 @@ requests — returned URLs are occurrence/variant metadata only.
 - `doctor.py` — offline fixture replay over every registered surface plus opt-in live
   probes with per-family credential policy (`catalog adapter-doctor`).
 - `fixtures.py` — the fixture-suite manifest loader (format version 1).
-- `pixiv/`, `e621/`, `gelbooru/`, `danbooru/`, `sankaku/`, `pawchive/` — per-provider
+- `pixiv/`, `e621/`, `gelbooru/`, `danbooru/`, `sankaku/`, `pawchive/`, `x/` — per-provider
   packages: `adapter.py` (transport + normalization), `config.py` (instances, versions,
   limits), `credentials.py` (typed pairs; never persisted or logged). Sankaku/gelbooru
-  add `capture.py`/`html_adapter.py`/`redaction.py` for their HTML surfaces.
+  add `capture.py`/`html_adapter.py`/`redaction.py` for their HTML surfaces; `x/` wraps
+  `x_likes.provider.FxTwitterClient` for single-post anonymous retrieval with raw-envelope
+  tombstone retention.
 
 ## Contracts and invariants
 

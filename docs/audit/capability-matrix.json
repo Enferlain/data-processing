@@ -87,7 +87,7 @@
           "evidence": [
             "provider-matrix.md"
           ],
-          "notes": "sankaku admitted to lookup CLI; x.com resolves (--resolve-only) via FETCHABLE_PLATFORMS guard; mastodon grammar-only; safebooru/rule34 untested live"
+          "notes": "sankaku admitted to lookup CLI; x.com single-post fetch wired via adapters/x (FETCHABLE_PLATFORMS = RESOLVED_PLATFORMS, live-verified); mastodon grammar-only; safebooru/rule34 untested live"
         },
         {
           "id": "1.8",
@@ -202,7 +202,7 @@
             "occurrence_asset_revisions",
             "47047 local_pickup location_checks (0 managed_roots registered)"
           ],
-          "notes": "unified keep-latest live rows, out-of-order replay coalescing, A->B->A latest-observation ordering, tombstone revisions; managed_cas/remote_* location_checks writers not yet wired"
+          "notes": "unified keep-latest live rows, out-of-order replay coalescing, A->B->A latest-observation ordering, tombstone revisions; managed_cas/remote_*/api_refresh location_checks writers wired in publication.py, service.py, adoption.py, and remote_sync/persistence.py"
         },
         {
           "id": "2.8",

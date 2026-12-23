@@ -17,7 +17,9 @@ state transitions.
 
 ## Module organization
 
-- `seed.py` — deterministic seed relationships.
+- `seed.py` — deterministic seed relationships (`same_bytes` shares
+  `work_graph.current_verified_occurrence_assets()` and excludes derivative,
+  `hash_mismatch`, and superseded revision links).
 - `materialize.py`, `materialize_candidates.py` — append-only materialization of
   confirmed candidates.
 - `dependence.py` — evidence-dependence groups over the relationship graph

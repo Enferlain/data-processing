@@ -127,8 +127,14 @@ uv run catalog resolve run catalog-output/catalog.sqlite3 --apply \
   --acknowledge-dry-run <digest-from-the-dry-run-report> --json
 
 # Integrated workflow: evaluate and apply in one run (no per-batch
-# acknowledgement; for use after the policy's initial operator validation)
+# acknowledgement; for use after the operator's initial validation of the policy)
 uv run catalog resolve run catalog-output/catalog.sqlite3 --auto --json
+
+# Scope evaluation/decisions to pending candidates touching one identity
+uv run catalog resolve run catalog-output/catalog.sqlite3 --identity-id 42 --dry-run --json
+
+# Read-only summary of identities, candidate lanes, policy rule reach, and evidence
+uv run catalog resolve report catalog-output/catalog.sqlite3 --json
 ```
 
 Run it after acquisition and discovery passes — before review. Machine decisions write through the
@@ -1249,6 +1255,103 @@ any target file appears.
 neutrally, but the latest backup whose digest no longer matches fails the doctor — that is the
 recovery path silently rotting.
 
+
+## Review queue, localhost UI, and identity corrections
+
+The `review` command group exposes the artist-grouped identity review queue and the localhost
+artist identity review UI (strictly separate from the pair-labeling UI):
+
+```bash
+# Terminal/JSON view of the shared artist-grouped review queue
+uv run catalog review queue catalog-output/catalog.sqlite3 \
+  --state pending --artist "name@platform" --limit 50 --json
+
+# Launch the localhost artist identity review UI (default port 8791)
+uv run catalog review ui catalog-output/catalog.sqlite3 \
+  --media-root catalog-output/media --port 8791
+```
+
+Inspect identity memberships, conflicts, and append-only undo/split corrections via `identity`:
+
+```bash
+uv run catalog identity show catalog-output/catalog.sqlite3 42 --json
+uv run catalog identity conflicts catalog-output/catalog.sqlite3 --limit 200 --json
+
+# Append a reversal decision without deleting history
+uv run catalog identity undo catalog-output/catalog.sqlite3 \
+  --ledger account_candidate_decisions --decision-id 505 --state pending \
+  --note "target unavailable" --json
+
+# Split an identity by reversing confirmed edges crossing the cut
+uv run catalog identity split catalog-output/catalog.sqlite3 42 \
+  --detach-account 123 --detach-entity 456 --note "separate creators" --json
+
+# Classify NULL attribution_urls.url_kind rows (never emits 'domain')
+uv run catalog identity backfill-url-kinds catalog-output/catalog.sqlite3 --json
+```
+
+## Holdings, observations, raw payloads, and locations
+
+These read-only and append-only inspection surfaces operate zero-copy on live catalogs:
+
+```bash
+# Catalog-wide coverage classes, staleness counters, and changes since DATE
+uv run catalog holdings catalog-output/catalog.sqlite3 \
+  --since 2026-12-01 --platform sankaku --json
+
+# Browse retained collection events (likes, bookmarks, imports) with provenance
+uv run catalog observations catalog-output/catalog.sqlite3 \
+  --event bookmarked --platform x --limit 50 --json
+
+# Inspect retained raw observations and redacted, size-bounded payload previews
+uv run catalog raw list catalog-output/catalog.sqlite3 --platform pixiv --limit 50 --json
+uv run catalog raw show catalog-output/catalog.sqlite3 1234 --max-bytes 65536 --json
+```
+
+Track transient local pickup sightings, remote/CAS checks, and append-only source revisions
+without registering ephemeral local source folders as `managed_roots`:
+
+```bash
+# Match discovery_file_seeds to media_occurrences (dry-run by default; zero bytes copied)
+uv run catalog locations link-seeds catalog-output/catalog.sqlite3 --json
+uv run catalog locations link-seeds catalog-output/catalog.sqlite3 --apply --json
+
+# Re-check local_pickup sightings and append check observations
+uv run catalog locations verify catalog-output/catalog.sqlite3 --hash-mode stat --limit 200 --json
+
+# Inspect location checks and append-only post/occurrence/source revision timelines
+uv run catalog locations list catalog-output/catalog.sqlite3 --kind local_pickup --status present --json
+uv run catalog locations show catalog-output/catalog.sqlite3 --occurrence-id 123 --json
+uv run catalog locations revisions catalog-output/catalog.sqlite3 --kind occurrence --id 123 --json
+uv run catalog locations backfill-revisions catalog-output/catalog.sqlite3 --json
+```
+
+## Intent-driven workflows
+
+`catalog workflow` composes existing catalog services across the seven audited input types
+(offline/dry-run by default; read-only intents open zero-copy `mode=ro` connections):
+
+```bash
+uv run catalog workflow archive catalog-output/catalog.sqlite3 \
+  --source export.json --source-kind xarchive --json
+uv run catalog workflow file catalog-output/catalog.sqlite3 path/to/file.png --json
+uv run catalog workflow url catalog-output/catalog.sqlite3 https://x.com/i/status/1607560497536307200 --json
+uv run catalog workflow hash catalog-output/catalog.sqlite3 <md5-or-sha256> --json
+uv run catalog workflow subject catalog-output/catalog.sqlite3 "artist_name" --json
+uv run catalog workflow expand catalog-output/catalog.sqlite3 account:4495 --json
+uv run catalog workflow review catalog-output/catalog.sqlite3 --json
+```
+
+Supported live/apply flags include `--apply-resolve --acknowledge-dry-run <digest>` / `--auto`
+(`archive`, `subject`), `--apply-links` / `--live --lookup-provider <provider>` (`file`),
+`--live` (`url`, `hash`, `expand`), and `--resume-from <id>` (`archive`, `expand`), all bounded
+by `--max-requests`, `--max-pages`, `--max-records`, `--max-seconds`, `--batch-size`,
+`--max-batches`, and `--max-candidates`.
+
+Note on provider coverage: `catalog lookup` admits `danbooru`, `aibooru`, `sharkgone`, `e621`,
+`gelbooru`, and `sankaku` (Sankaku supports MD5 lookup only and requires credentials live).
+`catalog fetch` supports single-post anonymous retrieval for `x.com`/`twitter.com` status URLs
+via `adapters/x/`.
 
 ## Recovery and reconciliation
 

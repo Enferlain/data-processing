@@ -2,7 +2,9 @@
 
 Built from source (metadata/lookup/doctor registrations, adapter packages) and
 verified against the live ledger (remote_runs, lookup runs, index registrations;
-all numbers measured 2026-12-22, see [live-baseline.md](live-baseline.md)).
+baseline numbers measured 2026-12-22, updated 2026-12-23 for `adapters/x/`,
+Sankaku lookup probe, and `mastodon`/`safebooru`/`rule34` classification; see
+[live-baseline.md](live-baseline.md)).
 Capabilities are per **operation** — support for one operation is never read as
 support for the whole provider. Legend: ✅ implemented + exercised live ·
 ◐ implemented, live use limited or zero · — not implemented for this provider.
@@ -11,7 +13,7 @@ support for the whole provider. Legend: ✅ implemented + exercised live ·
 
 | capability | danbooru | aibooru | sharkgone | e621 / e926 | gelbooru (+safebooru/rule34) | sankaku | pixiv | pawchive | X (FxTwitter/rettiwt) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| post fetch | ✅ 25,497 raw obs | ✅ (lookup channel 1,059) | ◐ (lookup channel 168) | ✅ e621 65 post rows / e926 1 | ✅ 21,828 | ✅ 150,865 posts | ✅ 726 post fetches | ◐ 5 | ✅ via timeline (x posts 3,191) |
+| post fetch | ✅ 25,497 raw obs | ✅ (lookup channel 1,059) | ◐ (lookup channel 168) | ✅ e621 65 post rows / e926 1 | ✅ 21,828 | ✅ 150,865 posts | ✅ 726 post fetches | ◐ 5 | ✅ single-post (`adapters/x`, live-verified) + timeline (x posts 3,191) |
 | account fetch | ✅ 20k snapshots | — | — | ◐ | ◐ 21,870 | — (no accounts at all) | ✅ 2,177 snapshots | ◐ | ✅ x-enrich fetch_account 2,555 |
 | artist/attribution record | ✅ 429 entities | — | — | ✅ 69 | — | ✅ 207 | — | — | — |
 | tag / tag-alias fetch | ✅ tags in post facts; tag_obs 2 | — | — | ◐ surfaces exist (tag, alias); tag_alias_obs 0 | ◐ dapi-tag surface | — | — | — | — |
