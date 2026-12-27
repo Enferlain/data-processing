@@ -21,12 +21,15 @@ superseded; kept verbatim).
 | Decisions | [Research triage](decisions/research-triage.md) — consensus triage of the external surveys | decision |
 | Decisions | [Matching spike evidence](decisions/matching-spike-evidence.md) — pHash distance distributions; research-only constraint | decision |
 | Decisions | [Kernel source discussion](decisions/raw-future-plan.md) — the chat that produced the kernel direction, preserved | decision |
+| Decisions | [Artifact registry and lifecycle](decisions/artifact-registry.md) — field map, artifact classes, eviction rules; proposed | decision |
 | Research | [Open investigations](research/OPEN-INVESTIGATIONS.md) — live investigation agenda | research |
 | Research | [Capability exploration](research/capability-exploration.md) — long-term vision, knowledge propagation, unified querying, and downstream applications | research |
 | Research | [Exploration and possibilities](research/exploration-and-possibilities.md) — area-by-area agenda for combining and utilizing existing capabilities | research |
 | Research | [Open investigations findings v2](research/OPEN-INVESTIGATIONS-FINDINGS-v2.md) | research |
-| Research | [Storage & reference-data agenda](research/storage-reference-data-agenda.md) | research |
+| Research | [Storage & reference-data agenda](research/storage-reference-data-agenda.md) — layers, registry/backup proposals (off-site backup and retention) | research |
 | Research | [Danbooru table profiling](research/danbooru-table-profiling.md) | research |
+| Research | [Storage engine benchmark: first pass](research/storage-engine-benchmark.md) — bounded SQLite / Parquet / DuckDB measurements, evidence only | research |
+| Research | [Catalog growth](research/catalog-growth.md) — where the live catalog's bytes are, what each re-observation pass adds, methods to bound it; evidence only | research |
 | Research | [Booru bulk-snapshot investigation](research/booru-investigation.md) — danbooru half delivered, gelbooru half open | research |
 | Research | [External survey library](research/library/) — entity resolution, bitemporal PROV, 2D-art near-duplicate detection | research |
 | Historical | [Archive](archive/) — completed plans, finished investigations, superseded drafts (each carries its own status banner) | historical |

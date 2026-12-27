@@ -229,6 +229,20 @@ def backfill_attribution_url_kinds(database: CatalogDatabase, *, limit: int = 50
     }
 
 
+def post_pool_observation_digest(record: PostPoolObservationRecord) -> str:
+    """Identity of a post pool observation: the pool id at an observation time."""
+    return hashlib.sha256(
+        json.dumps(
+            {
+                "pool_native_id": record.pool_native_id,
+                "observed_at": record.observed_at,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
 class MetadataWrites:
     def __init__(self, database: CatalogDatabase) -> None:
         self.connection = caller_connection(database)
@@ -586,16 +600,7 @@ class MetadataWrites:
         *,
         raw_observation_id: int | None = None,
     ) -> WriteResult:
-        digest = hashlib.sha256(
-            json.dumps(
-                {
-                    "pool_native_id": record.pool_native_id,
-                    "observed_at": record.observed_at,
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
+        digest = post_pool_observation_digest(record)
         cursor = self.connection.execute(
             """INSERT INTO post_pool_observations (
                    post_id, pool_native_id, observed_at, raw_observation_id, observation_digest

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -844,7 +845,13 @@ def test_recent_terminal_failures_are_skipped_and_runs_advance(
             # The X vocabulary: both occurrences carry provider-declared
             # kinds, not image/* mime spellings.
             connection.execute("UPDATE media_occurrences SET media_type = 'photo'")
-            _seed_terminal_failure(connection, 1, updated_at="2026-12-18T00:00:00Z")
+            _seed_terminal_failure(
+                connection,
+                1,
+                updated_at=(datetime.now(UTC) - timedelta(hours=1))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            )
         with httpx.Client(
             transport=httpx.MockTransport(
                 _handler({"/100.png": dead_payload, "/200.png": fresh_payload}, events)
@@ -942,7 +949,13 @@ def test_terminal_failure_cooldown_is_occurrence_level(tmp_path: Path) -> None:
                     NOW,
                 ),
             )
-            _seed_terminal_failure(connection, 1, updated_at="2026-12-18T00:00:00Z")
+            _seed_terminal_failure(
+                connection,
+                1,
+                updated_at=(datetime.now(UTC) - timedelta(hours=1))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            )
         with httpx.Client(
             transport=httpx.MockTransport(
                 _handler(

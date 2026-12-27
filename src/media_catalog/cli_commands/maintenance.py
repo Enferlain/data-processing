@@ -13,7 +13,11 @@ from media_catalog.cli_commands.support import (
 )
 from media_catalog.database import CatalogDatabase
 from media_catalog.output import public_path
-from media_catalog.remote_sync import execute_reprocess, plan_reprocess
+from media_catalog.remote_sync import (
+    backfill_post_pools,
+    execute_reprocess,
+    plan_reprocess,
+)
 from media_catalog.seeding import SeedMaterializationService
 from media_catalog.tombstone import tombstone_lookup_run, tombstone_posts
 
@@ -28,6 +32,7 @@ _REPROCESS_PROVIDERS = (
     "e926",
     "pawchive",
 )
+_POOL_PROVIDERS = ("e621", "e926")
 
 
 COMMANDS = (
@@ -57,6 +62,19 @@ def register(commands: argparse._SubParsersAction) -> None:
     reprocess_run.add_argument("--provider", choices=_REPROCESS_PROVIDERS, required=True)
     reprocess_run.add_argument("--raw-id", action="append", type=int, required=True)
     add_json(reprocess_run)
+    reprocess_pools = reprocess_commands.add_parser(
+        "pools",
+        description="Mine pools from retained e621-family post raws into pool observations",
+    )
+    reprocess_pools.add_argument("catalog", type=Path)
+    reprocess_pools.add_argument("--provider", choices=_POOL_PROVIDERS, default="e621")
+    reprocess_pools.add_argument("--limit", type=int, default=100)
+    reprocess_pools.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what the walk would write without writing anything",
+    )
+    add_json(reprocess_pools)
 
     seed = commands.add_parser("seed")
     seed_commands = seed.add_subparsers(dest="seed_command", required=True)
@@ -286,6 +304,17 @@ def register(commands: argparse._SubParsersAction) -> None:
 def execute(arguments: argparse.Namespace) -> dict[str, object]:
     catalog_label = public_path(arguments.catalog)
     if arguments.command == "reprocess":
+        if arguments.reprocess_command == "pools":
+            with CatalogDatabase(arguments.catalog) as database:
+                return {
+                    "catalog": catalog_label,
+                    **backfill_post_pools(
+                        database,
+                        platform=arguments.provider,
+                        limit=arguments.limit,
+                        dry_run=arguments.dry_run,
+                    ),
+                }
         if arguments.reprocess_command == "plan":
             adapter = offline_replay_adapter(arguments.provider)
             with CatalogDatabase(arguments.catalog) as database:

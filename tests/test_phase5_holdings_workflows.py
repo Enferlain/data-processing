@@ -276,3 +276,124 @@ def test_p51_workflow_hash_rejects_bad_digest(tmp_path: Path) -> None:
         pytest.raises(ValueError, match="32-char MD5 or 64-char SHA-256"),
     ):
         run_hash_intake(db, "not-a-hash")
+
+
+def test_workflow_hash_live_lookup_anchors_a_bare_md5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bare MD5 with no retained post or file seed anchors its own live
+    lookup as a hash seed: registered once, declared material, no local file
+    claimed.  The offline scan stays read-only and, once the anchor exists,
+    points at the explicit lookup command."""
+    bare = "d" * 32
+    calls: list[tuple[str, str, str]] = []
+
+    def fake_lookup(_database, *, seed: str, provider: str, strategy: str, budget) -> dict:
+        calls.append((seed, provider, strategy))
+        return {
+            "seed": seed,
+            "provider": provider,
+            "strategy": strategy,
+            "runs": [{"candidate_lookup_run_id": 7, "status": "complete"}],
+        }
+
+    monkeypatch.setattr("media_catalog.workflows.drivers._run_bounded_lookup", fake_lookup)
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as db:
+        seeds = "SELECT discovery_hash_seed_id, md5 FROM discovery_hash_seeds ORDER BY 1"
+
+        offline = run_hash_intake(db, bare)
+        assert offline.mode == "offline"
+        assert offline.steps[0].counts["hash_seeds"] == 0
+        assert "--live --lookup-provider" in offline.next_actions[0]
+        assert db.connection.execute(seeds).fetchall() == []
+
+        with pytest.raises(ValueError, match="does not support deterministic lookup"):
+            run_hash_intake(db, bare, live=True, lookup_provider="nope")
+        assert db.connection.execute(seeds).fetchall() == []
+
+        first = run_hash_intake(db, bare, live=True, lookup_provider="danbooru")
+        second = run_hash_intake(db, bare, live=True, lookup_provider="danbooru")
+        assert [tuple(row) for row in db.connection.execute(seeds).fetchall()] == [(1, bare)]
+        assert calls == [("hash:1", "danbooru", "declared_md5")] * 2
+        assert first.mode == "live"
+        assert first.steps[1].step == "external_lookup"
+        assert first.steps[1].refs["seed"] == "hash:1"
+        assert second.steps[1].refs["seed"] == "hash:1"
+
+        anchored = run_hash_intake(db, bare)
+        assert anchored.mode == "offline"
+        assert anchored.steps[0].counts["hash_seeds"] == 1
+        assert anchored.next_actions == (
+            "run `catalog lookup plan <catalog> hash:1 --provider danbooru "
+            "--strategy declared_md5` to search providers by this hash",
+        )
+
+
+def test_workflow_hash_live_lookup_runs_the_real_service_on_a_mock_wire(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end through the real adapter and lookup service: the bare MD5 is
+    registered, searched by declared md5, and the run lands under the hash
+    seed with no candidate or evidence edge."""
+    import httpx
+
+    bare = "072b69605a05873a2443626b7600ed69"
+    payload = json.dumps(
+        [
+            {
+                "id": 8186581,
+                "md5": bare,
+                "tag_string_artist": "nyantcha",
+                "is_deleted": False,
+            }
+        ]
+    ).encode()
+    client_type = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: client_type(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, content=payload, headers={"content-type": "application/json"}
+                )
+            ),
+            **kwargs,
+        ),
+    )
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as db:
+        summary = run_hash_intake(db, bare, live=True, lookup_provider="danbooru")
+
+    assert summary.mode == "live"
+    run = summary.steps[1].refs["runs"][0]
+    assert (run["seed"], run["strategy"], run["status"]) == ("hash:1", "declared_md5", "complete")
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as db:
+        stored = db.connection.execute(
+            "SELECT status, seed_hash_id, seed_post_id, seed_file_id, seed_account_id "
+            "FROM candidate_lookup_runs"
+        ).fetchall()
+        assert [tuple(row) for row in stored] == [("complete", 1, None, None, None)]
+        results = db.connection.execute(
+            "SELECT result_kind FROM candidate_lookup_results"
+        ).fetchall()
+        assert [row[0] for row in results] == ["post_match"]
+        assert (
+            db.connection.execute("SELECT COUNT(*) FROM post_match_candidates").fetchone()[0] == 0
+        )
+
+
+def test_workflow_hash_live_lookup_refuses_a_bare_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No lookup strategy consumes SHA-256 material: an unanchored SHA-256
+    writes no hash seed, starts no run, and reports why."""
+
+    def unexpected(*_args, **_kwargs) -> None:
+        raise AssertionError("a SHA-256 anchor must not reach the lookup executor")
+
+    monkeypatch.setattr("media_catalog.workflows.drivers._run_bounded_lookup", unexpected)
+    with CatalogDatabase(tmp_path / "catalog.sqlite3") as db:
+        summary = run_hash_intake(db, "e" * 64, live=True, lookup_provider="danbooru")
+        assert [step.step for step in summary.steps] == ["hash_lookup"]
+        assert "SHA-256" in summary.next_actions[0]
+        assert db.connection.execute("SELECT COUNT(*) FROM discovery_hash_seeds").fetchone()[0] == 0

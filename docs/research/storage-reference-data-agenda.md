@@ -106,7 +106,166 @@ per-layer policy, and format/engine decisions — not a storage migration.
   Evaluate TrueNAS for cold storage, media, and verified catalog backups —
   building on the existing backup/restore implementation, never competing
   with it. The active SQLite catalog stays on a local filesystem unless a
-  remote-transactional architecture is deliberately introduced.
+  remote-transactional architecture is deliberately introduced. The proposal
+  is the section [Off-site backups and retention](#off-site-backups-and-retention-proposal)
+  below.
+
+### Off-site backups and retention (proposal)
+
+Status: **Proposed, awaiting maintainer decision** (2026-12-25). Nothing here is
+implemented; every CLI flag mentioned is an option, not a decision. Source line
+numbers were checked on 2026-12-25.
+
+#### What exists, and is kept
+
+`src/media_catalog/backup.py` is the only backup mechanism and this proposal adds
+no second one:
+
+- `backup_catalog` (`backup.py:143`) writes a consistent `VACUUM INTO` snapshot
+  `<UTC timestamp>.sqlite3` plus `<same>.sqlite3.manifest.json` with the
+  `catalog-backup-v1` format, schema version, per-table row counts, managed-root
+  registry (identity, label, managed location count, byte total), byte size and
+  SHA-256 of the file (`backup.py:181-191`).
+- `restore_catalog` (`backup.py:254`) is verify-first: the manifest digest must
+  match before any target is written, the copy is re-hashed before `os_replace`
+  (`backup.py:277-289`), `--verify` runs `integrity_check`, `foreign_key_check` and
+  compares row counts to the manifest, and each `--media-root` re-verifies a media
+  tree against the restored catalog through the asset verifier (`backup.py:310-325`).
+- `backup_doctor_section` (`backup.py:337`) reports the latest pair in the
+  **default sibling directory only** — age (`age_hours`), a warning past 7 days,
+  and a digest mismatch as a failure.
+- CLI: `catalog backup [catalog] [--dest DIR] [--keep N]`,
+  `catalog restore <backup> --to PATH [--force] [--verify] [--media-root DIR …]`
+  (`src/media_catalog/cli_commands/admin.py:54-92`).
+
+**Replication unit.** The backup file **and** its manifest, as a pair. The manifest
+is the trust anchor: a file without one is still restorable (digest is then merely
+computed, not compared — `backup.py:241-242`), but nothing can prove it is intact.
+Copy both or neither.
+
+Limits of the current implementation that matter off-site (verified in source):
+
+- No incremental path: every backup is a full `VACUUM INTO` (≈6.1 GiB, 5–6 minutes
+  for the current catalog, per the audit's Phase 0 record).
+- `--keep` counts only; there is no age- or tier-based retention, and a file-only
+  backup (no manifest) is never pruned (`backup.py:199-203`), so such files
+  accumulate silently.
+- Doctor never looks at `--dest`; a backup directory elsewhere is invisible to it.
+- `restore` refuses a symlink and requires a regular file (`backup.py:264`): an
+  off-site copy is usable only through a mounted filesystem, not over HTTP/FTP.
+- The manifest sits beside the file it describes. A copy of both can be altered
+  together; the digest anchor is only as independent as the place the recorded
+  SHA-256 is also kept.
+
+#### Replication unit copy-then-reverify procedure
+
+Uses existing commands only. Example target: a TrueNAS share mounted at
+`/mnt/truenas/catalog-backups`.
+
+1. **Back up locally** (never straight to the network): `catalog backup
+   catalog-output/catalog.sqlite3 --keep 5 --json`. Keep the printed `sha256`.
+2. **Copy under a temporary name** so nothing sees a half-written pair —
+   `_backup_pairs` only considers files named `<timestamp>.sqlite3`
+   (`backup.py:29`, `:67-82`), so `…sqlite3.copying` is invisible until renamed.
+   Copy the manifest first, then the file, then rename both into their final names.
+3. **Reverify the copy with the existing verify path**: `catalog restore
+   /mnt/truenas/catalog-backups/<ts>.sqlite3 --to /tmp/restore-test.sqlite3
+   --verify --json`. This checks manifest digest, re-hash of the copy, integrity,
+   foreign keys and row counts. Delete the scratch file afterwards.
+4. **Record** the timestamp and SHA-256 of each verified off-site copy somewhere
+   that is not the share (a local log is enough) — that is the independent anchor.
+5. **Before relying on an off-site copy in an emergency**, run step 3 again; never
+   restore from an unverified pair.
+
+#### Default retention proposal
+
+Counts are proposals for decision. Names are timestamps only, so tiers are
+selected by date, by hand or by a small script; no tooling exists for tiers.
+
+| Tier | Where | Cadence | Keep |
+| --- | --- | --- | --- |
+| Working copies | sibling `<stem>-backups/` (default) | before every schema migration and after every decision-heavy session; at least weekly, since doctor warns past 7 days | newest 5 (`--keep 5`), ≈30 GiB |
+| Off-site dailies | TrueNAS | whenever a working copy verifies | 7 |
+| Off-site weeklies | TrueNAS | the first verified backup of each ISO week | 4 |
+| Off-site monthlies | TrueNAS | the first verified backup of each month | 12 |
+
+≈23 off-site copies ≈ 140 GiB at the current size. Never prune the newest verified
+pair at either site, and never delete local copies until the same backup is
+verified off-site. The one pre-migration and schema-boundary backups the audit
+already recorded (schema 54, 60, 61 from 2026-12-23) are candidates for
+permanent retention regardless of tier.
+
+#### Restore-test cadence
+
+- **After every first copy to a new target** (step 3 above).
+- **Monthly**: restore the newest off-site pair to scratch with `--verify`, and at
+  least quarterly also pass `--media-root` for one managed tree so the
+  catalog-to-media check is exercised.
+- **After any schema migration**: restore the pre-migration backup to scratch and
+  run `catalog doctor` on it, so an old-schema backup is known to open.
+- Media trees copied to TrueNAS: `catalog restore … --verify --media-root
+  /mnt/truenas/<tree>` is the existing way to check a copy against the catalog.
+  [INFERENCE] The spec requires root identity to match the registered root, and
+  managed-root identity is derived from device and inode
+  (`acquisition/service.py:398`), so a copied tree will probably fail the identity
+  check until that is confirmed or a path-rebinding step is specified.
+
+#### What TrueNAS changes and does not change
+
+- **Changes**: the destination of copies — backups, media trees, cold reference
+  artifacts. It is a storage target; nothing in `backup.py` needs to know about it.
+- **Does not change**: the live SQLite catalog stays on a local filesystem (the
+  `catalog-backup-restore` spec's default is the sibling directory; SQLite locking
+  over SMB/NFS is not a supported runtime here). No backup command writes to it
+  directly in this proposal: backups are taken locally and copied, so a network
+  outage cannot fail or stall a backup.
+- **Open**: whether to point `--dest` at the share for the *working* tier once
+  copy-then-reverify has proven reliable — an option, not a recommendation.
+
+#### Encryption (maintainer decision)
+
+Options, none decided:
+
+1. Encrypted dataset/share on TrueNAS (encryption at rest on the target, copies in
+   plaintext over a trusted link) — simplest, no tool change.
+2. Encrypted replication or snapshots to a second off-line location (ZFS-native
+   on TrueNAS) — covers target loss, still no tool change.
+3. Client-side encryption of each pair before copy (e.g. `age`/`gpg` over the
+   `.sqlite3` file) — protects while off-site, but the manifest digest then covers
+   the ciphertext, so restore needs a decrypt step before `catalog restore`; this
+   is the only option that touches procedure.
+
+Private exports and catalog backups must never reach version control (the CLI
+guide already says so); the same applies to any public bucket.
+
+#### Incremental backups
+
+Not available in the current mechanism and not proposed for it. Options: keep
+full copies (cheap enough at ~6 GiB), or let TrueNAS do block-level incrementals
+(ZFS send/replication or snapshots) outside the tool. An SQLite-level incremental
+would be a new mechanism and needs evidence first.
+
+#### PostgreSQL or a catalog service: not justified now
+
+The agenda already gates this on multiple machines or concurrent agents needing
+remote transactional access. Today one host runs the catalog and the concern is
+durability, which backups solve; introducing a server now would add an operational
+dependency without a workload that asks for it. Revisit only on that trigger.
+
+#### Inputs needed from the maintainer
+
+- **Host and share**: TrueNAS address, share name, mount protocol (SMB/NFS) and the
+  local mount point.
+- **Protocol for copies**: plain file copy over the mount, rsync, or TrueNAS
+  replication tasks.
+- **Encryption**: none / encrypted dataset / client-side (options above), and
+  where the independent SHA-256 log is kept.
+- **Budget**: storage quota for backups, and whether media and reference
+  artifacts share it (sizes: catalog backup ≈6.1 GiB each, index sidecars ≈17 GB
+  per the agenda, media trees unmeasured here).
+- **Schedule**: who or what runs backups (manual, cron, systemd timer).
+- **Media on TrueNAS**: whether managed media moves there, and whether a
+  copy must be restorable as a managed root (see the restore-test note above).
 
 ## Research hypotheses
 

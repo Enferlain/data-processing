@@ -180,14 +180,8 @@ def _run_bounded_lookup(
 
     from media_catalog.adapters.factory import adapter_construction
     from media_catalog.candidate_lookup import CandidateLookupService, LookupLimits
-    from media_catalog.discovery.planning import LOOKUP_PROVIDERS
 
-    if provider not in LOOKUP_PROVIDERS:
-        raise ValueError(
-            f"provider {provider!r} does not support deterministic lookup; "
-            f"choose one of {', '.join(sorted(LOOKUP_PROVIDERS))}"
-        )
-
+    _require_lookup_provider(provider)
     builder, min_interval = adapter_construction(provider)
     limits = LookupLimits(
         min(budget.max_requests, 50),
@@ -210,6 +204,35 @@ def _run_bounded_lookup(
         "strategy": strategy,
         "runs": [r.as_dict() for r in results],
     }
+
+
+def _require_lookup_provider(provider: str) -> None:
+    """Refuse a provider that cannot serve deterministic lookup, before any write."""
+    from media_catalog.discovery.planning import LOOKUP_PROVIDERS
+
+    keys = sorted(candidate.platform_key for candidate in LOOKUP_PROVIDERS)
+    if provider not in keys:
+        raise ValueError(
+            f"provider {provider!r} does not support deterministic lookup; "
+            f"choose one of {', '.join(keys)}"
+        )
+
+
+def _register_hash_seed(database: CatalogDatabase, md5: str) -> int:
+    """Record a bare MD5 as a lookup anchor: one immutable row per distinct value."""
+    with database.transaction():
+        row = database.connection.execute(
+            """INSERT INTO discovery_hash_seeds (md5, created_at)
+               VALUES (?, ?) ON CONFLICT(md5) DO NOTHING
+               RETURNING discovery_hash_seed_id""",
+            (md5, _now()),
+        ).fetchone()
+        if row is None:
+            row = database.connection.execute(
+                "SELECT discovery_hash_seed_id FROM discovery_hash_seeds WHERE md5 = ?",
+                (md5,),
+            ).fetchone()
+    return int(row[0])
 
 
 def run_file_intake(
@@ -524,6 +547,14 @@ def run_hash_intake(
                     (value, value.upper(), limits.max_records),
                 )
             ]
+            hash_seeds = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT discovery_hash_seed_id, md5, created_at FROM discovery_hash_seeds "
+                    "WHERE md5 = ? LIMIT ?",
+                    (value, limits.max_records),
+                )
+            ]
             checks = [
                 dict(r)
                 for r in conn.execute(
@@ -593,6 +624,7 @@ def run_hash_intake(
                     (value, limits.max_records),
                 )
             ]
+            hash_seeds = []
             checks = [
                 dict(r)
                 for r in conn.execute(
@@ -631,6 +663,7 @@ def run_hash_intake(
                 "occurrences": len(occurrences),
                 "historical_revision_matches": len(historical_occurrences),
                 "file_seeds": len(seeds),
+                "hash_seeds": len(hash_seeds),
                 "location_checks": len(checks),
                 "local_pickup_present": int(local_pickup_present),
                 "fingerprints": len(fingerprints),
@@ -641,6 +674,7 @@ def run_hash_intake(
                 "occurrences": occurrences,
                 "historical_revision_matches": historical_occurrences,
                 "file_seeds": seeds,
+                "hash_seeds": hash_seeds,
                 "location_checks": checks,
                 "fingerprints": fingerprints,
                 "index_hits": index_hits,
@@ -659,6 +693,10 @@ def run_hash_intake(
     if live and lookup_provider:
         if not isinstance(database, CatalogDatabase):
             raise ValueError("live hash lookup requires a writable CatalogDatabase")
+        _require_lookup_provider(lookup_provider)
+        if lookup_seed is None and kind == "md5":
+            # A bare MD5 anchors its own lookup as declared material; no local file is claimed.
+            lookup_seed = (f"hash:{_register_hash_seed(database, value)}", "declared_md5")
         if lookup_seed is not None:
             lookup = _run_bounded_lookup(
                 database,
@@ -678,8 +716,8 @@ def run_hash_intake(
             )
         else:
             next_actions.append(
-                "no retained post or discovery_file_seed anchor exists for this hash to seed "
-                "external lookup"
+                "no lookup strategy consumes SHA-256 material; a SHA-256 with no retained post "
+                "or file anchor cannot seed an external lookup"
             )
     elif occurrences and not assets:
         post_id = occurrences[0]["post_id"]
@@ -697,6 +735,11 @@ def run_hash_intake(
             f"run `catalog lookup plan <catalog> post:{occurrences[0]['post_id']} "
             "--provider danbooru --strategy verified_md5` to cross-reference"
         )
+    elif hash_seeds:
+        next_actions.append(
+            f"run `catalog lookup plan <catalog> hash:{hash_seeds[0]['discovery_hash_seed_id']} "
+            "--provider danbooru --strategy declared_md5` to search providers by this hash"
+        )
     if historical_occurrences and not occurrences:
         next_actions.append(
             "hash matched a historical (replaced) media occurrence revision; inspect via "
@@ -708,11 +751,21 @@ def run_hash_intake(
         and not occurrences
         and not historical_occurrences
         and not seeds
+        and not hash_seeds
         and not checks
         and not fingerprints
         and not index_hits
     ):
-        next_actions.append("hash not retained locally; ingest source file or run provider lookup")
+        if kind == "md5":
+            next_actions.append(
+                "hash not retained locally; ingest the source file, or run "
+                f"`catalog workflow hash <catalog> {value} --live --lookup-provider danbooru` "
+                "to search providers by the hash"
+            )
+        else:
+            next_actions.append(
+                "hash not retained locally; ingest source file or run provider lookup"
+            )
     return WorkflowSummary(
         workflow="hash",
         input_ref=f"{kind}:{value}",

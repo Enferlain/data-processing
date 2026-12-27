@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -19,7 +20,13 @@ from media_catalog.candidate_lookup import (
 from media_catalog.database import CatalogDatabase, current_schema_version
 from media_catalog.discovery import DiscoveryService
 from media_catalog.persistence.writer import CatalogWriter
-from media_catalog.records import AccountRecord, AssetRecord, MediaOccurrenceRecord, PostRecord
+from media_catalog.records import (
+    AccountRecord,
+    AssetRecord,
+    CandidateLookupRunRecord,
+    MediaOccurrenceRecord,
+    PostRecord,
+)
 
 
 def _seed_post(database: CatalogDatabase) -> int:
@@ -551,3 +558,167 @@ def test_source_url_aliases_preserve_query_strings() -> None:
         "https://x.com/user/status/1",
         "https://twitter.com/user/status/1",
     )
+
+
+BARE_MD5 = "072b69605a05873a2443626b7600ed69"
+
+
+def _seed_hash(database: CatalogDatabase) -> int:
+    with database.transaction():
+        return int(
+            database.connection.execute(
+                "INSERT INTO discovery_hash_seeds (md5, created_at) VALUES (?, ?)",
+                (BARE_MD5, "2026-12-25T00:00:00Z"),
+            ).lastrowid
+        )
+
+
+def test_hash_seed_plans_declared_material_only(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(path) as database:
+        hash_seed_id = _seed_hash(database)
+    before = path.read_bytes()
+
+    def plan():
+        return plan_candidate_lookup(
+            path,
+            f"hash:{hash_seed_id}",
+            DANBOORU,
+            (LookupStrategy.DECLARED_MD5, LookupStrategy.VERIFIED_MD5),
+            limits=LookupLimits(requests=2, pages=2, results=10, seconds=30),
+        )
+
+    first = plan()
+    assert path.read_bytes() == before
+    assert [
+        (item.item.strategy.value, item.material.values, item.material.provenance_kind)
+        for item in first.items
+    ] == [("declared_md5", (BARE_MD5,), "discovery_hash_seed")]
+    assert first.exclusions == ({"strategy": "verified_md5", "reason": "missing_seed_material"},)
+    assert first.items[0].item.seed_kind == "hash"
+    assert first.items[0].seed_database_id == hash_seed_id
+    assert BARE_MD5 not in json.dumps(first.as_dict())
+    assert plan().digest == first.digest
+    with pytest.raises(ValueError, match="hash not found"):
+        plan_candidate_lookup(
+            path, "hash:999", DANBOORU, (LookupStrategy.DECLARED_MD5,), limits=LookupLimits()
+        )
+
+
+def test_hash_seed_lookup_persists_and_resumes_without_post_claims(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite3"
+    requested: list[str] = []
+    rate_limited = True
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if rate_limited:
+            return httpx.Response(429, headers={"retry-after": "30"})
+        return httpx.Response(
+            200, content=_lookup_payload(), headers={"content-type": "application/json"}
+        )
+
+    with (
+        CatalogDatabase(path) as database,
+        httpx.Client(transport=httpx.MockTransport(transport)) as client,
+    ):
+        hash_seed_id = _seed_hash(database)
+        service = CandidateLookupService(
+            database,
+            DanbooruAdapter(DANBOORU, client=client),
+            minimum_interval_seconds=0,
+            maximum_retries=0,
+            monotonic=lambda: 0.0,
+            sleep=lambda _seconds: None,
+        )
+        limits = LookupLimits(requests=2, pages=2, results=10, seconds=30)
+        paused = service.execute(
+            service.plan(f"hash:{hash_seed_id}", (LookupStrategy.DECLARED_MD5,), limits=limits)
+        )[0]
+        assert paused.status == "paused"
+        assert paused.outcome == "rate_limited"
+
+        rate_limited = False
+        resumed = service.resume(paused.candidate_lookup_run_id, limits=limits)
+        assert resumed.status == "complete"
+        assert resumed.seed == f"hash:{hash_seed_id}"
+        assert resumed.predecessor_run_id == paused.candidate_lookup_run_id
+        assert resumed.result_count == 1
+        run = database.connection.execute(
+            "SELECT * FROM candidate_lookup_runs WHERE candidate_lookup_run_id = ?",
+            (resumed.candidate_lookup_run_id,),
+        ).fetchone()
+        assert (run["seed_account_id"], run["seed_post_id"], run["seed_file_id"]) == (
+            None,
+            None,
+            None,
+        )
+        assert run["seed_hash_id"] == hash_seed_id
+        results = database.connection.execute(
+            "SELECT result_kind, post_candidate_id, match_evidence_id "
+            "FROM candidate_lookup_results WHERE candidate_lookup_run_id = ?",
+            (resumed.candidate_lookup_run_id,),
+        ).fetchall()
+        assert [tuple(row) for row in results] == [("post_match", None, None)]
+        assert (
+            database.connection.execute("SELECT COUNT(*) FROM post_match_candidates").fetchone()[0]
+            == 0
+        )
+
+    assert len(requested) == 2
+    assert {urlsplit(url).path for url in requested} == {"/posts.json"}
+    detail = get_lookup_run(path, resumed.candidate_lookup_run_id)
+    assert detail is not None
+    assert detail["run"]["seed"] == f"hash:{hash_seed_id}"
+
+
+def test_run_record_and_inspection_cover_every_seed_kind(tmp_path: Path) -> None:
+    path = tmp_path / "catalog.sqlite3"
+    with CatalogDatabase(path) as database:
+        hash_seed_id = _seed_hash(database)
+        with database.transaction():
+            session_id = database.connection.execute(
+                """INSERT INTO discovery_sessions (input_kind, status, started_at)
+                   VALUES ('local_file', 'complete', '2026-08-11T00:00:00Z')"""
+            ).lastrowid
+            file_seed_id = database.connection.execute(
+                """INSERT INTO discovery_file_seeds (
+                       discovery_session_id, verified_md5, verified_sha256, byte_size,
+                       source_path, observed_at
+                   ) VALUES (?, ?, ?, 1, '/tmp/seed.png', '2026-08-11T00:00:00Z')""",
+                (session_id, "c" * 32, "d" * 64),
+            ).lastrowid
+            writer = CatalogWriter(database)
+
+            def record(**seeds: int) -> CandidateLookupRunRecord:
+                return CandidateLookupRunRecord(
+                    platform="danbooru",
+                    instance_host="",
+                    strategy="declared_md5",
+                    strategy_version="lookup-v1",
+                    adapter_version="adapter-v1",
+                    schema_version="schema-v1",
+                    seed_revision="revision",
+                    plan_digest="a" * 64,
+                    query_kind="declared_md5",
+                    material_digest="b" * 64,
+                    private_query_json="{}",
+                    request_limit=1,
+                    page_limit=1,
+                    result_limit=1,
+                    time_limit_seconds=1,
+                    started_at="2026-08-11T00:00:00Z",
+                    **seeds,
+                )
+
+            with pytest.raises(ValueError, match="exactly one seed"):
+                record()
+            with pytest.raises(ValueError, match="exactly one seed"):
+                record(seed_file_id=file_seed_id, seed_hash_id=hash_seed_id)
+            file_run = writer.begin_candidate_lookup(record(seed_file_id=file_seed_id))
+            hash_run = writer.begin_candidate_lookup(record(seed_hash_id=hash_seed_id))
+
+    file_detail = get_lookup_run(path, file_run)
+    hash_detail = get_lookup_run(path, hash_run)
+    assert file_detail is not None and file_detail["run"]["seed"] == f"file:{file_seed_id}"
+    assert hash_detail is not None and hash_detail["run"]["seed"] == f"hash:{hash_seed_id}"

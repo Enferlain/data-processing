@@ -23,10 +23,12 @@ from media_catalog.records import (
 
 # AttributionRecord gained the optional provider_tag_id field for
 # provider-declared tag links.
-RECORD_SIGNATURE_DIGEST = "f842b3be2e3bb17f6a234bb0fef7c397b5a51350c7d5a9e9847fe4abc1014315"
+# CandidateLookupRunRecord gained the optional seed_hash_id field for bare
+# operator-supplied MD5 lookup anchors.
+RECORD_SIGNATURE_DIGEST = "6e6dc2965b25c359ae46b0ae3f88d1b8d34c1a3095de5f67f5a88a51002fd0f9"
 RECORD_PUBLIC_NAMES_DIGEST = "db8ca57ab43cfe1b9648c86d8f366ce812d1af1f2a91b2f131756d9c314d6dfc"
 WRITER_SIGNATURE_DIGEST = "ab79afd492cf3e8c3be216660e5087a7660671b66d6715952ada1d4a647b0c92"
-RECORD_FIELD_SURFACE_DIGEST = "08431d38fffca725f4113a26260cbc9ef5d51e9862d51861c6543f968b68db91"
+RECORD_FIELD_SURFACE_DIGEST = "d2bc9d4d5df3bc15d30c0febca009de5d2c88dcfa44435a680874108936129f8"
 
 
 def _digest(lines: list[str]) -> str:

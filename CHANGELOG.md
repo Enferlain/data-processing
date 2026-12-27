@@ -13,6 +13,34 @@ Rules:
 - Keep proper track of days for where entries should go
 - Be concise and mention all changes without necessarily detailing each one
 
+## [2026-12-27]
+
+### Fixed
+
+- **Stray text in `persistence/lookup.py` SQL insert** — removed accidental text on line 25 of `begin_candidate_lookup()` that broke `ruff` and every lookup run insert.
+- **Expired cooldown timestamps in `tests/test_interleaved_acquisition.py`** — computed recent terminal-failure timestamps relative to `datetime.now(UTC)` so cooldown tests no longer age out past `_DEAD_COOLDOWN_DAYS = 7`.
+- **Minor cleanup in `remote_sync/pools.py`** — removed unused `platforms` join from `_BACKFILL_SQL` and passed the resolved `platform_row` into `_mine_post_pools()`.
+
+## [2026-12-26]
+
+### Added
+
+- **Catalog growth notes** — [docs/research/catalog-growth.md](docs/research/catalog-growth.md): measured size breakdown of the live catalog (63% tag storage), what one re-observation pass adds under the current write path, and methods to bound it; evidence only, no decision.
+
+## [2026-12-25]
+
+### Added
+
+- **Hash lookup anchors (schema 62, `migrations/0062_hash_lookup_seeds.sql`)** — a bare operator-supplied MD5 with no retained post or file seed now anchors `catalog workflow hash --live --lookup-provider`: new `discovery_hash_seeds` table (one row per value) and a fourth mutually-exclusive `seed_hash_id` on `candidate_lookup_runs` (table rebuilt with every run, id, child reference, named index, and immutable-inputs trigger preserved). `hash:ID` seeds plan exactly one `declared_md5` material (`provenance_kind=discovery_hash_seed`: declared, never verified bytes), persist, resume through the shared `stored_seed()`, and interpret to `post_match` results with no post or file claims. The offline scan reports `hash_seeds` and suggests the live command; a SHA-256 without a retained anchor is refused with a reason (`candidate_lookup/`, `records/lookup.py`, `persistence/lookup.py`, `workflows/drivers.py`; OpenSpec change `add-hash-lookup-anchors`).
+- **e621 pool backfill pass (`catalog reprocess pools <catalog> [--provider e621|e926] [--limit N] [--dry-run] [--json]`)** — `backfill_post_pools()` in `remote_sync/pools.py` mines `pools[]` from retained e621-family post raws into `post_pool_observations` at each raw's own `observed_at` with `raw_observation_id` provenance: idempotent, single-transaction, batch-limited, exact dry run, skip counters for malformed, empty, and unretained cases, zero network, no run row. The observation digest now lives in `post_pool_observation_digest()` shared by the writer and the pass (OpenSpec change `add-e621-pool-backfill`).
+- **Planning artifacts for parked features** — OpenSpec change `add-custom-import-rules` (config-driven custom import rules; first slice: strict JSON rule file with a JSONL reader that links local files to extracted hashes as ordinary file seeds under rule-digest provenance) and `add-sankaku-batched-refresh` (windowed Sankaku md5 refresh sized against the signed-URL TTL, Layer 0 local-pickup skip, one run row per window, with a delta to the per-item signed-URL interleave requirement).
+- **Storage research starting points** — `docs/decisions/artifact-registry.md` (registry field map against existing columns, artifact classes with eviction rules, lifecycle rules), an off-site backup and retention proposal in [docs/research/storage-reference-data-agenda.md](docs/research/storage-reference-data-agenda.md), and a bounded storage-engine benchmark harness (`scripts/storage-bench/`) with its first evidence document [docs/research/storage-engine-benchmark.md](docs/research/storage-engine-benchmark.md).
+
+### Fixed
+
+- **`workflow hash` and `workflow file` live lookup refused every provider** — `_run_bounded_lookup()` tested the provider string against `LOOKUP_PROVIDERS`, a tuple of provider instances, so every `--live --lookup-provider` call raised and the error path itself crashed on `sorted()`; providers are now matched by `platform_key`, and the check runs before any hash seed is registered.
+- **Lookup run inspection misreported file-seeded runs** — `_public_run()` formatted them as `post:<file seed id>`; it now maps every seed column to `kind:id`.
+
 ## [2026-12-23]
 
 ### Added

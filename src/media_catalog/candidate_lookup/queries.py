@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from media_catalog.candidate_lookup.planning import stored_seed
 from media_catalog.persistence.reads import DatabaseSource
 from media_catalog.persistence.reads import read_connection as _connection
 
@@ -105,8 +106,6 @@ def get_lookup_run(
 
 
 def _public_run(row: sqlite3.Row) -> dict[str, object]:
-    seed_kind = "account" if row["seed_account_id"] is not None else "post"
-    seed_id = row["seed_account_id"] or row["seed_post_id"]
     return {
         "candidate_lookup_run_id": int(row["candidate_lookup_run_id"]),
         "provider": row["platform_key"],
@@ -115,7 +114,7 @@ def _public_run(row: sqlite3.Row) -> dict[str, object]:
         "strategy_version": row["strategy_version"],
         "adapter_version": row["adapter_version"],
         "schema_version": row["schema_version"],
-        "seed": f"{seed_kind}:{seed_id}",
+        "seed": stored_seed(row),
         "seed_revision": row["seed_revision"],
         "plan_digest": row["plan_digest"],
         "query_kind": row["query_kind"],

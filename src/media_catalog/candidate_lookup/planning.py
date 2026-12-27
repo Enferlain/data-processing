@@ -121,12 +121,26 @@ class CandidateLookupPlan:
 
 def _parse_seed(value: str) -> tuple[str, int]:
     kind, separator, raw_id = value.strip().partition(":")
-    if not separator or kind not in {"account", "file", "post"} or not raw_id.isdecimal():
-        raise ValueError("lookup seed must use account:ID, post:ID, or file:ID")
+    if not separator or kind not in {"account", "file", "hash", "post"} or not raw_id.isdecimal():
+        raise ValueError("lookup seed must use account:ID, post:ID, file:ID, or hash:ID")
     seed_id = int(raw_id)
     if seed_id <= 0:
         raise ValueError("lookup seed ID must be positive")
     return kind, seed_id
+
+
+SEED_COLUMNS = (
+    ("account", "seed_account_id"),
+    ("post", "seed_post_id"),
+    ("file", "seed_file_id"),
+    ("hash", "seed_hash_id"),
+)
+
+
+def stored_seed(row: sqlite3.Row) -> str:
+    """Rebuild the ``kind:ID`` seed string from a stored lookup run row."""
+    matches = [f"{kind}:{row[column]}" for kind, column in SEED_COLUMNS if row[column] is not None]
+    return matches[0]
 
 
 def _file_materials(
@@ -158,6 +172,38 @@ def _file_materials(
         )
     )
     revision = _digest("file_seed", file_seed_id, seed["observed_at"])
+    return seed, materials, revision
+
+
+def _hash_materials(
+    connection: sqlite3.Connection,
+    hash_seed_id: int,
+) -> tuple[sqlite3.Row, dict[LookupStrategy, list[LookupQueryMaterial]], str]:
+    """A bare operator-supplied hash carries exactly one lookup material.
+
+    Nobody hashed bytes for this value, so it is declared, never verified,
+    and participates as ``declared_md5`` only.  The seed row is immutable, so
+    a revision digest over it keeps plan digests stable per seed.
+    """
+    seed = connection.execute(
+        """SELECT discovery_hash_seed_id, md5, created_at
+             FROM discovery_hash_seeds WHERE discovery_hash_seed_id = ?""",
+        (hash_seed_id,),
+    ).fetchone()
+    if seed is None:
+        raise ValueError("lookup seed hash not found")
+    materials: dict[LookupStrategy, list[LookupQueryMaterial]] = {
+        strategy: [] for strategy in LookupStrategy
+    }
+    materials[LookupStrategy.DECLARED_MD5].append(
+        LookupQueryMaterial(
+            LookupStrategy.DECLARED_MD5,
+            seed["md5"],
+            provenance_kind="discovery_hash_seed",
+            provenance_id=str(hash_seed_id),
+        )
+    )
+    revision = _digest("hash_seed", hash_seed_id, seed["md5"])
     return seed, materials, revision
 
 
@@ -388,6 +434,8 @@ def plan_candidate_lookup(
             _, materials, revision = _post_materials(connection, seed_id)
         elif seed_kind == "file":
             _, materials, revision = _file_materials(connection, seed_id)
+        elif seed_kind == "hash":
+            _, materials, revision = _hash_materials(connection, seed_id)
         else:
             _, materials, revision = _account_materials(
                 connection, seed_id, normalized, search_term

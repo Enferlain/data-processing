@@ -26,3 +26,18 @@ passes; no product surface may consume it without a new decision.
 The non-media intake spike (PyPI package watchlists; `docs/archive/non-media-consumer-spike.md`).
 Executed 2026-10-23; kept as the kernel's second-family reference. Same rules: no product
 surface, not imported by `src/`.
+
+## `storage-bench/` — storage engine benchmark harness
+
+First measurement pass for the storage-layering question raised in
+`docs/research/storage-reference-data-agenda.md`. `bench.py` streams the four gzip JSONL
+Danbooru exports (artists, artist_urls, post_votes, media_metadata) up to a per-table row
+bound — a bounded sample is always a table **prefix**, since the exports are id-ordered —
+into an indexed SQLite lookup store, a zstd-compressed Parquet store (pyarrow) and a DuckDB
+database, runs the same lookup, portfolio and scan workloads against each, and writes
+`tmp/storage-bench/report.json`; the built stores are deleted at the end. DuckDB is
+deliberately not a project dependency: run the leg with
+`uv run --with duckdb python scripts/storage-bench/bench.py`; without the module the
+harness skips it with an explicit report line. Research-only: not imported by `src/`,
+touches no catalog data, makes no storage decision. Findings:
+`docs/research/storage-engine-benchmark.md`.

@@ -32,7 +32,13 @@ from media_catalog.remote_sync.executor import BoundedRemoteExecutor, RetainedPa
 from media_catalog.remote_sync.persistence import NormalizedPageWriter
 
 from .interpretation import LookupInterpreter
-from .planning import CandidateLookupPlan, LookupLimits, PlannedLookup, plan_candidate_lookup
+from .planning import (
+    CandidateLookupPlan,
+    LookupLimits,
+    PlannedLookup,
+    plan_candidate_lookup,
+    stored_seed,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,13 +146,7 @@ class CandidateLookupService:
         ):
             raise ValueError("lookup predecessor is incompatible with this adapter")
         material = LookupQueryMaterial.from_json(row["private_query_json"])
-        if row["seed_account_id"] is not None:
-            seed_kind, seed_id = "account", row["seed_account_id"]
-        elif row["seed_file_id"] is not None:
-            seed_kind, seed_id = "file", row["seed_file_id"]
-        else:
-            seed_kind, seed_id = "post", row["seed_post_id"]
-        seed = f"{seed_kind}:{seed_id}"
+        seed = stored_seed(row)
         search_term = material.value if material.strategy.value.startswith("artist_") else None
         replanned = self.plan(
             seed,
@@ -212,6 +212,7 @@ class CandidateLookupService:
         seed_account_id = item.seed_database_id if contract.seed_kind == "account" else None
         seed_post_id = item.seed_database_id if contract.seed_kind == "post" else None
         seed_file_id = item.seed_database_id if contract.seed_kind == "file" else None
+        seed_hash_id = item.seed_database_id if contract.seed_kind == "hash" else None
         started_at = self.clock()
         with self.database.transaction():
             run_id = self.writer.begin_candidate_lookup(
@@ -225,6 +226,7 @@ class CandidateLookupService:
                     seed_account_id=seed_account_id,
                     seed_post_id=seed_post_id,
                     seed_file_id=seed_file_id,
+                    seed_hash_id=seed_hash_id,
                     seed_revision=item.seed_revision,
                     plan_digest=item.plan_digest,
                     query_kind=item.query_kind,

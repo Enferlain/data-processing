@@ -432,8 +432,9 @@ queues, or arbitrary groupings — the vocabulary is yours.
 ## Look up cross-platform candidates
 
 Candidate lookup is an explicit bridge between retained catalog facts and supported provider
-searches. Start with a network-free plan. A seed is a stable catalog `post:ID` or `account:ID`, not
-a handle:
+searches. Start with a network-free plan. A seed is a stable catalog reference, not a handle:
+`post:ID`, `account:ID`, `file:ID` (a bare local file seed), or `hash:ID` (a bare MD5 you
+supplied):
 
 ```bash
 uv run catalog lookup plan catalog-output/catalog.sqlite3 post:42 \
@@ -464,6 +465,20 @@ Execute only after reviewing the finite plan inputs:
 uv run catalog lookup run catalog-output/catalog.sqlite3 post:42 \
   --provider danbooru --strategy source_post_url --strategy verified_md5 \
   --max-requests 3 --max-pages 3 --max-results 200 --max-seconds 60 --json
+```
+
+A bare MD5 the catalog has never retained can anchor its own lookup. `workflow hash --live` records
+the value as a hash seed (one row per value, reused by later runs), searches one provider under
+`declared_md5`, and claims no local file: nobody hashed bytes for that value, so hits are
+declared-hash candidates, never verified exact bytes. A SHA-256 with no retained post or file
+anchor is refused, because no lookup strategy consumes SHA-256 material. Without `--live` the
+workflow only scans and suggests the command.
+
+```bash
+uv run catalog workflow hash catalog-output/catalog.sqlite3 072b69605a05873a2443626b7600ed69 \
+  --live --lookup-provider danbooru --json
+uv run catalog lookup plan catalog-output/catalog.sqlite3 hash:3 \
+  --provider e621 --strategy declared_md5 --json
 ```
 
 Danbooru-family credentials use the same environment variables as metadata synchronization. Each

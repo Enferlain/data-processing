@@ -44,7 +44,7 @@ def register(commands: argparse._SubParsersAction) -> None:
     for name in ("plan", "run"):
         command = lookup_commands.add_parser(name)
         command.add_argument("catalog", type=Path)
-        command.add_argument("seed", metavar="ACCOUNT:ID|POST:ID")
+        command.add_argument("seed", metavar="ACCOUNT:ID|POST:ID|FILE:ID|HASH:ID")
         command.add_argument(
             "--provider",
             choices=LOOKUP_PROVIDER_CHOICES,

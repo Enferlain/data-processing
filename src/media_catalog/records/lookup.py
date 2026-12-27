@@ -97,6 +97,7 @@ class CandidateLookupRunRecord:
     seed_account_id: int | None = None
     seed_post_id: int | None = None
     seed_file_id: int | None = None
+    seed_hash_id: int | None = None
     predecessor_run_id: int | None = None
 
     def __post_init__(self) -> None:
@@ -110,6 +111,7 @@ class CandidateLookupRunRecord:
             self.seed_account_id is not None,
             self.seed_post_id is not None,
             self.seed_file_id is not None,
+            self.seed_hash_id is not None,
         )
         if sum(seed_kinds) != 1:
             raise ValueError("lookup run requires exactly one seed")
@@ -117,6 +119,7 @@ class CandidateLookupRunRecord:
             (self.seed_account_id, "seed account id"),
             (self.seed_post_id, "seed post id"),
             (self.seed_file_id, "seed file id"),
+            (self.seed_hash_id, "seed hash id"),
             (self.predecessor_run_id, "predecessor run id"),
         ):
             if value is not None:
